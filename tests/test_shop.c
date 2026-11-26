@@ -200,6 +200,18 @@ int main(void)
         CHECK(c3_shop_menu_update(&menu, &state, &assets, 4) == C3_SHOP_EVENT_CHANGED && menu.choice == 2);
         CHECK(c3_shop_menu_update(&menu, &state, &assets, 0x100) == C3_SHOP_EVENT_CLOSE);   /* QUIT */
     }
+    {   /* #71: on the last of seven rows, the quantity panel (five rows shown)
+         * must not cover the selected item: the shown window scrolls. */
+        static C3ShopMenu tall; memset(&tall, 0, sizeof tall);
+        tall.count = 7; tall.cursor = 6; tall.top = 0; tall.quantity = 1; tall.stage = C3_SHOP_MENU_LIST;
+        for (unsigned i = 0; i < 7; ++i) { tall.items[i] = (uint16_t)(i + 1); tall.prices[i] = 100; snprintf(tall.names[i], sizeof tall.names[i], "%c", "JKVWXYZ"[i]); }
+        CHECK(draws_character(&tall, &state, 'Z') && draws_character(&tall, &state, 'J'));
+        tall.stage = C3_SHOP_MENU_QUANTITY;
+        CHECK(draws_character(&tall, &state, 'Z') && !draws_character(&tall, &state, 'J') && tall.top == 0);
+        tall.stage = C3_SHOP_MENU_SELL_QUANTITY; tall.sell_count = 7; tall.sell_cursor = 6; tall.sell_top = 0;
+        for (unsigned i = 0; i < 7; ++i) { tall.sell[i].count = 1; tall.sell[i].price = 50; snprintf(tall.sell[i].name, sizeof tall.sell[i].name, "%c", "EFGHIOQ"[i]); }
+        CHECK(draws_character(&tall, &state, 'Q') && !draws_character(&tall, &state, 'E'));
+    }
     c3_game_state_free(&state); free(game);
     printf("shop: %u checks passed\n", checks);
     return 0;
