@@ -20,6 +20,9 @@ const uint8_t *c3_pda_entry(const C3PdaAssets *assets,unsigned kind,unsigned key
 int c3_pda_text(const C3PdaAssets *assets,uint32_t id,const char *hero,const char *partner,char *text,size_t capacity);
 /* As c3_pda_text, with e-acute and gender signs kept as UTF-8 (story text box). */
 int c3_pda_text_utf8(const C3PdaAssets *assets,uint32_t id,const char *hero,const char *partner,char *text,size_t capacity);
+/* As c3_pda_text, also filling control 0x32 (a Pokemon's name) and 0x2F (a
+ * number), as the item-use lines (0x4201..0x4216) need. */
+int c3_pda_text_pokemon(const C3PdaAssets *assets,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *number,char *text,size_t capacity);
 int c3_pda_species(const C3PdaAssets *assets,unsigned id,C3PdaSpecies *species);
 int c3_pda_snag(const C3PdaAssets *assets,const C3GameState *state,unsigned index,C3PdaSnag *snag);
 int c3_pda_mail_action(const C3PdaAssets *assets,const C3GameState *state,unsigned id,C3PdaMailAction *action);

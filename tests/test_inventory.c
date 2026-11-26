@@ -34,9 +34,20 @@ static C3PdaAssets inventory_assets(void){memset(assets_memory,0,sizeof assets_m
 static void putbag(uint8_t *body,unsigned slot,unsigned id,unsigned count){w16(body+0x7f0+slot*4,id);w16(body+0x7f2+slot*4,count);}
 int main(int argc,char **argv){char directory[]="/tmp/c3-inventory-XXXXXX",path[1024],error[192];CHECK(mkdtemp(directory)!=NULL);uint8_t *pack=synthetic_pack();snprintf(path,sizeof path,"%s/game.c3g",directory);write_file(path,pack,PACK_SIZE);C3GameState state={0};CHECK(c3_game_state_new(&state,"WES",7,path,error));C3PdaAssets a=inventory_assets();uint8_t *body=(uint8_t*)c3_game_state_body(&state,NULL),*p=body+PARTY;memset(body+0x7f0,0,80);putbag(body,0,1,4);putbag(body,1,2,2);putbag(body,2,3,2);putbag(body,3,4,1);putbag(body,4,5,1);w16(p+0x8a,20);w16(p+0x8c,100);memset(p+0x78,0,16);w16(p+0x78,10);p[0x7a]=3;p[0x7b]=0;p[4]=p[5]=p[6]=p[7]=0;
  C3InventoryRequest q={.action=C3_INVENTORY_USE,.move=-1,.replacement=-1,.evolution=-1};C3InventoryResult r;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_OK);CHECK(r16(p+0x8a)==40&&r16(body+0x7f2)==3);
+ /* #59: the log names what the potion did; fn_800216E8 picks 0x420D
+  * ("<name> regained health by <x>!") with x the HP gained. */
+ {int x=-1;CHECK(r.effect_count==1&&r.effects[0].code==0x15&&r.effects[0].x==20);CHECK(c3_inventory_use_message(&r,&x)==0x420d&&x==20);}
  w16(p+0x8a,100);uint8_t snapshot[122832];memcpy(snapshot,body,sizeof snapshot);CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_NO_EFFECT);CHECK(!memcmp(snapshot,body,sizeof snapshot));
  q.slot=1;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_NEED_MOVE);CHECK(r.choice_count==1&&r.choices[0]==0);CHECK(!memcmp(snapshot,body,sizeof snapshot));q.move=0;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_OK);CHECK(p[0x7a]==13);
  q.slot=2;q.move=-1;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_NO_EFFECT);w16(p+0x8a,0);CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_OK);CHECK(r16(p+0x8a)==50);
+ /* #42: Revive logs 0x16 then 0x15; 0x16 comes first in lbl_80266C7C. */
+ CHECK(r.effect_count==2&&r.effects[0].code==0x16&&r.effects[1].code==0x15&&r.effects[1].x==50&&c3_inventory_use_message(&r,NULL)==0x4204);
+ {C3InventoryResult t={0};int x=-1;CHECK(c3_inventory_use_message(&t,&x)==0x4261&&x==0);CHECK(c3_inventory_use_message(NULL,NULL)==0x4261);
+  t.effect_count=2;t.effects[0]=(C3InventoryEffect){0x15,30,0};t.effects[1]=(C3InventoryEffect){0x0b,0,0};
+  CHECK(c3_inventory_use_message(&t,&x)==0x4201&&x==0);   /* a cure and HP: "became healthy" */
+  t.effect_count=1;t.effects[0]=(C3InventoryEffect){0x0e,0,0};CHECK(c3_inventory_use_message(&t,NULL)==0x4215);
+  t.effects[0]=(C3InventoryEffect){0x17,10,2};CHECK(c3_inventory_use_message(&t,&x)==0x41fe&&x==10);
+  t.effects[0]=(C3InventoryEffect){0x1e,3,0};CHECK(c3_inventory_use_message(&t,NULL)==0x4261);}
  q.slot=4;q.move=-1;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_NEED_MOVE);q.move=0;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_OK);CHECK(p[0x7b]==1&&p[0x7a]==17);
  q.action=C3_INVENTORY_TOSS;q.slot=3;q.quantity=1;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_FORBIDDEN);
  q.action=C3_INVENTORY_GIVE;q.slot=0;CHECK(c3_inventory_apply(&state,&a,&q,&r)==C3_INVENTORY_OK);CHECK(r16(p+0x88)==1&&r16(body+0x7f2)==2);

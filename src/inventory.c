@@ -88,6 +88,8 @@ static C3InventoryCode special_use(uint8_t *p,const C3PdaAssets *a,const C3Inven
  }
  return C3_INVENTORY_FORBIDDEN;
 }
+/* itemUseAddLog: at most 32 rows. */
+static void log_effect(C3InventoryResult *r,unsigned code,unsigned x,unsigned y){if(r->effect_count<32)r->effects[r->effect_count++]=(C3InventoryEffect){(uint8_t)code,(int16_t)x,(int16_t)y};}
 static C3InventoryCode use_item(uint8_t *b,const C3PdaAssets *a,const C3InventoryRequest *q,C3InventoryResult *r,const C3InventoryItem *item){
  uint8_t *p=b+0xa0+q->party*312;uint8_t original[312];memcpy(original,p,312);size_t n;const uint8_t *param=c3_pda_entry(a,14,item->param,&n);unsigned fn=item->field_function;
  if(p[0xcb]||!r16(p))return C3_INVENTORY_FORBIDDEN;
@@ -114,19 +116,39 @@ static C3InventoryCode use_item(uint8_t *b,const C3PdaAssets *a,const C3Inventor
   * the first big-endian halfword. Clearing preserves no stale counters. */
  unsigned status=r16(p+0x64),mask=0;
  if(status==8)mask=0x20;else if(status==3||status==4)mask=0x10;else if(status==6)mask=8;else if(status==7)mask=4;else if(status==5)mask=2;
- if(mask&&(param[3]&mask)){memset(p+0x64,0,7);memset(p+0x6c,0,6);}
+ if(mask&&(param[3]&mask)){memset(p+0x64,0,7);memset(p+0x6c,0,6);log_effect(r,status==8?9:status==3?0xb:status==4?0xc:status==6?0xe:status==7?0xf:0x10,0,0);}
  unsigned hp=r16(p+0x8a),max=r16(p+0x8c),boost=param[10];int revive=(param[4]&0x40)!=0;
- if(boost&&hp<max&&((hp==0)==revive)){unsigned gain=boost==255?max:boost==254?(max/2?max/2:1):boost==253?0:boost;unsigned next=hp+gain;w16(p+0x8a,next>max?max:next);}
+ if(boost&&hp<max&&((hp==0)==revive)){unsigned gain=boost==255?max:boost==254?(max/2?max/2:1):boost==253?0:boost;unsigned next=hp+gain;if(next>max)next=max;w16(p+0x8a,next);
+  /* hpRecover: "revived" (0x16) before the HP gained (0x15). */
+  if(gain){if(revive)log_effect(r,0x16,0,0);log_effect(r,0x15,next-hp,0);}}
  for(unsigned i=0;i<4;++i){uint8_t *m=p+0x78+i*4;unsigned id=r16(m);if(!valid_move(id))continue;unsigned maxpp=max_pp(a,m);if(!maxpp)continue;
-  if((param[4]&0x88)&&q->move==(int)i&&m[3]<3){unsigned old=maxpp;m[3]=(param[4]&8)?3:(uint8_t)(m[3]+1);maxpp=max_pp(a,m);m[2]=(uint8_t)(m[2]+maxpp-old);}
-  if(param[11]&&(!(param[4]&0x20)||q->move==(int)i)&&m[2]<maxpp){unsigned next=m[2]+param[11];m[2]=(uint8_t)(next>maxpp?maxpp:next);}
+  if((param[4]&0x88)&&q->move==(int)i&&m[3]<3){unsigned old=maxpp;m[3]=(param[4]&8)?3:(uint8_t)(m[3]+1);maxpp=max_pp(a,m);m[2]=(uint8_t)(m[2]+maxpp-old);if(maxpp>old)log_effect(r,(param[4]&8)?0x1d:0x12,maxpp-old,i);}
+  if(param[11]&&(!(param[4]&0x20)||q->move==(int)i)&&m[2]<maxpp){unsigned old=m[2],next=m[2]+param[11];m[2]=(uint8_t)(next>maxpp?maxpp:next);log_effect(r,0x17,m[2]-old,i);}
  }
  unsigned total=0;for(unsigned i=0;i<6;++i)total+=r16(p+0x98+i*2);
- static const unsigned evparam[]={8,9,12,15,14,13};int changed_ev=0;
- for(unsigned i=0;i<6;++i){unsigned delta=param[evparam[i]],old=r16(p+0x98+i*2);if(!delta||old>=100||total>=510||(i==0&&r16(p)==0x12f))continue;unsigned gain=delta;if(gain>100-old)gain=100-old;if(gain>510-total)gain=510-total;w16(p+0x98+i*2,old+gain);total+=gain;changed_ev=1;}
+ static const unsigned evparam[]={8,9,12,15,14,13},evlog[]={0x13,0x14,0x19,0x1c,0x1b,0x1a};int changed_ev=0;
+ for(unsigned i=0;i<6;++i){unsigned delta=param[evparam[i]],old=r16(p+0x98+i*2);if(!delta||old>=100||total>=510||(i==0&&r16(p)==0x12f))continue;unsigned gain=delta;if(gain>100-old)gain=100-old;if(gain>510-total)gain=510-total;w16(p+0x98+i*2,old+gain);total+=gain;changed_ev=1;log_effect(r,evlog[i],gain,0);}
  if(changed_ev&&!recalculate(p,a,p[0x60]))return C3_INVENTORY_FORBIDDEN;
  if(memcmp(original,p,312))friendship(p,a,param+5,b);
  return C3_INVENTORY_OK;
+}
+uint32_t c3_inventory_use_message(const C3InventoryResult *r,int *x){
+ /* lbl_80266C7C: {log type, message, cure group}. */
+ static const struct { uint8_t code; uint16_t message; int8_t group; } table[21]={
+  {0x09,0x4208,0},{0x0a,0x4208,0},{0x0b,0x4212,1},{0x0c,0x4212,1},{0x0d,0x4212,1},{0x0e,0x4215,2},{0x0f,0x4205,3},
+  {0x10,0x420b,4},{0x11,0x44d2,5},{0x00,0x4209,6},{0x16,0x4204,-1},{0x15,0x420d,7},{0x14,0x4210,-1},{0x13,0x420e,-1},
+  {0x1c,0x4207,-1},{0x1b,0x420c,-1},{0x1a,0x420f,-1},{0x19,0x4216,-1},{0x12,0x420a,-1},{0x1d,0x420a,-1},{0x17,0x41fe,-1}};
+ if(x)*x=0;
+ unsigned n=r?(r->effect_count<32?r->effect_count:32):0,i,j=0;
+ for(i=0;i<21;++i){for(j=0;j<n&&r->effects[j].code!=table[i].code;++j){}if(j<n)break;}
+ if(i>=21)return 0x4261;
+ uint32_t message=table[i].message;if(x)*x=r->effects[j].x;
+ if(table[i].group>=0)for(unsigned k=i+1;k<21;++k){
+  if(table[k].group<0||table[k].group==table[i].group)continue;
+  for(j=0;j<n&&r->effects[j].code!=table[k].code;++j){}
+  if(j<n){message=0x4201;break;}
+ }
+ return message;
 }
 static int memo_evolution(uint8_t *body,const uint8_t *p){
  uint8_t *memo=body+0x82a8;unsigned count=r16(memo),species=r16(p);if(count>500)return 0;
