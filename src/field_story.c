@@ -495,23 +495,31 @@ static void restore_speakers(Impl *s)
         p->talking=0;
     }
 }
-static int set_motion(Impl *s,Person *p,uint32_t source_clip,uint32_t frame,uint32_t loop,char *error)
+/* The pack clip that plays an original source motion: Wes's and Rui's packs
+ * reorder their motions; other people's packs keep the source numbering.
+ * UINT32_MAX when the partner pack does not carry the motion. */
+static uint32_t pack_clip(const Impl *s,const Person *p,uint32_t source_clip)
 {
-    if(!p)return 1; /* Retail missing people return false/no-op. */
-    uint32_t clip=source_clip;
     if(p==&s->hero_actor){
-        if(source_clip>3)return fail(error,"Wes source motion %lu is not prepared",(unsigned long)source_clip);
         /* prepare_area preserves [source1,source2,source3] and appends the
          * distinct source0 at bundle3. Never alias that animation to idle. */
-        clip=source_clip==0?3:source_clip==1?s->map->idle_clip:source_clip==2?s->map->walk_clip:s->map->run_clip;
+        return source_clip==0?3:source_clip==1?s->map->idle_clip:source_clip==2?s->map->walk_clip:
+               source_clip==3?s->map->run_clip:UINT32_MAX;
     }
     if(p==&s->partner_actor){
         /* The partner pack's clip order (floor_profiles.PARTNER["clips"]). */
         static const uint8_t order[]={1,2,3,0,4,7,14,21,22,23,27,28,29,42,43,44};
-        clip=UINT32_MAX;
-        for(uint32_t i=0;i<sizeof order;++i)if(order[i]==source_clip)clip=i;
-        if(clip==UINT32_MAX){note_presentation(s,0x33,"partner_motion_not_prepared_kept_current");return 1;}
+        for(uint32_t i=0;i<sizeof order;++i)if(order[i]==source_clip)return i;
+        return UINT32_MAX;
     }
+    return source_clip;
+}
+static int set_motion(Impl *s,Person *p,uint32_t source_clip,uint32_t frame,uint32_t loop,char *error)
+{
+    if(!p)return 1; /* Retail missing people return false/no-op. */
+    uint32_t clip=pack_clip(s,p,source_clip);
+    if(p==&s->hero_actor&&clip==UINT32_MAX)return fail(error,"Wes source motion %lu is not prepared",(unsigned long)source_clip);
+    if(p==&s->partner_actor&&clip==UINT32_MAX){note_presentation(s,0x33,"partner_motion_not_prepared_kept_current");return 1;}
     if(!p->public.model&&p!=&s->hero_actor){
         p->pending_motion=1;p->pending_clip=source_clip;p->pending_frame=frame;p->pending_loop=loop;return 1;
     }
@@ -2872,7 +2880,7 @@ static int advance_people(Impl *s,float elapsed,char *error)
         if(!p->moving)continue;
         float walk,run;
         if(p->source){
-            uint32_t clip=p->source->motions[1];
+            uint32_t clip=pack_clip(s,p,p->source->motions[1]);
             /* A person still streaming in (no model yet) or a pack without
              * the walk clip: one walk cycle per second until it arrives. */
             float frames=30.0f;
@@ -2881,7 +2889,7 @@ static int advance_people(Impl *s,float elapsed,char *error)
             else if(p->public.model)note_presentation(s,0x49,"actor_walk_clip_missing_default_rate");
             walk=p->source->walk_distance/frames;run=walk;
             if(p->speed>1){
-                clip=p->source->motions[2];
+                clip=pack_clip(s,p,p->source->motions[2]);
                 frames=30.0f;
                 if(p->public.model&&clip<p->public.model->clip_count&&p->public.model->clips[clip].frame_count>=2)
                     frames=(float)(p->public.model->clips[clip].frame_count-1u)*30.0f/p->public.model->fps;
@@ -3013,7 +3021,10 @@ int c3_field_story_attach_partner(C3FieldStory *story,C3Title *model,char *error
     if(model->clip_count<3)return fail(error,"The partner pack lacks its idle, walk and run motions");
     Person *p=&s->partner_actor;
     memset(&s->partner_source,0,sizeof s->partner_source);
-    s->partner_source.index=101;s->partner_source.motions[0]=0;s->partner_source.motions[1]=1;s->partner_source.motions[2]=2;
+    /* PeopleInfo row 2's idle, walk and run source motions (PARTNER
+     * "locomotion"): set_motion maps them to pack clips 0, 1, 2. Pack
+     * indices here sent arrivals to source motion 0, the bind pose (#70). */
+    s->partner_source.index=101;s->partner_source.motions[0]=1;s->partner_source.motions[1]=2;s->partner_source.motions[2]=3;
     s->partner_source.walk_distance=s->map->walk_distance;s->partner_source.run_distance=s->map->run_distance;
     s->partner_source.radius=s->map->radius;
     p->source=&s->partner_source;p->public.model=model;p->public.index=101;
