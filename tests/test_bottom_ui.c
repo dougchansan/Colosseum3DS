@@ -265,10 +265,15 @@ int main(void)
         c3_ui_begin(&ui,guard+16,0,&a,NULL);
         c3_field_ui_draw_to(&ui,&summary,(FieldPhase)phase,(PausePage)page,0,0,"Saved.",&story,&pager);
         if(phase==FIELD_CONTROL&&page==PAUSE_CLOSED){
-            /* Regression: 302px field panel previously exceeded the HP width
-             * guard and silently vanished despite valid party data. */
-            size_t at=(66u*320u+10u)*3u;assert(ui.pixels[at]==50&&ui.pixels[at+1]==100&&ui.pixels[at+2]==150);
-            assert(ui.pixels[(114u*320u+55u)*3u]==0x88);
+            /* The P*DA hub replaced the two-Pokemon HP panel (4d35744): this
+             * fallback is only a status line, with no party panel left. */
+            size_t at=(66u*320u+10u)*3u;assert(!(ui.pixels[at]==50&&ui.pixels[at+1]==100&&ui.pixels[at+2]==150));
+            unsigned ink=0;
+            for(unsigned y=80;y<97;++y)for(unsigned x=18;x<302;++x){
+                size_t i=(y*320u+x)*3u,edge=(y*320u+4u)*3u;
+                ink+=memcmp(ui.pixels+i,ui.pixels+edge,3)!=0;
+            }
+            assert(ink>0);
         }
     }
     story.dialogue=1;story.choice=1;story.choice_no=1;story.message_id=99;
