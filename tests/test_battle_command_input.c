@@ -466,6 +466,18 @@ int main(void)
             CHECK(c3_general_ui_hud(&b, &ui, &b.events[0], pos, &mon, &hp, &max));
             CHECK(hp == b.events[0].hp[pos] && mon == b.events[0].mon[pos]);
         }
+        /* Defect #54: a hit drains the HP bar with no "took N damage"
+         * message; the move's message stays up while it drains. */
+        unsigned drains = 0;
+        for (uint32_t k = 0; k < b.event_count; ++k) {
+            const C3GeneralEvent *g = &b.events[k];
+            CHECK(!strstr(g->text, "damage"));
+            if (g->kind != C3_GB_EVENT_HP) continue;
+            CHECK(!g->text[0] && g->damage && k > 0);
+            CHECK(!strcmp(c3_general_ui_event_text(&b, g), b.events[k - 1].text) && b.events[k - 1].text[0]);
+            ++drains;
+        }
+        CHECK(drains);
         /* The command pages show the battle as it now stands. */
         ui.page = C3_GUI_ACTION;
         for (unsigned pos = 0; pos < 4; ++pos) {

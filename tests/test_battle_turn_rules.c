@@ -75,9 +75,7 @@ static unsigned hp_lost(const C3GeneralBattle *b, unsigned pos)
 {
     unsigned total = 0;
     for (uint32_t i = 0; i < b->event_count; ++i) {
-        unsigned v;
-        const char *t = b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == pos ? strstr(b->events[i].text, "took") : NULL;
-        if (t && sscanf(t, "took %u", &v) == 1) total += v;
+        if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == pos) total += b->events[i].damage;
     }
     return total;
 }
@@ -282,7 +280,7 @@ int main(void)
             CHECK(c3_general_battle_turn(&b, &pack, c, error));
             unsigned v = 0;
             for (uint32_t i = 0; i < b.event_count; ++i)
-                if (b.events[i].kind == C3_GB_EVENT_HP && b.events[i].target == 2) { const char *t = strstr(b.events[i].text, "took"); if (t && sscanf(t, "took %u", &v) == 1) break; }
+                if (b.events[i].kind == C3_GB_EVENT_HP && b.events[i].target == 2 && b.events[i].damage) { v = b.events[i].damage; break; }
             if (alone) { if (v < one_lo) one_lo = v; if (v > one_hi) one_hi = v; }
             else { if (v < two_lo) two_lo = v; if (v > two_hi) two_hi = v; }
         }

@@ -169,6 +169,10 @@ typedef struct C3GeneralEvent {
     uint8_t status;     /* a new status condition (C3_GB_SLEEP..), 0 otherwise */
     uint8_t ball;       /* the ball of the Pokemon at `actor` (item id, 0 none) */
     uint8_t hyper;      /* the Pokemon at `actor` went into Hyper Mode here */
+    /* An HP event's loss (C3_GB_EVENT_HP from damage; 0 for healing). Its
+     * text is empty: the original drains the HP bar with no message, so the
+     * message before it stays up. */
+    uint16_t damage;
     /* The opposing Shadow Pokemon's appearance (fn_8022E6F0 mode 0):
      * special: a battle special played on `actor` (fightOutPokemonDarkPokemonEffect:
      * 0x3A, 0xD9 in encounter 0x11); cutin: the partner's cut-in (model 0x32

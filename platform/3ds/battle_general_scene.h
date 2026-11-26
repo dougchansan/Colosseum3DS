@@ -105,6 +105,9 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
  * position has no box. */
 int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *shown, unsigned pos,
                       uint8_t *mon, unsigned *hp, unsigned *max_hp);
+/* The message window's text while event e is shown: its own, or for an HP
+ * drain (no text, as in the original) the message logged before it. */
+const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEvent *e);
 /* shown: the logged event being presented (its text and HP), or NULL. */
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *shown);
 #endif

@@ -198,6 +198,18 @@ int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3G
     return 1;
 }
 
+const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEvent *e)
+{
+    if (!e) return "";
+    /* An HP drain has no message of its own: the one before it stays up. */
+    if (!e->text[0] && e->kind == C3_GB_EVENT_HP && e >= b->events && e < b->events + b->event_count)
+        for (const C3GeneralEvent *p = e; p-- > b->events;) {
+            if (p->text[0]) return p->text;
+            if (p->kind != C3_GB_EVENT_HP) break;
+        }
+    return e->text;
+}
+
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *e)
 {
     C3BottomUi *s = c3_bottom_screen_begin();
@@ -213,7 +225,7 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         c3_ui_hp(s, 5 + (int)slot * 159, side ? 2 : 47, width, text, hp, max ? max : 1);
     }
     c3_ui_panel(s, 5, 94, 310, 50);
-    const char *message = e ? e->text : ui->error[0] ? ui->error : "";
+    const char *message = e ? c3_general_ui_event_text(b, e) : ui->error[0] ? ui->error : "";
     if (ui->page == C3_GUI_RESULT && b->event_count) message = b->events[b->event_count - 1].text;
     if (ui->page == C3_GUI_WAIT) message = "Waiting for the other players...";
     if (ui->page == C3_GUI_ACTION || ui->page == C3_GUI_MOVES || ui->page == C3_GUI_TARGET || ui->page == C3_GUI_SWITCH) {

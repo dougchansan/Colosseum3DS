@@ -548,7 +548,10 @@ static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok)
     if(!amount)amount=1;
     if(amount>=m->hp&&endure_ok&&m->protect==2){amount=m->hp-1u;}
     m->hp=(uint16_t)(amount>=m->hp?0:m->hp-amount);
-    if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s took %u damage.",who(b,pos),amount))return 0;
+    /* No message: the original only drains the HP bar (defect #54). */
+    unsigned logged=b->event_count;
+    if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s",""))return 0;
+    if(b->event_count>logged)b->events[logged].damage=(uint16_t)(amount>0xFFFFu?0xFFFFu:amount);
     if(!m->hp){
         if(!say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos)))return 0;
         m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);
