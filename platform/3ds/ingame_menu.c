@@ -655,7 +655,12 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
         c3_ui_text(ui,38,185,244,1,"3DS has no Controller Rumble motor.",C3_UI_MUTED);footer(ui,"D-pad: change   A: END   B: cancel");break;
     case C3_GAME_MAIL:{
         unsigned tone,sort;if(!c3_game_state_mail_settings(state,&sort,&tone)){body(m,ui,"The saved mail settings are invalid.");footer(ui,"B: back");break;}
-        snprintf(sub,sizeof sub,"%u letters   %s",m->count,sorts[sort]);header(m,ui,"MAIL",sub);
+        /* pda_menu: the list is titled 0x36B3 "<hero>'s e-mail" with the
+         * sort as 0x36BC.. + 0x36C1 ("Newest Order"); it shows no count. */
+        char title[48],order[24];text(m,&s,0x36b3,"MAIL",title,sizeof title);
+        text(m,&s,0x36bc+sort,sorts[sort],sub,sizeof sub);text(m,&s,0x36c1," Order",order,sizeof order);
+        if(strlen(sub)+strlen(order)<sizeof sub)strcat(sub,order);
+        header(m,ui,title,sub);
         unsigned first=m->selection/5u*5u;
         for(unsigned row=0;row<5&&first+row<m->count;++row){unsigned i=first+row;C3GameMail mail;c3_game_state_mail(state,m->order[i],&mail);const uint8_t *d=c3_pda_entry(&m->assets,3,mail.id,&n);
             int y=65+(int)row*29;c3_ui_rect(ui,32,y,256,28,i==m->selection?0x12502cu:0x052415u);
