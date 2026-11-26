@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned checks;
 #define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
@@ -129,6 +130,34 @@ int main(void)
         CHECK(c3_world_map_journey_pick(&journey, 0, &anim, &camera) == 19u && anim == 14u && camera == 0x0C6D1800u);
         CHECK(journey.east_index == 0u);
         CHECK(c3_world_map_journey_pick(&journey, 0, &anim, &camera) == 10u && anim == 0u); }
+
+    /* #68: each row's location image is a type-0x12 (texture) member, and
+     * the picture is drawn 2x, centred, over black in the rotated BGR8
+     * top framebuffer. */
+    {   for (uint32_t i = 0; i < c3_world_map_entry_count(); ++i) {
+            C3WorldMapEntry e; CHECK(c3_world_map_entry(i, &e) && (e.image & 0xFFFFu) == 0x1200u);
+        }
+        static uint8_t fb[400 * 240 * 3], picture[134 * 100 * 4];
+        for (uint32_t y = 0; y < 100; ++y)
+            for (uint32_t x = 0; x < 134; ++x) {
+                uint8_t *p = picture + (y * 134 + x) * 4;
+                p[0] = (uint8_t)x; p[1] = (uint8_t)y; p[2] = 200; p[3] = 255;
+            }
+        picture[3] = 0; /* transparent top-left texel shows black */
+        memset(fb, 0x5a, sizeof fb);
+#define TOP(x, y) (fb + ((size_t)(x) * 240u + (239u - (unsigned)(y))) * 3u)
+        CHECK(c3_world_map_picture(fb, picture, 134, 100) == 2u);
+        /* 268x200 at (66, 20). */
+        CHECK(TOP(65, 120)[0] == 0 && TOP(65, 120)[1] == 0 && TOP(65, 120)[2] == 0);
+        CHECK(TOP(200, 19)[0] == 0 && TOP(334, 120)[2] == 0 && TOP(200, 220)[1] == 0);
+        CHECK(TOP(66, 20)[0] == 0 && TOP(67, 21)[2] == 0);          /* alpha 0 */
+        CHECK(TOP(68, 20)[0] == 200 && TOP(68, 20)[1] == 0 && TOP(68, 20)[2] == 1);
+        CHECK(TOP(333, 219)[0] == 200 && TOP(333, 219)[1] == 99 && TOP(333, 219)[2] == 133);
+        CHECK(TOP(200, 120)[2] == 67 && TOP(200, 120)[1] == 50);
+        CHECK(c3_world_map_picture(fb, picture, 401, 10) == 0u && TOP(200, 120)[2] == 0);
+        CHECK(c3_world_map_picture(NULL, picture, 134, 100) == 0u);
+#undef TOP
+    }
 
     printf("world-map: %u checks passed\n", checks);
     return 0;

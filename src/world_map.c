@@ -1,6 +1,7 @@
 #include "colosseum3ds/world_map.h"
 
 #include <stddef.h>
+#include <string.h>
 
 /* Compile the pinned REL 3 tables unchanged, with private symbol names. */
 #define lbl_80478DDC c3_wm_entries
@@ -187,4 +188,22 @@ uint32_t c3_world_map_journey_pick(C3WorldMapJourney *journey, int west,
     if (route_animation) *route_animation = rows[row * 4u + 1u];
     if (camera) *camera = rows[row * 4u + 2u];
     return row;
+}
+
+unsigned c3_world_map_picture(uint8_t *top_bgr, const uint8_t *rgba, uint32_t width, uint32_t height)
+{
+    if (!top_bgr) return 0;
+    memset(top_bgr, 0, 400u * 240u * 3u);
+    if (!rgba || !width || !height || width > 400u || height > 240u) return 0;
+    uint32_t scale = 400u / width < 240u / height ? 400u / width : 240u / height;
+    uint32_t x0 = (400u - width * scale) / 2u, y0 = (240u - height * scale) / 2u;
+    for (uint32_t y = 0; y < height * scale; ++y)
+        for (uint32_t x = 0; x < width * scale; ++x) {
+            const uint8_t *s = rgba + ((size_t)(y / scale) * width + x / scale) * 4u;
+            uint8_t *d = top_bgr + ((size_t)(x0 + x) * 240u + (239u - (y0 + y))) * 3u;
+            d[0] = (uint8_t)(s[2] * s[3] / 255u);
+            d[1] = (uint8_t)(s[1] * s[3] / 255u);
+            d[2] = (uint8_t)(s[0] * s[3] / 255u);
+        }
+    return scale;
 }

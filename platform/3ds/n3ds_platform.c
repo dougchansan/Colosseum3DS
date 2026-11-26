@@ -2,6 +2,7 @@
 #include "stage_renderer.h"
 #include "bottom_screen.h"
 #include "colosseum3ds/touch_ring.h"
+#include "colosseum3ds/world_map.h"
 #ifdef C3_AGENT_HARNESS
 #include "agent_link.h"
 #endif
@@ -436,6 +437,17 @@ void c3_n3ds_top_loading(float fraction)
         }
     }
 #endif
+    gfxFlushBuffers();
+    gfxScreenSwapBuffers(GFX_TOP, false);
+}
+
+void c3_n3ds_top_picture(const uint8_t *rgba, uint32_t width, uint32_t height)
+{
+    u16 fb_width = 0, fb_height = 0;
+    if (gfxGetScreenFormat(GFX_TOP) != GSP_BGR8_OES) return;
+    u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &fb_width, &fb_height);
+    if (!fb || fb_width != 240 || fb_height < 400) return;
+    (void)c3_world_map_picture(fb, rgba, width, height);
     gfxFlushBuffers();
     gfxScreenSwapBuffers(GFX_TOP, false);
 }
