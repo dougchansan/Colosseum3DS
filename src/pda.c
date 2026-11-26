@@ -86,7 +86,10 @@ static int text_context(const C3PdaAssets *a,uint32_t id,const char *hero,const 
             else switch(code){
             case 0xe9:text=utf8?"\xc3\xa9":"e";break;
             case 0xc9:text=utf8?"\xc3\x89":"E";break;
-            case 0x2605:text="*";break;
+            /* The star in P*DA and the wave dash: font 0's second bank
+             * (bottom_ui pack) draws both; ASCII callers get stand-ins. */
+            case 0x2605:text=utf8?"\xe2\x98\x85":"*";break;
+            case 0xff5e:text=utf8?"\xef\xbd\x9e":"~";break;
             case 0x3000:text=" ";break;
             case 0x2031:text="???";break;
             case 0x2026:text="...";break;
