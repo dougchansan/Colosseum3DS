@@ -4,7 +4,9 @@
 #   C3_ROUTE_PDA=<pda.c3pd> build/test_story_route <newgame dir> <boot dir>
 #       <copy of pokemon-colosseum.35188.gci> tests/routes/pyrite.route [report]
 # The boot directory holds the f%03x packs of tools/prepare_story.py and
-# tools/prepare_world.py for floors 0x0F-0x22, 0x78, 0x8E and 0x66. The save
+# tools/prepare_world.py for floors 0x0F-0x22, 0x78, 0x8E and 0x66, with the
+# door tables and models of tools/prepare_sd_doors.sh (a door table without
+# its model names leaves Duking's bookshelf shut at line 25). The save
 # steps write private checkpoints under private/pyrite/saves/.
 # Checkpoint: save 35188 (Phenac, WES/RUI) + Pyrite's world-map unlock.
 set 0x3f8 1
@@ -99,6 +101,19 @@ at 2 -35
 expect 0x413 1
 run 600
 expect 0x414 1
+# After the battle function 21 places Wes on Miror B.'s stage, where the
+# original does (native 3B = fn_801860F8, (1.47, 9.75, -51)); the stage's
+# walls (CCD object 3) close it but for the front ramp. With 0x414 the
+# script drops wall 13 before Plusle (native 76) and raises 14 at the
+# south exit, so Wes walks down the ramp and around the stage (defect 60);
+# door surface 2 (door row 0xA9, native 60) opens the way to Plusle.
+expect_near 1.5 -51 3
+walk 1.5 -22
+walk 25 -35
+walk 34 -125
+touch 2
+walk 34 -160
+walk 15 -195
 # Plusle's room: person 7 (function 9) sets 0x415; main function 12 then
 # brings Duking and Silva (0x416).
 talk 7
