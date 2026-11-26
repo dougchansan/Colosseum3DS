@@ -127,6 +127,9 @@ int c3_battle_stage_load(C3BattleStage *s,const char *root,const uint16_t hp[4],
 #endif
     if(c3_stage_renderer_init(s->draw,s->count,error,cap)!=C3_RENDER_OK)goto bad;
     s->initialized=1;
+    /* #69: leading arena records are the stage; depth resets after them. */
+    {uint32_t stage=0;while(stage<s->count&&s->slots[stage]==UINT32_MAX)++stage;
+     if(!c3_stage_renderer_set_depth_split(stage)){fail(error,cap,"Battle depth split rejected.");goto bad;}}
     if(s->damage_available&&c3_stage_renderer_particle_pack(&s->particle_pack,error,cap)!=C3_RENDER_OK)return 0;
     if(s->reflect_available&&c3_stage_renderer_particle_pack(&s->reflect_pack,error,cap)!=C3_RENDER_OK)return 0;
     if(s->confusion_available){

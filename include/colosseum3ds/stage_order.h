@@ -23,4 +23,21 @@ static inline size_t c3_stage_draw_group_end(size_t start, size_t count, size_t 
     return start + 1;
 }
 
+/* Battle depth split (#69). GSgfx_BeginFrame (fn_800D3FA4) draws the stage
+ * models first, then a full-screen quad with Z-compare ALWAYS, Z-update on
+ * and colour update off that resets depth to far, then Pokemon, effect
+ * models and the WZX particles. So nothing drawn after the stage is hidden
+ * by the floor. split > 0 marks models [0, split) as the stage: a draw
+ * group never crosses split, and the depth reset precedes the first group
+ * at or after split (or, with no such group, the effects after the models). */
+static inline size_t c3_stage_draw_group_end_split(size_t start, size_t count, size_t leading, size_t split)
+{
+    size_t end = c3_stage_draw_group_end(start, count, leading);
+    return split && start < split && end > split ? split : end;
+}
+static inline int c3_stage_depth_reset_due(size_t start, size_t split, int done)
+{
+    return split && !done && start >= split;
+}
+
 #endif

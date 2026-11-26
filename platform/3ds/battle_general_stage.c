@@ -131,6 +131,9 @@ static int renderer_start(C3BattleGeneralStage *s,char *error,size_t cap)
 #endif
     if(c3_stage_renderer_init(s->draw,s->count,error,cap)!=C3_RENDER_OK)return 0;
     s->initialized=1;
+    /* #69: the arena packs lead; depth resets before the actors and effects. */
+    {uint32_t stage=0;while(stage<s->count&&s->slots[stage]==ARENA)++stage;
+     if(!c3_stage_renderer_set_depth_split(stage))return fail(error,cap,"Battle depth split rejected.");}
     if(s->damage_available&&c3_stage_renderer_particle_pack(&s->particle_pack,error,cap)!=C3_RENDER_OK)return 0;
     wzx_register_banks(s,error,cap);
     for(uint32_t i=0;i<s->count;++i){
