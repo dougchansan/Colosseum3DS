@@ -488,6 +488,31 @@ int main(void)
         }
     }
 
+    {   /* Defect #55: a snagged Pokemon's box closes from "Gotcha!" on (it is
+         * in the ball), rather than staying at 0/max for the rest of the turn. */
+        static C3GeneralBattle nb;
+        uint8_t shadow[6][0x138]; make_party(shadow, 1, 50, 2, 0);
+        CHECK(c3_general_battle_begin(&nb, &pack, 0, shadow, 21, error));
+        nb.snag = 1; nb.balls[1] = 1; /* a Master Ball: always snags */
+        if (c3_general_battle_can_snag(&nb, &pack, 0, 1, 2)) {
+            C3GeneralCommand c[2] = {{2, 1, 2}, {0, 0, 3}};
+            CHECK(c3_general_battle_turn(&nb, &pack, c, error) && nb.caught[0]);
+            C3GeneralUi ui; memset(&ui, 0, sizeof ui); ui.page = C3_GUI_EVENTS;
+            uint32_t gotcha = UINT32_MAX;
+            for (uint32_t k = 0; k < nb.event_count; ++k) if (strstr(nb.events[k].text, "Gotcha!")) { gotcha = k; break; }
+            CHECK(gotcha != UINT32_MAX && gotcha > 0);
+            uint8_t mon; unsigned hp, max;
+            CHECK(c3_general_ui_hud(&nb, &ui, &nb.events[gotcha - 1], 2, &mon, &hp, &max) && mon == 0 && hp);
+            for (uint32_t k = gotcha; k < nb.event_count; ++k)
+                CHECK(!c3_general_ui_hud(&nb, &ui, &nb.events[k], 2, &mon, &hp, &max) || mon != 0);
+            ui.page = C3_GUI_ACTION;
+            CHECK(!c3_general_ui_hud(&nb, &ui, NULL, 2, &mon, &hp, &max) || mon != 0);
+            puts("battle command input: snagged Pokemon's box closes at Gotcha!");
+        } else {
+            fprintf(stderr, "FAIL: synthetic opponent 0 is not snaggable\n"); exit(1);
+        }
+    }
+
     c3_battle_pack_free(&pack); free(bytes);
     printf("battle command input: action menu, bag, replacement, one press per UI layer, pre-turn HUD\n");
     return 0;

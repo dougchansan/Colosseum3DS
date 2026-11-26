@@ -194,6 +194,9 @@ int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3G
     unsigned h = e ? e->hp[pos] : before ? b->log_start_hp[pos] : m != 255 ? b->party[side][m].hp : 0;
     unsigned x = e ? e->max_hp[pos] : before ? b->log_start_max_hp[pos] : m != 255 ? b->party[side][m].max_hp : 0;
     if (m == 255 && !x) return 0;
+    /* A snagged Pokemon is in the hero's ball from "Gotcha!" on: its box
+     * closes rather than showing 0/max for the rest of the turn (#55). */
+    if (side == 1 && m != 255 && !h && b->caught[m]) return 0;
     *mon = m; *hp = h; *max_hp = x;
     return 1;
 }
