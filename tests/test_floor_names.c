@@ -83,7 +83,13 @@ static void original(const char *path)
     CHECK(label_is(0x01, "OUTSKIRT STAND"));
     CHECK(label_is(0x03, "PHENAC CITY"));
     CHECK(label_is(0x0F, "PYRITE TOWN"));
+    /* Defect 38: the construction site 0x66 is REALGAM TOWER in its own floor
+     * record (message 0DC3, as 0x7B), and the original's per-area name
+     * (fn_8011396C, the P*DA) reads that record. CONSTRUCTION LOT is only
+     * the world-map entry's label until flag 0x45D (gs_title.c), which the
+     * world map shows (src/world_map.c); the area header keeps the record. */
     CHECK(label_is(0x66, "REALGAM TOWER"));
+    CHECK(label_is(0x7B, "REALGAM TOWER"));
     CHECK(label_is(0x2F, "THE UNDER"));
     CHECK(label_is(C3_FLOOR_WORLD_MAP_ID, "WORLD MAP")); /* the record names no place */
     c3_floor_names_reset();
