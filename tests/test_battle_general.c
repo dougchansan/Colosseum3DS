@@ -351,6 +351,13 @@ static void synthetic(void)
     CHECK(c3_general_battle_begin(&b, &pack, 0, party, 5, error));
     turns = 0; CHECK(play(&b, &pack, &turns) == C3_GB_LOST);
     CHECK(!prize_line(&b)); /* a loss has no prize line */
+    /* Defect #30: fightActionFlowSyuuryou's loss messages, fight_common
+     * 0x7547 then 0x7548, with the hero's name (control 0x13). */
+    CHECK(b.event_count >= 2);
+    CHECK(b.events[b.event_count - 2].kind == C3_GB_EVENT_OUTCOME &&
+          !strcmp(b.events[b.event_count - 2].text, "Player is out of usable\nPOK\xc3\xa9MON!"));
+    CHECK(b.events[b.event_count - 1].kind == C3_GB_EVENT_MESSAGE && !strcmp(b.events[b.event_count - 1].text, "Player whited out!"));
+    for (uint32_t i = 0; i < b.event_count; ++i) CHECK(!strstr(b.events[i].text, "lost to"));
     memcpy(copy, party, sizeof copy);
     CHECK(c3_general_battle_writeback(&b, &pack, copy, &rw));
     CHECK(rw.result_code == 3 && rw.wipeout && rw.prize == 0 && !rw.premium && g16(copy[0] + 0x8a) == 0);

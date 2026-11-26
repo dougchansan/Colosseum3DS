@@ -1833,9 +1833,19 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
     }else if(b->outcome!=C3_GB_RUNNING&&b->info.cpu_side0)
         say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_DRAW?"The battle ended in a draw.":"%s %s won the battle!",
             b->outcome==C3_GB_WON?b->info.side0_title:b->info.title,b->outcome==C3_GB_WON?b->info.side0_trainer:b->info.trainer);
-    else if(b->outcome!=C3_GB_RUNNING){
+    else if(b->outcome==C3_GB_LOST){
+        /* fightActionFlowSyuuryou on a loss (buff 3): fight_common 0x7547
+         * "{13} is out of usable POKeMON!", the trainer's win line (trainer
+         * status 8/1, not in the battle pack), then 0x7548 "{13} whited
+         * out!"; control 0x13 is the hero trainer's name. The whiteout
+         * itself (money, party, return point) is fn_8020DAD0's, after the
+         * battle (c3_battle_story_apply). */
+        const char *w=b->side_name[0][0]?b->side_name[0]:"Player";
+        say(b,C3_GB_EVENT_OUTCOME,255,255,0,"%s is out of usable\nPOK\xc3\xa9MON!",w);
+        say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s whited out!",w);
+    }else if(b->outcome!=C3_GB_RUNNING){
         say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_WON?"You defeated %s %s!":
-            b->outcome==C3_GB_LOST?"You lost to %s %s...":"The battle with %s %s ended in a draw.",b->info.title,b->info.trainer);
+            "The battle with %s %s ended in a draw.",b->info.title,b->info.trainer);
         if(pays_prize(b))say_prize(b);
     }
     *out=*b;ok=1;if(e)e[0]=0;
