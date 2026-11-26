@@ -576,7 +576,9 @@ static WzxRun *wzx_begin_id(C3BattleGeneralStage *s, const char *name, unsigned 
     if (!c3_wzx_player_begin(&r->player, &q->pack, kind, timing, &backend, error, sizeof error)) return NULL;
     r->active = 1;
     int m = model_for_slot(s, owner);
-    if (m >= 0 && owner < 4 && s->entry_clip[owner][entry] != C3_BATTLE3D_NO_CLIP && s->entry_clip[owner][entry] < s->models[m].clip_count) {
+    /* Pokemon play the sequence's entry; of the trainers only the
+     * partner's cut-in (special 0xA0 in the hero's place) does. */
+    if (m >= 0 && (owner < 4 || (owner == 4 && s->cutin_active)) && s->entry_clip[owner][entry] != C3_BATTLE3D_NO_CLIP && s->entry_clip[owner][entry] < s->models[m].clip_count) {
         s->clips[m] = s->entry_clip[owner][entry];
         s->clocks[m] = -(float)r->player.motion_delay / 60.f; s->hold[m] = 0;
     }

@@ -70,6 +70,16 @@ typedef struct {
     int (*sound_cue)(uint32_t, uint32_t, char *, size_t);
     int (*sound_cue_pan)(uint32_t sound, float pan); /* optional: panned playback */
     int sound_owner; /* position whose sound plays next (-1: centre) */
+    /* The partner's cut-in (fn_8022E6F0): trainer sequence 0x32, loaded for
+     * a batch that shows it, takes the hero trainer's grid place (and his
+     * slot-4 body/timing/entry rows) while battle special 0xA0 plays on it;
+     * then the trainer returns and the Shadow aura plays. */
+    const C3Battle3dIndex *index;
+    int32_t cutin_model, cutin_parked; /* model indices, -1: none */
+    uint8_t cutin_active, cutin_part_bone[17];
+    float cutin_timing[C3_BATTLE3D_ENTRIES][4];
+    uint32_t cutin_entry_clip[C3_BATTLE3D_ENTRIES];
+    C3BattlePreviewEvent cutin_event; /* its appearance event: the aura follows */
     char error[192];
     FILE *trace;
 } C3BattleGeneralStage;
@@ -98,6 +108,8 @@ int c3_battle_general_stage_prepare(C3BattleGeneralStage *, const C3BattlePrevie
 /* Command menu open (1) or turn playback (0): the original camera switches
  * to its simple mode and the stage shows the command view. */
 void c3_battle_general_stage_command_phase(C3BattleGeneralStage *, int on);
+/* Whether the partner's cut-in is playing (its page's text waits for it). */
+int c3_battle_general_stage_cutin(const C3BattleGeneralStage *);
 /* Whether the submitted batch has been fully presented. */
 int c3_battle_general_stage_idle(const C3BattleGeneralStage *);
 int c3_battle_general_stage_step(C3BattleGeneralStage *, uint32_t ms, char *, size_t);

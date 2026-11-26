@@ -41,6 +41,11 @@ int main(int argc, char **argv)
     c3_battle3d_roles(&m, roles);
     CHECK(roles[0] == 1 && roles[7] == 2 && roles[8] == 1 && roles[1] == C3_BATTLE3D_NO_CLIP);
     CHECK(c3_battle3d_floor(&x, 1, name) && !strcmp(name, "floor01.c3v") && !c3_battle3d_floor(&x, 0, NULL));
+    /* A trainer sequence's pack by its file name (the partner cut-in, trn050,
+     * which no trainer row names): trainer packs only, exact names. */
+    CHECK(c3_battle3d_sequence(&x, 1, &m) && !strcmp(m.file, "trn001.c3t") && m.kind == 1);
+    CHECK(!c3_battle3d_sequence(&x, 3, NULL) && !c3_battle3d_sequence(&x, 0x32, NULL) && !c3_battle3d_sequence(NULL, 1, NULL));
+    memcpy(b + md + 128, "trn001_x.c3t", 12); CHECK(!c3_battle3d_sequence(&x, 1, NULL)); memcpy(b + md + 128, "trn001.c3t\0\0", 12);
     /* Bounds: an out-of-range model reference and an unsafe name are refused. */
     w16(b + sp, 7); CHECK(!c3_battle3d_index_decode(&x, b, size, error, sizeof error)); w16(b + sp, 0xFFFF);
     memcpy(b + md, "../x.c3t", 8); CHECK(!c3_battle3d_index_decode(&x, b, size, error, sizeof error));
@@ -53,7 +58,9 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < x.species_count; ++i) species += c3_battle3d_species(&x, (uint16_t)i, NULL);
         for (unsigned i = 0; i < x.trainer_count; ++i) trainers += c3_battle3d_trainer(&x, (uint16_t)i, NULL);
         for (unsigned i = 0; i < x.floor_count; ++i) if (c3_battle3d_floor(&x, (uint16_t)i, name)) { ++floors; printf("floor %u %s\n", i, name); }
-        printf("battle3d-index: %s models=%u species=%u trainers=%u floors=%u\n", argv[1], x.model_count, species, trainers, floors);
+        C3Battle3dModel cutin; int has_cutin = c3_battle3d_sequence(&x, 0x32, &cutin);
+        if (has_cutin) CHECK(cutin.entry_clip[0] != C3_BATTLE3D_NO_CLIP && cutin.entry_clip[7] != C3_BATTLE3D_NO_CLIP);
+        printf("battle3d-index: %s models=%u species=%u trainers=%u floors=%u partner_cutin=%d\n", argv[1], x.model_count, species, trainers, floors, has_cutin);
         c3_battle3d_index_free(&x);
     }
     return 0;

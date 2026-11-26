@@ -106,6 +106,18 @@ int c3_battle3d_trainer(const C3Battle3dIndex *x, uint16_t trainer, C3Battle3dMo
     return x && x->bytes && trainer < x->trainer_count && model(x, le16(x->bytes + x->trainer_at + 2u * trainer), out);
 }
 
+int c3_battle3d_sequence(const C3Battle3dIndex *x, uint16_t sequence, C3Battle3dModel *out)
+{
+    char want[C3_BATTLE3D_NAME];
+    if (!x || !x->bytes) return 0;
+    snprintf(want, sizeof want, "trn%03u.c3t", (unsigned)sequence);
+    for (uint32_t m = 0; m < x->model_count; ++m) {
+        C3Battle3dModel row;
+        if (model(x, m, &row) && row.kind == 1 && !strcmp(row.file, want)) { if (out) *out = row; return 1; }
+    }
+    return 0;
+}
+
 int c3_battle3d_floor(const C3Battle3dIndex *x, uint16_t floor, char name[32])
 {
     if (!x || !x->bytes || floor >= x->floor_count) return 0;
