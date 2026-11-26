@@ -27,7 +27,7 @@ void c3_link_play_log(FILE *log, const char *fmt, ...)
 {
     va_list ap;
     if (log) { fprintf(log, "[%lu] ", (unsigned long)osGetTime()); va_start(ap, fmt); vfprintf(log, fmt, ap); va_end(ap); fputc('\n', log); fflush(log); }
-    if (c3_link_play_console) { va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n"); }
+    if (c3_link_play_console) { c3_bottom_screen_console(); va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n"); }
 }
 
 int c3_link_play_pump(C3LinkSession *s)

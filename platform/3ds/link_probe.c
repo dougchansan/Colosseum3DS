@@ -33,7 +33,7 @@ void c3_link_probe_log(FILE *log, const char *fmt, ...)
 {
     va_list ap;
     if (log) { fprintf(log, "[%lu] ", (unsigned long)ms_now()); va_start(ap, fmt); vfprintf(log, fmt, ap); va_end(ap); fputc('\n', log); fflush(log); }
-    va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n");
+    c3_bottom_screen_console(); va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n");
 }
 
 static void read_config(C3LinkProbeConfig *c)
