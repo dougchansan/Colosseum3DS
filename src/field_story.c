@@ -2471,7 +2471,13 @@ unsigned c3_field_story_item_menu_items(const C3FieldStory *story,uint32_t items
 {
     const Impl *s=story?story->impl:NULL;unsigned n=0;
     if(!s)return 0;
-    for(;n<s->item_event_count&&n<8;++n)items[n]=s->item_events[n].item;
+    /* fn_800190D8 appends without checking, so a floor whose surfaces each
+     * register the same key item (the generator's GEAR) holds it twice;
+     * fn_80019070 takes the first match. The menu lists each item once. */
+    for(unsigned i=0;i<s->item_event_count&&i<8;++i){
+        unsigned k=0;while(k<n&&items[k]!=s->item_events[i].item)++k;
+        if(k==n)items[n++]=s->item_events[i].item;
+    }
     return n;
 }
 int c3_field_story_item_menu_result(C3FieldStory *story,uint32_t item,char *error)

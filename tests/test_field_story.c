@@ -1258,7 +1258,8 @@ static void pause_menu_regressions(void)
     char directory[]="/tmp/c3-field-story-pause-XXXXXX",file[1024];CHECK(mkdtemp(directory));path(file,directory,"unit.c3s");
     C3GameState game={0};synthetic_game(&game);Scene *s=calloc(1,sizeof(*s));CHECK(s);
     Program code[8];memset(code,0,sizeof code);
-    uint32_t args[2]={532,0x1000005};native(code+4,0x11,2,args,1);
+    /* #40: two surfaces register the same item; the menu lists it once. */
+    uint32_t args[2]={532,0x1000005};native(code+4,0x11,2,args,1);native(code+4,0x11,2,args,1);
     args[0]=15;native(code+5,0xad,1,args,1);
     synthetic_load(s,&game,file,code,0,0,0);
     s->area.interaction_count=1;s->area.interactions=calloc(1,sizeof(*s->area.interactions));
