@@ -121,6 +121,21 @@ lane's shared notes, `agate-sd-files.txt`). `boot/f027.c3s` must be the
 151,825-byte pack with the purification messages. No pack changed in
 this lane: the work is the engine and the route.
 
+Those 561 files had no door tables (`f024.c3d`, `f02e.c3d`,
+`f04b.c3d` ... `f05d.c3d`) or treasure tables, so on the console every
+door of both areas stayed a wall (native 60 `door_table_not_bound`,
+defect 67, 2026-11-26). `tools/prepare_sd_doors.sh` now builds them, for
+every surveyed floor at once, with the door models they name:
+
+    C3_FLOOR_SURVEY=<floor-survey.json> tools/prepare_sd_doors.sh <disc> <tour boot>[:<more model dirs>] <out> prepare
+    tools/prepare_sd_doors.sh <disc> - <out> compress    # WSL Ubuntu: numpy and zstd
+
+and `tools/check_door_packs.py --doors <out> --boot <SD boot copy>` (or
+`--listing <file list>`) fails when a floor with door rows has no door
+table, or a table, treasure table or door model is missing from the card.
+The build reproduces the 53 hand-built Agate and Mt. Battle files byte
+for byte.
+
 ## Not done
 
 - The Mt. Battle 100-trainer challenge (natives 56 and the reception's

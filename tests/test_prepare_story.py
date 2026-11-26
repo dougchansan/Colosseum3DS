@@ -385,6 +385,33 @@ class DoorPackTests(unittest.TestCase):
         self.assertEqual(story.door_objects({**auto, "door_objects": {28: 5}}, rows), {28: 5})
         self.assertEqual(story.door_objects({"floor": 0x14, "map": 0x008F0200}, rows), {})
 
+    def test_sd_door_packs_carry_their_models_and_manifest(self):
+        # Defect 67: Agate (0x24) door rows had no door table or models on
+        # the SD. A surveyed floor's door pack now ships with the models it
+        # names, and a floor without a map (0x99) still gets its treasure.
+        floors = {"auto_024": {"floor": 0x24, "map": 0x00B00200, "auto": True, "story_pack": "f024.c3s"},
+                  "auto_099": {"floor": 0x99, "auto": True, "story_pack": "f099.c3s"}}
+        doors = [{**self.row(5, floor=0x24), "resource_id": "00b01003"},
+                 {**self.row(6, floor=0x24), "resource_id": "00c01000"}]  # another archive: no model
+        treasure = [{"index": 2, "floor": 0x99, "flags": 0x20, "count": 1, "rotation": 0, "taken_flag": 7,
+                     "hide_flag": 0, "word8_low": 0, "item": 13, "position": [1.0, 2.0, 3.0]}]
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(story, "story_floors", return_value=floors):
+            models, output = Path(directory) / "tour", Path(directory) / "sd"
+            models.mkdir(), output.mkdir()
+            (models / "f024_obj3.c3t").write_bytes(b"model")
+            packs = story.write_door_packs(output, list(floors), doors, treasure, {}, [models])
+            self.assertEqual(sorted(path.name for path in output.iterdir()),
+                             ["door-packs.json", "f024.c3d", "f024_obj3.c3t", "f099.c3r"])
+            self.assertEqual((output / "f024_obj3.c3t").read_bytes(), b"model")
+            self.assertEqual(packs["f024.c3d"]["models"], ["f024_obj3.c3t"])
+            self.assertEqual(story.door_model_names((output / "f024.c3d").read_bytes()), ["f024_obj3.c3t"])
+            self.assertEqual((packs["f099.c3r"]["floor"], packs["f099.c3r"]["rows"]), (0x99, 1))
+            # A door model in none of the directories stops the build.
+            (models / "f024_obj3.c3t").unlink()
+            with self.assertRaisesRegex(ValueError, "f024_obj3.c3t"):
+                story.write_door_packs(Path(directory) / "sd", list(floors), doors, treasure, {}, [models])
+
     def test_rejects_rows_the_runtime_cannot_hold(self):
         with self.assertRaises(ValueError):
             story.encode_door_pack(3, [])
