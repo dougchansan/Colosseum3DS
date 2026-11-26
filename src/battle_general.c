@@ -303,6 +303,14 @@ static int say(C3GeneralBattle *b,C3GeneralEventKind kind,unsigned actor,unsigne
     va_list ap;va_start(ap,f);vsnprintf(e->text,sizeof e->text,f,ap);va_end(ap);
     return 1;
 }
+/* The positions before a new log starts (log_start_*): the HUD's state
+ * until the log's first event is shown. */
+static void begin_log(C3GeneralBattle *b)
+{
+    b->event_count=0;
+    for(unsigned i=0;i<4;++i){const C3GeneralMon *m=cat(b,i);
+        b->log_start_hp[i]=m?m->hp:0;b->log_start_max_hp[i]=m?m->max_hp:0;b->log_start_mon[i]=m?b->active[i/2][i%2]:NO_MON;}
+}
 static const char *who(C3GeneralBattle *b,unsigned pos)
 {
     static char text[4][40];C3GeneralMon *m=at(b,pos);
@@ -364,7 +372,7 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     for(unsigned i=0;i<info.party_count;++i)
         if(!mon_from_trainer(p,&b->party[1][b->party_count[1]],r+192+i*TRAINER_MON)){free(b);return fail(e,"Damaged opponent Pokemon record.");}
         else ++b->party_count[1];
-    memset(b->active,NO_MON,sizeof b->active);
+    memset(b->active,NO_MON,sizeof b->active);begin_log(b);
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){int n=next_healthy(b,s,a);if(n>=0)b->active[s][a]=(uint8_t)n;}
     if(b->active[0][0]==NO_MON){free(b);return fail(e,"The hero has no Pokemon able to battle.");}
     if(b->active[1][0]==NO_MON){free(b);return fail(e,"The opponent has no Pokemon.");}
@@ -409,7 +417,7 @@ int c3_general_battle_begin_link(C3GeneralBattle *out,const C3BattleEncounterInf
     b->info.party_count=counts[1];b->info.active_per_side=b->active_count;b->info.wipeout=0;b->info.prize_base=0;
     memcpy(b->info.trainer,names[1-viewer],C3_GB_NAME);b->info.trainer[C3_GB_NAME-1]=0;b->info.title[0]=0;
     for(unsigned i=0;i<C3_GB_PARTY;++i){b->info.species[i]=i<counts[1]?b->party[1][i].species:0;b->info.levels[i]=i<counts[1]?b->party[1][i].level:0;}
-    memset(b->active,NO_MON,sizeof b->active);
+    memset(b->active,NO_MON,sizeof b->active);begin_log(b);
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){int n=next_healthy(b,s,a);if(n>=0)b->active[s][a]=(uint8_t)n;}
     if(b->active[0][0]==NO_MON||b->active[1][0]==NO_MON){free(b);return fail(e,"A side has no Pokemon able to battle.");}
     if(!c3_battle_rng_next16(&b->rng,&b->quick_claw_roll)){free(b);return fail(e,"Battle random-number failure.");}
@@ -1646,7 +1654,7 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
         if(!c3_general_battle_can_replace(out,a,choice[a],taken))return fail(e,"That Pokemon cannot battle now.");
     }
     C3GeneralBattle *b=malloc(sizeof *b);if(!b)return fail(e,"Turn allocation failed.");
-    *b=*out;b->event_count=0;
+    *b=*out;begin_log(b);
     int ok=replace_fainted(p,b,choice);
     if(ok){*out=*b;if(e)e[0]=0;}
     else fail(e,"Battle turn failed: random-number or table bounds.");
@@ -1782,7 +1790,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             return fail(e,"Choose a usable move or a healthy Pokemon.");
     }
     C3GeneralBattle *b=malloc(sizeof *b);if(!b)return fail(e,"Turn allocation failed.");
-    *b=*out;b->event_count=0;++b->turn;
+    *b=*out;begin_log(b);++b->turn;
     C3GeneralCommand cmd[4]={{0}};uint8_t order[4],count=0,acted[4]={0};int ok=0;
     for(unsigned s=0;s<2;++s){
         int human=link||(s==0&&!b->info.cpu_side0);

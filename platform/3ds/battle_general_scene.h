@@ -100,6 +100,11 @@ uint16_t c3_general_ui_input(C3GeneralUi *ui, uint16_t held, uint16_t pressed);
  * deferred (ui->defer), 0 otherwise; an engine error is shown on the page
  * and command entry starts again. */
 int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBattle *b, uint16_t pressed, FILE *trace);
+/* One HP box of the HUD: the party index (255: none), HP and maximum HP at
+ * battle position pos for what has been shown so far. Returns 0 when the
+ * position has no box. */
+int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *shown, unsigned pos,
+                      uint8_t *mon, unsigned *hp, unsigned *max_hp);
 /* shown: the logged event being presented (its text and HP), or NULL. */
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *shown);
 #endif

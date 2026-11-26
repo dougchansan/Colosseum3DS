@@ -233,6 +233,11 @@ typedef struct C3GeneralBattle {
      * a side-0 CPU trainer always). replace_pending: the hero positions (bit
      * 0/1) waiting for that choice; no other command is taken meanwhile. */
     uint8_t choose_replace, replace_pending;
+    /* The battle positions as they stood before this log's first event
+     * (same shape as C3GeneralEvent hp/max_hp/mon): what the HUD keeps
+     * showing once a turn is committed until its first event plays. */
+    uint16_t log_start_hp[4], log_start_max_hp[4];
+    uint8_t log_start_mon[4];
     uint32_t event_count;
     C3GeneralEvent events[C3_GB_EVENT_LIMIT];
 } C3GeneralBattle;

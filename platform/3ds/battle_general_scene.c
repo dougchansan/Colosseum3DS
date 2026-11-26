@@ -177,21 +177,36 @@ static int bag_use(C3GeneralUi *ui, const C3BattlePack *pack, const C3GeneralBat
     return 0;
 }
 
+int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *e, unsigned pos,
+                      uint8_t *mon, unsigned *hp, unsigned *max_hp)
+{
+    unsigned side = pos / 2, slot = pos % 2;
+    if (pos >= 4 || slot >= b->active_count) return 0;
+    if (ui->page != C3_GUI_EVENTS) e = NULL;
+    /* While the log plays, the Pokemon that was there at that event (a
+     * fainted one keeps its name and level until the turn ends). A
+     * committed log none of whose events has played yet (the frames before
+     * the stage takes its first batch): the positions as they stood before
+     * it, not the end-of-turn state already in b. */
+    int before = !e && ui->page == C3_GUI_EVENTS && b->event_count;
+    uint8_t m = e ? e->mon[pos] : before ? b->log_start_mon[pos] : b->active[side][slot];
+    if (m != 255 && m >= b->party_count[side]) m = 255;
+    unsigned h = e ? e->hp[pos] : before ? b->log_start_hp[pos] : m != 255 ? b->party[side][m].hp : 0;
+    unsigned x = e ? e->max_hp[pos] : before ? b->log_start_max_hp[pos] : m != 255 ? b->party[side][m].max_hp : 0;
+    if (m == 255 && !x) return 0;
+    *mon = m; *hp = h; *max_hp = x;
+    return 1;
+}
+
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *e)
 {
     C3BottomUi *s = c3_bottom_screen_begin();
     char text[96];
     if (ui->page != C3_GUI_EVENTS) e = NULL;
     for (unsigned pos = 0; pos < 4; ++pos) {
-        unsigned side = pos / 2, slot = pos % 2;
-        if (slot >= b->active_count) continue;
-        /* While the log plays, the Pokemon that was there at that event (a
-         * fainted one keeps its name and level until the turn ends). */
-        uint8_t m = e ? e->mon[pos] : b->active[side][slot];
-        if (m != 255 && m >= b->party_count[side]) m = 255;
-        unsigned hp = e ? e->hp[pos] : m != 255 ? b->party[side][m].hp : 0;
-        unsigned max = e ? e->max_hp[pos] : m != 255 ? b->party[side][m].max_hp : 0;
-        if (m == 255 && !max) continue;
+        unsigned side = pos / 2, slot = pos % 2, hp, max;
+        uint8_t m;
+        if (!c3_general_ui_hud(b, ui, e, pos, &m, &hp, &max)) continue;
         const C3GeneralMon *mon = m != 255 ? &b->party[side][m] : NULL;
         snprintf(text, sizeof text, "%s Lv%u", mon ? mon->name : "-", mon ? mon->level : 0);
         int width = b->active_count == 2 ? 151 : 310;

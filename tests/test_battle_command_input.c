@@ -441,7 +441,42 @@ int main(void)
         CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 0);
     }
 
+    {   /* Defect #65: once a turn is committed, the frames before its first
+         * event plays show the positions as they stood before the turn, not
+         * its end-of-turn HP or a replacement already in the slot. Then each
+         * event shows its own HP. */
+        b = start;
+        b.party[0][b.active[0][0]].status = C3_GB_POISON; /* end-of-turn damage at least */
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}};
+        C3GeneralBattle before = b;
+        CHECK(c3_general_battle_turn(&b, &pack, c, error) && b.event_count);
+        int changed = 0;
+        for (unsigned pos = 0; pos < 4; ++pos) {
+            uint8_t was = before.active[pos / 2][pos % 2];
+            changed |= was != 255 && b.party[pos / 2][was].hp != before.party[pos / 2][was].hp;
+        }
+        CHECK(changed); /* the turn moved some HP */
+        C3GeneralUi ui; memset(&ui, 0, sizeof ui); ui.page = C3_GUI_EVENTS;
+        for (unsigned pos = 0; pos < 4; ++pos) {
+            uint8_t mon; unsigned hp, max;
+            unsigned side = pos / 2, slot = pos % 2;
+            CHECK(c3_general_ui_hud(&b, &ui, NULL, pos, &mon, &hp, &max));
+            uint8_t was = before.active[side][slot];
+            CHECK(mon == was && hp == before.party[side][was].hp && max == before.party[side][was].max_hp);
+            CHECK(c3_general_ui_hud(&b, &ui, &b.events[0], pos, &mon, &hp, &max));
+            CHECK(hp == b.events[0].hp[pos] && mon == b.events[0].mon[pos]);
+        }
+        /* The command pages show the battle as it now stands. */
+        ui.page = C3_GUI_ACTION;
+        for (unsigned pos = 0; pos < 4; ++pos) {
+            uint8_t mon; unsigned hp, max; unsigned side = pos / 2, slot = pos % 2;
+            if (b.active[side][slot] == 255) continue;
+            CHECK(c3_general_ui_hud(&b, &ui, &b.events[0], pos, &mon, &hp, &max));
+            CHECK(mon == b.active[side][slot] && hp == b.party[side][mon].hp);
+        }
+    }
+
     c3_battle_pack_free(&pack); free(bytes);
-    printf("battle command input: action menu, bag, replacement, one press per UI layer\n");
+    printf("battle command input: action menu, bag, replacement, one press per UI layer, pre-turn HUD\n");
     return 0;
 }
