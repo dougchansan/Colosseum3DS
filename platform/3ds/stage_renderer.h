@@ -11,8 +11,12 @@
  * 8.79 MB of RGBA8, 15.98 MB of the 32 MiB linear heap). A model is only a
  * range of the shared arena plus a texture remap, so the model bound costs
  * static bookkeeping (about 6 KiB per model), not GPU objects. The arena is
- * allocated for the scene's actual vertex total; at the bound it is 11.0 MB. */
-#define C3_STAGE_MAX_MODELS 48u
+ * allocated for the scene's actual vertex total; at the bound it is 11.0 MB.
+ * Mt. Battle's first arena (0x4C) needs about 50: 3 map packs, door objects,
+ * Wes, Rui and 44 people. 64 is the ceiling the 64-bit per-model masks
+ * (GPU skinning, battle actors) allow. */
+#define C3_STAGE_MAX_MODELS 64u
+_Static_assert(C3_STAGE_MAX_MODELS <= 64u, "per-model masks are 64-bit");
 #define C3_STAGE_MAX_VERTICES 196608u
 /* Texture slots: scene + HUD + every registered particle bank (a converted
  * C3PT v2 bank holds at most 32 RGBA8 textures of at most 64x64). */
