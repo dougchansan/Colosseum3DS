@@ -218,6 +218,7 @@ bool c3_n3ds_poll(C3N3dsInput *input)
     uint32_t keys;
     circlePosition circle = {0}, cstick = {0};
     if (!input || !aptMainLoop()) return false;
+    c3_bottom_screen_flush();
     hidScanInput(); /* libctru also scans IRRST for New 3DS extra inputs. */
     keys = hidKeysHeld();
     hidCircleRead(&circle);
@@ -345,7 +346,8 @@ int c3_n3ds_capture_bottom(const char *path)
     /* Bottom screen: 240 x 320 columns, rotated like the top screen, in
      * BGR8 or RGB565 (bottom_screen.c chooses). Written as a 24-bit BMP. */
     u16 width = 0, height = 0;
-    const u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+    (void)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+    const u8 *fb = c3_bottom_screen_pixels();
     int format = gfxGetScreenFormat(GFX_BOTTOM);
     if (!fb || width != 240 || height < 320 || (format != GSP_BGR8_OES && format != GSP_RGB565_OES)) return -1;
     FILE *file = fopen(path, "wb");
@@ -478,6 +480,7 @@ const char *c3_n3ds_data_root(void)
 
 void c3_n3ds_wait_for_exit(void)
 {
+    c3_bottom_screen_console();
     while (aptMainLoop()) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;
