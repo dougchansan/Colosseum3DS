@@ -405,7 +405,10 @@ def map_object_rows(profile):
     floor.c floorInitMap registers map model n as resource modelBase | n
     (floorReadMakeModelResID: the map member's group, type 0x10) and opens it
     with floorOpenObject, which loops clip 0 at rate 0.5; natives 73-75 then
-    play its clips by that resource. The row has no door fields."""
+    play its clips by that resource. The row has no door fields. A floor
+    without a map (a menu or cut-scene floor) has none."""
+    if not profile.get("map_objects"):
+        return []
     base = (profile["map"] & 0xFFFF0000) | 0x1000
     return [{"index": MAP_OBJECT_ROW | model, "floor": profile["floor"], "open_anim": -1, "close_anim": -1,
              "open_end_anim": -1, "close_end_anim": -1, "alternate_anim_a": -1, "alternate_anim_b": -1,
@@ -486,6 +489,58 @@ def encode_treasure_pack(floor, rows):
     return struct.pack("<4s3I", b"C3R1", 1, floor, len(rows)) + bytes(body)
 
 
+DOOR_MANIFEST = "door-packs.json"
+
+
+def door_model_names(pack):
+    """Object pack file names a C3D1 pack's rows name, in row order."""
+    count = struct.unpack_from("<I", pack, 16)[0]
+    names = (pack[32 + 64*i + 24:32 + 64*i + 64].rstrip(b"\0").decode("ascii") for i in range(count))
+    return [name for name in names if name]
+
+
+def write_door_packs(output, names, doors, treasure, retained, model_dirs=()):
+    """Write each named floor's C3D1 door pack and C3R1 treasure pack, copy
+    the object packs the door packs name from model_dirs (prepare_tour.py or
+    prepare_floor.py output) when given, and write door-packs.json: pack ->
+    floor, rows, sha256 and its door models. A door pack whose models are in
+    none of model_dirs stops the build: on the console such a door would open
+    its collision with no model (tools/check_door_packs.py)."""
+    floors = story_floors()
+    packs, missing = {}, []
+    for name in names:
+        profile = floors[name]
+        floor, prefix = profile["floor"], profile["story_pack"][:-len(".c3s")]
+        own = [row for row in doors if row["floor"] == floor] + map_object_rows(profile)
+        if own:
+            objects = {**door_objects(profile, doors),
+                       **{MAP_OBJECT_ROW | model: model for model in profile.get("map_objects", ())}}
+            files = {row: "%s_obj%d.c3t" % (prefix, model) for row, model in objects.items()}
+            own = [elevator_bone(row, files.get(row["index"]), retained) for row in own]
+            pack = encode_door_pack(floor, own, files)
+            (output / (prefix + ".c3d")).write_bytes(pack)
+            models = door_model_names(pack)
+            packs[prefix + ".c3d"] = {"floor": floor, "rows": len(own),
+                                      "sha256": hashlib.sha256(pack).hexdigest(), "models": models}
+            if model_dirs:
+                for model in models:
+                    source = next((Path(d) / model for d in model_dirs if (Path(d) / model).is_file()), None)
+                    if source is None:
+                        missing.append(model)
+                    elif source.resolve() != (output / model).resolve():
+                        (output / model).write_bytes(source.read_bytes())
+        found = [row for row in treasure if row["floor"] == floor]
+        if found:
+            pack = encode_treasure_pack(floor, found)
+            (output / (prefix + ".c3r")).write_bytes(pack)
+            packs[prefix + ".c3r"] = {"floor": floor, "rows": len(found),
+                                      "sha256": hashlib.sha256(pack).hexdigest()}
+    (output / DOOR_MANIFEST).write_text(json.dumps(packs, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if missing:
+        raise ValueError("Door models not found in --door-models: " + " ".join(sorted(missing)))
+    return packs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disc", type=Path, required=True)
@@ -494,11 +549,19 @@ def main():
                         help="Floor profile to prepare (repeatable; default: outskirt and shop)")
     parser.add_argument("--doors-only", action="store_true",
                         help="Write only area-doors.json for the selected floors")
+    parser.add_argument("--surveyed", action="store_true",
+                        help="Also select every surveyed floor (C3_FLOOR_SURVEY auto profiles)")
+    parser.add_argument("--door-models", action="append", type=Path, default=[],
+                        help="--doors-only: directory holding the <prefix>_obj<n>.c3t door models to copy "
+                             "(prepare_tour.py output; repeatable, first match wins)")
     parser.add_argument("--floor-manifest", action="append", type=Path, default=[],
                         help="prepare_floor.py manifest whose object packs retain elevator parts (repeatable)")
     args = parser.parse_args()
     try:
-        names = tuple(dict.fromkeys(args.floor or DEFAULT_FLOORS))
+        surveyed = [name for name, row in sorted(story_floors().items()) if row.get("auto")] if args.surveyed else []
+        if args.surveyed and not surveyed:
+            raise ValueError("--surveyed needs C3_FLOOR_SURVEY")
+        names = tuple(dict.fromkeys([*(args.floor or ()), *surveyed] or DEFAULT_FLOORS))
         profiles, areas, actor_tables = source_profiles(names), area_table(names), actor_table(names)
         extra_messages = extra_message_table(names)
         disc, output = verify_disc(args.disc), check_output(args.output)
@@ -509,28 +572,8 @@ def main():
             encoded = (json.dumps(doors, indent=2)+"\n").encode("utf-8")
             output.mkdir(parents=True, exist_ok=True)
             (output / "area-doors.json").write_bytes(encoded)
-            packs = {}
-            retained = retained_parts(args.floor_manifest)
-            rows_by_floor = {story_floors()[n]["floor"]: story_floors()[n] for n in names}
-            for floor, (_archive, _script, _messages, story_pack) in areas.items():
-                profile = rows_by_floor[floor]
-                own = [row for row in doors if row["floor"] == floor] + map_object_rows(profile)
-                if own:
-                    prefix = story_pack[:-len(".c3s")]
-                    name = prefix + ".c3d"
-                    objects = {**door_objects(profile, doors),
-                               **{MAP_OBJECT_ROW | model: model for model in profile.get("map_objects", ())}}
-                    files = {row: "%s_obj%d.c3t" % (prefix, model) for row, model in objects.items()}
-                    own = [elevator_bone(row, files.get(row["index"]), retained) for row in own]
-                    pack = encode_door_pack(floor, own, files)
-                    (output / name).write_bytes(pack)
-                    packs[name] = {"rows": len(own), "sha256": hashlib.sha256(pack).hexdigest()}
-                found = [row for row in treasure if row["floor"] == floor]
-                if found:
-                    name = story_pack[:-len(".c3s")] + ".c3r"
-                    pack = encode_treasure_pack(floor, found)
-                    (output / name).write_bytes(pack)
-                    packs[name] = {"rows": len(found), "sha256": hashlib.sha256(pack).hexdigest()}
+            packs = write_door_packs(output, names, doors, treasure,
+                                     retained_parts(args.floor_manifest), args.door_models)
             print(json.dumps({"output": str(output), "file": "area-doors.json", "records": len(doors),
                               "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest(),
                               "door_packs": packs}, indent=2))
