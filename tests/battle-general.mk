@@ -46,6 +46,17 @@ battle-general-check: build/test_battle_general build/test_battle_turn_rules bui
 
 test: battle-general-check
 
+# The 3D general battle stage on a stub renderer (a prepared battle3d dir as
+# argument plays the Shadow appearance: partner cut-in, then the aura).
+BATTLE_STAGE_SOURCES = platform/3ds/battle_general_stage.c src/battle3d_index.c src/title.c src/particle.c src/particle_pack.c src/wzx_damage.c src/wzx_player.c src/wzx_index.c src/wzx_camera.c src/wzx_confusion.c
+build/test_battle_general_stage: tests/test_battle_general_stage.c $(BATTLE_STAGE_SOURCES) platform/3ds/battle_general_wzx.inc platform/3ds/battle_wzx_effects.inc platform/3ds/battle_general_stage.h $(BATTLE_GENERAL_SOURCES) build/battle_rng_source.h $(HEADERS) $(UPSTREAM)
+	$(CC) $(CPPFLAGS) -D_DEFAULT_SOURCE -Iplatform/3ds -Ibuild -Isrc $(CFLAGS) tests/test_battle_general_stage.c $(BATTLE_STAGE_SOURCES) $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -lm -o $@
+all: build/test_battle_general_stage
+test: battle-general-stage-check
+.PHONY: battle-general-stage-check
+battle-general-stage-check: build/test_battle_general_stage
+	./build/test_battle_general_stage $(C3_BATTLE3D_DIR)
+
 # The 3D battle asset index (synthetic; a prepared index as argument lists it).
 build/test_battle3d_index: tests/test_battle3d_index.c src/battle3d_index.c include/colosseum3ds/battle3d_index.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_battle3d_index.c src/battle3d_index.c $(LDFLAGS) -o $@

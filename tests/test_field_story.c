@@ -1253,6 +1253,38 @@ static void step_aside_regressions(void)
     free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!rmdir(directory));
     puts("field-story follower step-aside regressions passed");
 }
+/* Relic Forest (f027 fn 4/7): native 3D walks Rui (0,101) a few steps and
+ * 3E waits. The pack holds PeopleInfo idle, walk, run at clips 0, 1, 2 and
+ * source motion 0 (the bind pose) at clip 3: she walks on clip 1 and stops
+ * on idle clip 0, never clip 3 (defect #70). */
+static void partner_scripted_walk_regressions(void)
+{
+    char directory[]="/tmp/c3-field-story-rui-XXXXXX",file[1024];CHECK(mkdtemp(directory));path(file,directory,"unit.c3s");
+    C3GameState game={0};synthetic_game(&game);Scene *s=calloc(1,sizeof(*s));C3Title rui={0};CHECK(s);
+    Program code[8];memset(code,0,sizeof code);
+    uint32_t walk[6]={0,101,1,bits(0),0,bits(-5.0f)};native(code+3,0x3d,6,walk,1);
+    uint32_t wait[3]={0,101,1};native(code+3,0x3e,3,wait,1);
+    uint32_t hide[2]={3,0};native(code+3,0x64,2,hide,1);
+    CHECK(c3_game_state_set_partner(&game,1));
+    synthetic_load(s,&game,file,code,0,0,0x1000003);s->map.scale=.1f;
+    synthetic_model(&rui);CHECK(c3_field_story_attach_partner(&s->story,&rui,error));
+    C3StoryActor *follower=c3_field_story_person(&s->story,0,101),*marker=c3_field_story_actor(&s->story,3);
+    CHECK(follower&&follower->visible&&marker&&marker->visible);
+    memset(follower->pose.position,0,sizeof follower->pose.position);
+    memcpy(follower->pose.proposed,follower->pose.position,sizeof follower->pose.position);
+    CHECK(c3_field_story_enter(&s->story,error));
+    unsigned frames=0,walked=0;
+    for(;frames<600&&marker->visible;++frames){
+        CHECK(c3_field_story_tick(&s->story,1.0f/30.0f,0,error));
+        CHECK(follower->clip!=3);
+        if(marker->visible&&fabsf(follower->pose.position[2])>.01f&&fabsf(follower->pose.position[2]+.5f)>1e-4f){
+            CHECK(follower->clip==1);++walked;}
+    }
+    CHECK(frames<600&&walked>0);
+    CHECK(fabsf(follower->pose.position[2]+.5f)<1e-4f&&follower->clip==0&&follower->loop);
+    close_scene(s);c3_title_close(&rui);free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!rmdir(directory));
+    puts("field-story partner scripted walk regressions passed");
+}
 static void pause_menu_regressions(void)
 {
     char directory[]="/tmp/c3-field-story-pause-XXXXXX",file[1024];CHECK(mkdtemp(directory));path(file,directory,"unit.c3s");
@@ -1382,6 +1414,7 @@ int main(int argc,char **argv)
     pause_menu_regressions();
     elevator_regressions();
     step_aside_regressions();
+    partner_scripted_walk_regressions();
     if(argc==3&&!strcmp(argv[1],"--premium")){premium_regressions(argv[2]);return 0;}
     if(argc<2){puts("field-story private integration skipped: supply privately prepared boot directory");return 0;}
     trace=argc>2?fopen(argv[2],"w+"):tmpfile();CHECK(trace!=NULL);

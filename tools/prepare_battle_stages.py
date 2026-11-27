@@ -41,6 +41,14 @@ SPECIES_COUNT, TRAINER_COUNT, FLOOR_COUNT = 413, 820, 50
 WES_TRAINER, WES_STARTERS = 1, (196, 197)
 POKEMON_ENTRIES = (0, 1, 2, 3, 4, 8, 10)
 TRAINER_ENTRIES = (0, 5, 10)
+# fn_8022E6F0 (fight_range_exact_8022DCB8.c): the opposing Shadow Pokemon's
+# appearance loads trainer sequence 0x32 (fn_801DE418), puts it in the hero
+# trainer's grid place and plays battle special 0xA0 on it (WZX
+# wzx_dark_pokemon_look, header entry 7). No trainer row uses that sequence,
+# so it is packaged on its own with its idle and that entry (index file
+# trn050.c3t, found by name at run time).
+PARTNER_CUTIN_SEQUENCE = 0x32
+PARTNER_CUTIN_ENTRIES = (0, 7)
 ENTRY_COUNT = 17
 ARENA_MAX_SAMPLES = 121
 ARENA_REDUCED_SAMPLES = 31
@@ -117,14 +125,17 @@ def sources(rel_bytes, dol, toc):
                 "name_id": name_id, "archive": names.get(group),
                 "source_dol_offset": PKX_TABLE + pkx * 12}
 
+    def sequence(number):
+        group, resource, name_id = struct.unpack(">III", extent(dol, TRAINER_TABLE + number * 12, 12))
+        return {"sequence": number, "group": group, "resource": resource,
+                "name_id": name_id, "archive": names.get(group),
+                "source_dol_offset": TRAINER_TABLE + number * 12}
+
     def trainer(identity):
         row = rel.row("trainer", identity)
-        sequence = u32(row, 16)
-        group, resource, name_id = struct.unpack(">III", extent(dol, TRAINER_TABLE + sequence * 12, 12))
-        return {"trainer": identity, "sequence": sequence, "group": group, "resource": resource,
-                "name_id": name_id, "archive": names.get(group),
-                "source_dol_offset": TRAINER_TABLE + sequence * 12}
+        return {"trainer": identity, **sequence(u32(row, 16))}
 
+    trainer.sequence = sequence
     return encounters, floor, species, trainer
 
 
@@ -892,7 +903,7 @@ class Run:
             path.unlink()
 
     # Models --------------------------------------------------------------
-    def prepare_model(self, binding, kind):
+    def prepare_model(self, binding, kind, wanted=None):
         geometry = self.geometry
         if not binding["archive"] or not binding["group"]:
             raise ValueError("No model resource (group %#x)" % binding["group"])
@@ -925,7 +936,8 @@ class Run:
             model = geometry.Model(scene.models[0], raw.models[0], allow_image_swaps=True, **options)
         held_blends = hold_texture_blend(model) if self.approximate else 0
         entries = clip_mapping(header, model.ends)
-        wanted = POKEMON_ENTRIES if kind == 0 else TRAINER_ENTRIES
+        if wanted is None:
+            wanted = POKEMON_ENTRIES if kind == 0 else TRAINER_ENTRIES
         idle = entries[0]["clips"][0]
         built, material_notes = [], []
         for i in range(len(model.meshes)):
@@ -1076,7 +1088,7 @@ class Run:
                 "entry_body_maps": [row["body_map"] for row in rows[:ENTRY_COUNT]],
                 "differs": [i for i, row in enumerate(rows[:ENTRY_COUNT]) if row["body_map"] != body]}
 
-    def prepare_models(self, species_ids, trainer_ids):
+    def prepare_models(self, species_ids, trainer_ids, cutin=True):
         groups = {}
         for identity in species_ids:
             try:
@@ -1092,13 +1104,20 @@ class Run:
                 self.skip("trainer", str(identity), str(error))
                 continue
             groups.setdefault(("trainer", binding["sequence"]), (binding, 1, []))[2].append(identity)
+        if cutin:
+            # The partner's cut-in model has its own key and entries; both
+            # would write trn050, so a trainer row on sequence 0x32 stops it.
+            if ("trainer", PARTNER_CUTIN_SEQUENCE) in groups:
+                raise ValueError("A trainer row uses the partner cut-in sequence %#x" % PARTNER_CUTIN_SEQUENCE)
+            groups[("cutin", PARTNER_CUTIN_SEQUENCE)] = (self.trainer.sequence(PARTNER_CUTIN_SEQUENCE), 1, [])
         for (label, number), (binding, kind, users) in sorted(groups.items()):
             key = "%s%d" % (label, number)
             users_key = "species" if kind == 0 else "trainers"
+            wanted = PARTNER_CUTIN_ENTRIES if label == "cutin" else None
             item = self.reuse("models", key)
             if item is None:
                 try:
-                    result = self.prepare_model(binding, kind)
+                    result = self.prepare_model(binding, kind, wanted)
                 except Exception as error:  # noqa: BLE001 - recorded, never substituted
                     self.cleanup(("pkx%03d" % number) if kind == 0 else ("trn%03d" % number))
                     self.skip("model", key, "%s: %s" % (type(error).__name__, error),
@@ -1109,6 +1128,8 @@ class Run:
                 item = {"key": key, **{k: v for k, v in binding.items() if k not in ("species", "trainer")},
                         **result}
             item[users_key] = sorted(set(users))
+            if label == "cutin":
+                item["partner_cutin"] = True
             self.report["models"].append(item)
             self.save()
 

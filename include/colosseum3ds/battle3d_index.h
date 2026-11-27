@@ -41,6 +41,10 @@ void c3_battle3d_index_free(C3Battle3dIndex *index);
 int c3_battle3d_species(const C3Battle3dIndex *index, uint16_t species, C3Battle3dModel *out);
 int c3_battle3d_trainer(const C3Battle3dIndex *index, uint16_t trainer, C3Battle3dModel *out);
 int c3_battle3d_floor(const C3Battle3dIndex *index, uint16_t floor, char name[32]);
+/* The trainer pack of a trainer sequence (model) id, trn<sequence>.c3t, when
+ * prepared: the partner's cut-in (sequence 0x32) is a pack no trainer row
+ * names (tools/prepare_battle_stages.py PARTNER_CUTIN_SEQUENCE). */
+int c3_battle3d_sequence(const C3Battle3dIndex *index, uint16_t sequence, C3Battle3dModel *out);
 /* The battle stage's nine presentation roles from the PKX entries:
  * Pokemon idle(0) physical(2) special(1) hit(8) faint(10) send-out(0);
  * trainer idle(0), win(5) and loss(10) at roles 7 and 8. A missing entry

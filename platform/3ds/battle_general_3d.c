@@ -191,7 +191,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
     if (!open_stage(stage, &index, &cast, pack, hp, audio, trace, error, sizeof error)) goto done;
     uint32_t first = 0, count = 0, shown = UINT32_MAX, held_logged = UINT32_MAX;
     C3GeneralUiPage drawn_page = C3_GUI_RESULT;
-    int dirty = 1;
+    int dirty = 1, drawn_cutin = 0;
     uint64_t previous = c3_n3ds_active_time_us();
     while (c3_n3ds_poll(&input)) {
 #ifdef C3_AGENT_HARNESS
@@ -315,10 +315,15 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
         if (!c3_battle_general_stage_step(stage, ms, error, sizeof error)) goto done;
         uint32_t cursor = stage->presentation.cursor < count ? stage->presentation.cursor : count ? count - 1 : 0;
         uint32_t now_shown = count ? first + cursor : UINT32_MAX;
-        if (now_shown != shown || ui.page != drawn_page) { shown = now_shown; dirty = 1; }
+        /* fn_8022E6F0 opens the partner's window only after her cut-in. */
+        int cutin = c3_battle_general_stage_cutin(stage);
+        if (now_shown != shown || ui.page != drawn_page || cutin != drawn_cutin) { shown = now_shown; dirty = 1; }
         if (dirty) {
-            c3_general_ui_draw(pack, b, &ui, shown < b->event_count ? &b->events[shown] : NULL);
-            drawn_page = ui.page; dirty = 0;
+            const C3GeneralEvent *at = shown < b->event_count ? &b->events[shown] : NULL;
+            C3GeneralEvent quiet;
+            if (at && cutin) { quiet = *at; quiet.text[0] = 0; at = &quiet; }
+            c3_general_ui_draw(pack, b, &ui, at);
+            drawn_page = ui.page; drawn_cutin = cutin; dirty = 0;
             /* probe: capture the Hyper Mode entry while its message is up */
             if (autoplay && !hyper_shot_at && shown < b->event_count && b->events[shown].hyper) hyper_shot_at = frames + 20u;
 #ifdef C3_GENERAL_3D_PROBE

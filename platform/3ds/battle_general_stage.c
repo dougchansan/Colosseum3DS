@@ -8,6 +8,10 @@
 
 #define ARENA UINT32_MAX
 #define EFFECT (UINT32_MAX - 1u)
+#define CUTIN_IDLE (UINT32_MAX - 4u)   /* the partner's cut-in model, not shown */
+#define CUTIN_PARKED (UINT32_MAX - 5u) /* the hero trainer while the cut-in stands in */
+#define PARTNER_CUTIN_SEQUENCE 0x32u
+#define PARTNER_CUTIN_SPECIAL 0xA0u
 
 static uint32_t word(const unsigned char *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static float real(const unsigned char *p){uint32_t u=word(p);float f;memcpy(&f,&u,4);return f;}
@@ -126,7 +130,7 @@ static int damage_load(C3BattleGeneralStage *s,const char *root,char *e,size_t n
 static int renderer_start(C3BattleGeneralStage *s,char *error,size_t cap)
 {
 #ifndef C3_NO_GPU_SKIN
-    {uint64_t actors=0;for(uint32_t i=0;i<s->count;++i)if(s->slots[i]<6u)actors|=UINT64_C(1)<<i;
+    {uint64_t actors=0;for(uint32_t i=0;i<s->count;++i)if(s->slots[i]<6u||(int32_t)i==s->cutin_model)actors|=UINT64_C(1)<<i;
      c3_stage_renderer_request_gpu_skin(actors);}
 #endif
     if(c3_stage_renderer_init(s->draw,s->count,error,cap)!=C3_RENDER_OK)return 0;
@@ -151,6 +155,7 @@ int c3_battle_general_stage_load(C3BattleGeneralStage *s,const C3Battle3dIndex *
     unsigned char data[128+128*16];char path[512],name[32];size_t bytes=0;
     if(!s||!x||!cast||!root||!hp)return fail(error,cap,"Invalid battle stage arguments.");
     memset(s,0,sizeof *s);s->trace=trace;s->cast=*cast;s->pack=pack;s->message_ms=1100;
+    s->index=x;s->cutin_model=s->cutin_parked=-1;
     const char *missing=c3_battle_general_stage_missing(x,cast);
     if(missing){snprintf(error,cap,"No prepared 3D %s.",missing);return 0;}
     c3_battle3d_floor(x,cast->floor,name);
@@ -266,6 +271,81 @@ static int damage_begin(C3BattleGeneralStage *s,int target,uint32_t sequence,cha
     return 1;
 }
 
+/* The status condition's or stat change's own battle special (the
+ * Shadow aura, 0x3A/0xD9, on the appearing Pokemon). */
+static void status_special(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    s->presentation.duration_ms=s->message_ms;
+    if(s->wzx&&e->effect&&e->target<4&&s->presentation.visible[e->target]){
+        const char *name=c3_wzx_index_special(&s->wzx->index,e->effect);
+        s->wzx_id=0x1000u|e->effect;
+        if(name&&wzx_begin(s,name,3,e->target,e->actor)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
+    }
+}
+
+/* battleGridReplaceTrainer(trainer, cut-in) and back: the cut-in model takes
+ * the hero trainer's grid place, and slot 4's PKX rows are exchanged with
+ * the cut-in's so the sequence reads its entries and timing. */
+static void cutin_swap(C3BattleGeneralStage *s,int on)
+{
+    int hero=on?model_for_slot(s,4):s->cutin_parked,cut=s->cutin_model;
+    if(cut<0||hero<0||(on!=0)==(s->cutin_active!=0))return;
+    uint8_t bones[17];float timing[C3_BATTLE3D_ENTRIES][4];uint32_t clips[C3_BATTLE3D_ENTRIES];
+    memcpy(bones,s->part_bone[4],sizeof bones);memcpy(s->part_bone[4],s->cutin_part_bone,sizeof bones);memcpy(s->cutin_part_bone,bones,sizeof bones);
+    memcpy(timing,s->timing[4],sizeof timing);memcpy(s->timing[4],s->cutin_timing,sizeof timing);memcpy(s->cutin_timing,timing,sizeof timing);
+    memcpy(clips,s->entry_clip[4],sizeof clips);memcpy(s->entry_clip[4],s->cutin_entry_clip,sizeof clips);memcpy(s->cutin_entry_clip,clips,sizeof clips);
+    if(on){
+        s->slots[hero]=CUTIN_PARKED;s->slots[cut]=4;s->cutin_parked=hero;
+        memcpy(s->transforms[cut],s->transforms[hero],4*sizeof(float)); /* its own scale stays */
+        s->clips[cut]=s->roles[cut][0];s->clocks[cut]=0;s->hold[cut]=0;s->appear[cut]=1;s->sampled[cut]=0;
+    }else{s->slots[cut]=CUTIN_IDLE;s->slots[hero]=4;s->cutin_parked=-1;s->sampled[hero]=0;}
+    s->cutin_active=(uint8_t)(on!=0);
+}
+
+/* fn_8022E6F0 mode 0: fn_801DE418(0x32), battleGridReplaceTrainer, special
+ * 0xA0 (kind 4) on it until it ends. Without the pack or the sequence the
+ * aura plays alone (traced drawn=0). */
+static int cutin_begin(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    int drawn=0;
+    if(s->wzx&&s->cutin_model>=0&&model_for_slot(s,4)>=0&&c3_wzx_index_special(&s->wzx->index,PARTNER_CUTIN_SPECIAL)){
+        cutin_swap(s,1);
+        drawn=wzx_special(s,PARTNER_CUTIN_SPECIAL,4,0,0)!=NULL;
+        if(!drawn)cutin_swap(s,0);
+    }
+    if(s->trace){fprintf(s->trace,"general_partner_cutin owner=%u special=0xA0 model=trn%03u drawn=%d\n",(unsigned)e->target,PARTNER_CUTIN_SEQUENCE,drawn);fflush(s->trace);}
+    if(!drawn)return 0;
+    s->cutin_event=*e;s->wzx_attack_wait=1;
+    c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
+    return 1;
+}
+
+/* Load the cut-in model for a batch that shows it (best effort: a missing
+ * pack or no room leaves the aura alone). Appended after the batch's effect
+ * models, it is released with them. */
+static void cutin_load(C3BattleGeneralStage *s,const char *root)
+{
+    C3Battle3dModel model;char path[512],problem[160]="";
+    if(s->cutin_model>=0||!s->index||!c3_battle3d_sequence(s->index,PARTNER_CUTIN_SEQUENCE,&model)||s->count>=C3_GSTAGE_MODELS||
+       snprintf(path,sizeof path,"%s/%s",root,model.file)>=(int)sizeof path)return;
+    uint32_t i=s->count;C3Title *t=&s->models[i];
+    if(!c3_title_load(t,path,problem,sizeof problem)){
+        memset(t,0,sizeof *t);
+        if(s->trace){fprintf(s->trace,"general_partner_cutin_unloaded reason=%s\n",problem);fflush(s->trace);}
+        return;
+    }
+    c3_battle3d_roles(&model,s->roles[i]);
+    if(s->roles[i][0]>=t->clip_count){c3_title_close(t);memset(t,0,sizeof *t);return;}
+    for(unsigned r=0;r<9;++r)if(s->roles[i][r]!=C3_BATTLE3D_NO_CLIP&&s->roles[i][r]>=t->clip_count)s->roles[i][r]=s->roles[i][0];
+    snprintf(s->files[i],sizeof s->files[i],"%s",model.file);
+    s->count=i+1;s->slots[i]=CUTIN_IDLE;s->clips[i]=s->roles[i][0];s->clocks[i]=0;s->hold[i]=0;s->appear[i]=1;s->sampled[i]=0;
+    memset(s->transforms[i],0,sizeof s->transforms[i]);s->transforms[i][4]=model.scale;s->draw[i]=t;
+    memcpy(s->cutin_part_bone,model.part_bone,sizeof s->cutin_part_bone);
+    memcpy(s->cutin_timing,model.timing,sizeof s->cutin_timing);
+    memcpy(s->cutin_entry_clip,model.entry_clip,sizeof s->cutin_entry_clip);
+    s->cutin_model=(int32_t)i;
+}
+
 static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 {
     C3BattleGeneralStage *s=user;
@@ -282,17 +362,10 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
         }
         break;
     case C3_PREVIEW_EVENT_STATUS:
-        s->presentation.duration_ms=s->message_ms;
-        /* fn_8022E6F0's partner cut-in (model 0x32 = trainer sequence 50
-         * playing special 0xA0 in the hero trainer's place): that model is
-         * not among the prepared battle3d packs, so the aura plays alone. */
-        if(e->cutin&&s->trace){fprintf(s->trace,"general_partner_cutin owner=%u special=0xA0 model=trn050 drawn=0\n",(unsigned)e->target);fflush(s->trace);}
-        /* The status condition's or stat change's own battle special. */
-        if(s->wzx&&e->effect&&e->target<4&&s->presentation.visible[e->target]){
-            const char *name=c3_wzx_index_special(&s->wzx->index,e->effect);
-            s->wzx_id=0x1000u|e->effect;
-            if(name&&wzx_begin(s,name,3,e->target,e->actor)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
-        }
+        /* fn_8022E6F0: the partner's cut-in first; its aura follows when
+         * special 0xA0 ends (c3_battle_general_stage_step). */
+        if(e->cutin&&cutin_begin(s,e))break;
+        status_special(s,e);
         break;
     case C3_PREVIEW_EVENT_MESSAGE:case C3_PREVIEW_EVENT_MISS:case C3_PREVIEW_EVENT_CRITICAL:
         s->presentation.duration_ms=s->message_ms;
@@ -378,6 +451,11 @@ int c3_battle_general_stage_submit(C3BattleGeneralStage *s,const C3BattlePreview
     return 1;
 }
 
+int c3_battle_general_stage_cutin(const C3BattleGeneralStage *s)
+{
+    return s&&s->cutin_active;
+}
+
 int c3_battle_general_stage_idle(const C3BattleGeneralStage *s)
 {
     return s&&s->presentation.cursor>=s->presentation.count;
@@ -427,6 +505,7 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
     }
     if(!damage_step(s,ms,error,cap))return 0;
     wzx_step(s,ms);
+    if(s->cutin_active&&!wzx_running(s,4)){cutin_swap(s,0);status_special(s,&s->cutin_event);}
     if(s->wzx_attack_wait&&!wzx_running(s,1)&&!wzx_running(s,3)&&!wzx_running(s,4))s->wzx_attack_wait=0;
     if(s->wzx_hp_wait){
         WzxRun *r=s->wzx_damage_run;
@@ -448,6 +527,10 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
         float *t=s->transforms[i];
         int visible=s->slots[i]==EFFECT?s->damage.active&&s->damage.model_visible:
                     s->slots[i]==WZX_EFFECT_SLOT?wzx_model_visible(s,i):
+                    s->slots[i]==CUTIN_IDLE||s->slots[i]==CUTIN_PARKED?0:
+                    /* fn_801EF7C4(0): every trainer and Pokemon is hidden
+                     * while the cut-in plays; only it is shown. */
+                    s->cutin_active&&s->slots[i]<6?(int32_t)i==s->cutin_model:
                     s->slots[i]>=4?1:s->presentation.visible[s->slots[i]];
         m->retained=1;m->hidden=(uint8_t)!visible;
 #ifndef C3_NO_GPU_SKIN
@@ -505,11 +588,17 @@ int c3_battle_general_stage_prepare(C3BattleGeneralStage *s,const C3BattlePrevie
                                     const char *root,char *error,size_t cap)
 {
     if(!s||!s->wzx)return 1;
-    int moves=0;for(uint32_t i=0;i<count;++i)moves|=e[i].kind==C3_PREVIEW_EVENT_MOVE||(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].effect);
-    if(!moves&&s->count==s->wzx->base_count)return 1;
+    int moves=0,cutin=0;
+    for(uint32_t i=0;i<count;++i){moves|=e[i].kind==C3_PREVIEW_EVENT_MOVE||(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].effect);
+        cutin|=e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].cutin;}
+    if(!moves&&!cutin&&s->count==s->wzx->base_count)return 1;
     if(s->initialized){if(!c3_stage_renderer_try_shutdown())return fail(error,cap,"Renderer busy during effect preparation.");s->initialized=0;}
     c3_particle_cancel(&s->particles);c3_wzx_damage_cancel(&s->damage);
+    cutin_swap(s,0);s->cutin_model=-1; /* released with the batch's models */
     wzx_prepare(s,e,count,root);
+    if(cutin){const char *name=c3_wzx_index_special(&s->wzx->index,PARTNER_CUTIN_SPECIAL);
+        if(name)(void)wzx_sequence(s,root,name);
+        cutin_load(s,root);}
     for(uint32_t i=s->wzx->base_count;i<s->count;++i)s->sampled[i]=0;
     return renderer_start(s,error,cap);
 }
