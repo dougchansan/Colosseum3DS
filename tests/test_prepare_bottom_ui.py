@@ -80,6 +80,42 @@ class BottomUiPreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ui.dol_offset(dol[:-1], 0x80000010)
 
+    @staticmethod
+    def font_file(glyphs):
+        """A font-0 file: FontFileHeader, FontBank, GlyphEntry rows, I4 pixels."""
+        rows, pixels = bytearray(), bytearray()
+        for code, fill in glyphs:
+            rows += struct.pack(">HBBI", code, 2, 22, len(pixels))
+            pixels += bytes((fill,)) * 22
+        bank = struct.pack(">HHI", len(glyphs), 0, 16 + len(rows)) + bytes(8)
+        return struct.pack(">HBBI", 0, 22, 22, 0) + bank + rows + pixels
+
+    def test_font_bank_rows_and_bounds(self):
+        font = self.font_file([(0x41, 0xFF), (0x2605, 0x11)])
+        rows = list(ui.font_bank_glyphs(font, 0, 2))
+        self.assertEqual([row[1] for row in rows], [0x41, 0x2605])
+        with self.assertRaises(ValueError):
+            list(ui.font_bank_glyphs(font, 0, 3))
+        with self.assertRaises(ValueError):
+            list(ui.font_bank_glyphs(font[:-1], 0, 2))
+
+    def test_later_banks_add_codes_but_never_replace(self):
+        # gs_msg.c walks font 0's banks in GSmsgFontOpen order: the second
+        # DOL bank supplies the star and wave dash the first lacks (#72).
+        first = self.font_file([(code, 0xFF) for code in range(32, 127)])
+        second = self.font_file([(0x20, 0x00), (0x2605, 0x77), (0xFF5E, 0x33)])
+        original = ui.font0_glyphs
+        ui.font0_glyphs = lambda dol, archives: (row for data in (first, second) for row in ui.font_bank_glyphs(
+            data, 0, struct.unpack_from(">H", data, 8)[0]))
+        try:
+            ascii_glyphs, extra = ui.extract_font(b"", {})
+        finally:
+            ui.font0_glyphs = original
+        self.assertEqual([code for code, _ in extra], [0x2605, 0xFF5E])
+        self.assertTrue(any(ascii_glyphs[0][1]))
+        self.assertEqual(ui.FONT0_BANKS, ((0x8027A500, 408), (0x802BD260, 59)))
+        self.assertEqual({row[3] for row in ui.FLOOR_GLYPHS}, {0x266A, 0x25A1})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,22 @@ static void original_choices(const char *pda,const char *game)
     tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_X);tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
     CHECK(m.page==C3_GAME_ITEM_CHOICE&&m.inventory_choice==C3_INVENTORY_NEED_MOVE);CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
     tap_inventory(&m,&state,C3_PAD_A);CHECK(m.inventory_result.code==C3_INVENTORY_OK&&p[0x7a]>0&&r16(body+0x7f2)==1);
+    /* #59/#42: a medicine names the Pokemon and what it did (fn_800216E8):
+     * Potion (item 13) 0x420D with the HP gained, Revive (item 24) 0x4204. */
+    const char *nickname="BULBASAUR";memset(p+0x2e,0,22);for(unsigned i=0;nickname[i];++i)w16(p + 0x2e + i*2,(uint8_t)nickname[i]);
+    w16(body+0x7f0,13);w16(body+0x7f2,1);w16(p+0x8a,1);CHECK(r16(p+0x8c)>21);
+    tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_X);tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
+    CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_OK&&r16(p+0x8a)==21);
+    CHECK(!strcmp(m.error,"BULBASAUR regained health\nby 20!"));
+    w16(body+0x7f0,24);w16(body+0x7f2,1);w16(p+0x8a,0);
+    tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_X);tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
+    CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_OK&&r16(p+0x8a)==r16(p+0x8c)/2);
+    CHECK(!strcmp(m.error,"BULBASAUR regained health."));
+    /* Nothing to restore: 0x4261, not a port line. */
+    w16(body+0x7f0,13);w16(body+0x7f2,1);w16(p+0x8a,r16(p+0x8c));
+    tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_X);tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
+    CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_NO_EFFECT);
+    CHECK(!strcmp(m.error,"It's meaningless to use that item."));
     free(before);c3_ingame_close(&m);c3_game_state_free(&state);free(data);
 }
 int main(int argc,char **argv)

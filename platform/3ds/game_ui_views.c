@@ -40,7 +40,7 @@ void c3_field_ui_draw_to(C3BottomUi *ui,const C3GameSummary *summary,FieldPhase 
     c3_ui_header(ui,c3_floor_label(summary->floor)?c3_floor_label(summary->floor):"UNKNOWN AREA",text);
     if(phase==FIELD_SETUP||phase==FIELD_ARRIVAL||phase==FIELD_ARRIVAL_OUT){
         c3_ui_panel(ui,7,64,306,90);
-        c3_ui_text(ui,20,80,280,3,phase==FIELD_SETUP?"Loading the original area...":"Arriving...",C3_UI_WHITE);
+        c3_ui_text(ui,20,80,280,3,phase==FIELD_SETUP?"Loading the area...":"Arriving...",C3_UI_WHITE);
     }else if(page==PAUSE_CLOSED&&story&&story->blocked[0]&&
              (!story->battle_id||story->battle_refused==story->battle_id)){
         /* A waiting story battle starts at once, as the original's does;

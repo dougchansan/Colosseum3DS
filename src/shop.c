@@ -282,19 +282,24 @@ void c3_shop_menu_draw(const C3ShopMenu *menu, const C3GameState *state, C3Botto
     int panel = menu->stage == C3_SHOP_MENU_MESSAGE || menu->stage == C3_SHOP_MENU_QUANTITY ||
                 menu->stage == C3_SHOP_MENU_SELL_QUANTITY;
     unsigned rows = panel ? PANEL_ROWS : ROWS;
+    /* The panel hides the last two rows; scroll the shown window (not the
+     * saved list position) so the selected row stays above it. */
+    unsigned top = menu->top, sell_top = menu->sell_top;
+    if (menu->cursor >= top + rows) top = menu->cursor - rows + 1;
+    if (menu->sell_cursor >= sell_top + rows) sell_top = menu->sell_cursor - rows + 1;
     if (stage == C3_SHOP_MENU_CHOICE) {
         static const char *const choices[] = {"BUY", "SELL", "QUIT"};
         for (unsigned i = 0; i < 3; ++i) c3_ui_row(ui, LIST_Y + (int)i * ROW_H, choices[i], i == menu->choice, 0);
     } else if (stage == C3_SHOP_MENU_SELL_LIST || stage == C3_SHOP_MENU_SELL_QUANTITY) {
-        for (unsigned row = 0; row < rows && menu->sell_top + row < menu->sell_count; ++row) {
-            const C3ShopSellEntry *e = &menu->sell[menu->sell_top + row];
+        for (unsigned row = 0; row < rows && sell_top + row < menu->sell_count; ++row) {
+            const C3ShopSellEntry *e = &menu->sell[sell_top + row];
             if (e->price) snprintf(value, sizeof value, "x%u  $%u", e->count, e->price);
             else snprintf(value, sizeof value, "x%u  ---", e->count);
-            c3_ui_row_value(ui, LIST_Y + (int)row * ROW_H, e->name, value, menu->sell_top + row == menu->sell_cursor, !e->price);
+            c3_ui_row_value(ui, LIST_Y + (int)row * ROW_H, e->name, value, sell_top + row == menu->sell_cursor, !e->price);
         }
     } else {
-        for (unsigned row = 0; row < rows && menu->top + row < menu->count; ++row) {
-            unsigned i = menu->top + row;
+        for (unsigned row = 0; row < rows && top + row < menu->count; ++row) {
+            unsigned i = top + row;
             snprintf(value, sizeof value, "$%u", menu->prices[i]);
             c3_ui_row_value(ui, LIST_Y + (int)row * ROW_H, menu->names[i], value, i == menu->cursor, 0);
         }

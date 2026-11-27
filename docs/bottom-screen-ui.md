@@ -60,11 +60,17 @@ or with no pack, the indicator falls back to the earlier ring of dots. The first
 ten sprites and the font are byte-identical between the two versions.
 
 The font comes from DOL address `0x8027A500`, registered by `main.c` through
-`GSmsgFontOpen`. `gs_msg.c` establishes its bank layout, variable advance,
+`GSmsgFontOpen`, followed by font 0's bank at `0x802BD260`, which `main.c`
+opens next and `GSmsgFontOpen` chains behind it (the star in P★DA, the wave
+dash, the ellipsis, a few kanji); a code in both comes from the first bank, as
+`gs_msg.c`'s lookup walks them in order. Two glyphs only a floor font holds
+(`floorReadFontPostFunc`) are added for every floor: the note ♪
+(`D2_magma_2.fsys` member `0x02850C00`) and the box □ (`M3_out.fsys` member
+`0x01E90C00`). `gs_msg.c` establishes its bank layout, variable advance,
 vertical bearing and linear I4 coverage. Preparation preserves the bearing and
 averages 2×2 coverage for the smaller display. Version 3 packs append the
-font's 315 non-ASCII glyphs (accented letters, gender signs, arrows, kana,
-full-width forms) as a code-sorted table; the text box decodes UTF-8 and the
+font's 374 non-ASCII glyphs (accented letters, gender signs, arrows, kana,
+full-width forms, the star and wave dash) as a code-sorted table; the text box decodes UTF-8 and the
 message decoder's colour markup ([systems-lane.md](systems-lane.md)).
 Printable ASCII is supported in every version;
 the source bank lacks curly braces, which display as question marks. Existing

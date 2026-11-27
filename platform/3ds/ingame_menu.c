@@ -99,6 +99,24 @@ static void inventory_clear_choices(C3IngameMenu *m)
     m->inventory.replacement_count=0;
     memset(m->inventory.replacements,0,sizeof m->inventory.replacements);
 }
+static void decoded_name(const uint8_t *p,char *out,size_t cap);
+/* fn_80021B14 / fn_800216E8: a medicine names the Pokemon and what it did
+ * ("ESPEON regained health.", "... regained health by 20!"); one that does
+ * nothing says 0x4261. The ash (one use, every fainted member) keeps the
+ * generic line. */
+static int inventory_use_message(C3IngameMenu *m,C3GameState *state,C3InventoryCode code)
+{
+    const C3InventoryResult *r=&m->inventory_result;C3InventoryItem item;C3GameSummary s;uint8_t p[312];
+    if(m->inventory.action!=C3_INVENTORY_USE||!c3_inventory_item(&m->assets,r->item,&item))return 0;
+    if(item.field_function!=0x80023b9cu&&item.field_function!=0x80023968u&&item.field_function!=0x80023068u&&item.field_function!=0x80022478u)return 0;
+    if(code!=C3_INVENTORY_OK&&code!=C3_INVENTORY_NO_EFFECT)return 0;
+    if(!c3_game_state_summary(state,&s)||!c3_game_state_pokemon(state,m->inventory.party,p))return 0;
+    char name[32],number[16];int x;
+    decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
+    uint32_t id=code==C3_INVENTORY_OK?c3_inventory_use_message(r,&x):0x4261u;
+    snprintf(number,sizeof number,"%d",code==C3_INVENTORY_OK?x:0);
+    return c3_pda_text_pokemon(&m->assets,id,s.name,s.partner,name,number,m->error,sizeof m->error);
+}
 static void inventory_done(C3IngameMenu *m,C3GameState *state)
 {
     size_t bytes;
@@ -110,6 +128,7 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
     if(code==C3_INVENTORY_NEED_MOVE||code==C3_INVENTORY_NEED_REPLACEMENT||code==C3_INVENTORY_NEED_EVOLUTION){
         m->inventory_choice=(unsigned)code;page(m,C3_GAME_ITEM_CHOICE,0);return;
     }
+    if(inventory_use_message(m,state,code)){page(m,C3_GAME_ITEM_RESULT,0);return;}
     static const char *const messages[]={"Done.","It won't have any effect.","That selection is unavailable.","That item can't be used here.","There is no room in the BAG."};
     snprintf(m->error,sizeof m->error,"%s",code<=C3_INVENTORY_FULL?messages[code]:"The saved selection changed. Please choose again.");
     page(m,C3_GAME_ITEM_RESULT,0);
@@ -636,7 +655,12 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
         c3_ui_text(ui,38,185,244,1,"3DS has no Controller Rumble motor.",C3_UI_MUTED);footer(ui,"D-pad: change   A: END   B: cancel");break;
     case C3_GAME_MAIL:{
         unsigned tone,sort;if(!c3_game_state_mail_settings(state,&sort,&tone)){body(m,ui,"The saved mail settings are invalid.");footer(ui,"B: back");break;}
-        snprintf(sub,sizeof sub,"%u letters   %s",m->count,sorts[sort]);header(m,ui,"MAIL",sub);
+        /* pda_menu: the list is titled 0x36B3 "<hero>'s e-mail" with the
+         * sort as 0x36BC.. + 0x36C1 ("Newest Order"); it shows no count. */
+        char title[48],order[24];text(m,&s,0x36b3,"MAIL",title,sizeof title);
+        text(m,&s,0x36bc+sort,sorts[sort],sub,sizeof sub);text(m,&s,0x36c1," Order",order,sizeof order);
+        if(strlen(sub)+strlen(order)<sizeof sub)strcat(sub,order);
+        header(m,ui,title,sub);
         unsigned first=m->selection/5u*5u;
         for(unsigned row=0;row<5&&first+row<m->count;++row){unsigned i=first+row;C3GameMail mail;c3_game_state_mail(state,m->order[i],&mail);const uint8_t *d=c3_pda_entry(&m->assets,3,mail.id,&n);
             int y=65+(int)row*29;c3_ui_rect(ui,32,y,256,28,i==m->selection?0x12502cu:0x052415u);

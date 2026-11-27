@@ -4,7 +4,13 @@
 typedef enum { C3_INVENTORY_USE, C3_INVENTORY_GIVE, C3_INVENTORY_TAKE, C3_INVENTORY_TOSS, C3_INVENTORY_REORDER } C3InventoryAction;
 typedef enum { C3_INVENTORY_OK, C3_INVENTORY_NO_EFFECT, C3_INVENTORY_INVALID, C3_INVENTORY_FORBIDDEN, C3_INVENTORY_FULL, C3_INVENTORY_NEED_MOVE, C3_INVENTORY_NEED_REPLACEMENT, C3_INVENTORY_NEED_EVOLUTION, C3_INVENTORY_CONFLICT } C3InventoryCode;
 typedef struct { C3InventoryAction action; unsigned pocket,slot,party,quantity,destination; int move,replacement,evolution; unsigned replacement_count; int replacements[20]; } C3InventoryRequest;
-typedef struct { C3InventoryCode code; uint16_t item,choices[20]; unsigned choice_count,learning_index; uint16_t learned_move,evolved_species; uint8_t pokemon[312]; } C3InventoryResult;
+/* One ITEMUSE2POKEMON_LOG row (fn_80144574): what a medicine did. code is
+ * the original log type (9 sleep, 0x0B/0x0C poison, 0x0E burn, 0x0F
+ * freeze, 0x10 paralysis, 0x12/0x1D PP Up/Max, 0x13.. effort values,
+ * 0x15 HP gained (x), 0x16 revived, 0x17 PP restored (x, move slot y). */
+typedef struct { uint8_t code; int16_t x,y; } C3InventoryEffect;
+typedef struct { C3InventoryCode code; uint16_t item,choices[20]; unsigned choice_count,learning_index; uint16_t learned_move,evolved_species; uint8_t pokemon[312];
+    unsigned effect_count; C3InventoryEffect effects[32]; } C3InventoryResult;
 typedef struct { uint16_t id; uint8_t kind,important,param; uint32_t name,description,field_function; } C3InventoryItem;
 unsigned c3_inventory_capacity(unsigned pocket);
 /* The item and count in one bag slot; 0 for an empty or invalid slot. */
@@ -32,5 +38,11 @@ int c3_inventory_take(C3GameState *state,const C3PdaAssets *assets,unsigned id,u
  * preserve HP, PP and all other conditions. Returns members cured or -1. */
 int c3_inventory_clear_party_poison(C3GameState *state);
 int c3_inventory_restore_party(C3GameState *state,const C3PdaAssets *assets);
+/* fn_800216E8: the message a field medicine shows, from its effect log and
+ * table lbl_80266C7C. The first effect in table order picks the line; a cure
+ * joined by an effect of another group gives 0x4201 ("<name> became
+ * healthy."); no listed effect gives 0x4261. *x receives the chosen
+ * effect's value (control 0x2F, the HP restored for 0x420D). */
+uint32_t c3_inventory_use_message(const C3InventoryResult *result,int *x);
 C3InventoryCode c3_inventory_apply(C3GameState *state,const C3PdaAssets *assets,const C3InventoryRequest *request,C3InventoryResult *result);
 #endif

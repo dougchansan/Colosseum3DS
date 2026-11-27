@@ -18,6 +18,8 @@ PROFILES = {
     "common.fsys": (743136, "f83b73c524498c1ec3ea1c04d06d391bcd6ca7e1ddd318fa33bcca0d6cf5b19a"),
     "fight_common.fsys": (194144, "3e01ba0812dabe1b99739a1c670765f9834a7d9e14d3ef5b1cdf3002e2de7bda"),
     "topmenu.fsys": (926208, "4b27263e182b3b2f0f9ce7ba0ea042cc365d718b966d641272265f3faa6e2da9"),
+    "D2_magma_2.fsys": (2390848, "c26a90a8ff4b6dfc65a98cb64eeb1fc04db9c221d3169e6bcbba0ea0e0501081"),
+    "M3_out.fsys": (1818336, "f3b2afbeca0f9d37f83c0795ba62db7853d96afdb8df5d8976f23d78ad1c5dbb"),
 }
 # C3_UI_* order. Crops are from actual GS texture atlases, measured in texels.
 SPRITES = (
@@ -120,24 +122,55 @@ def dol_offset(data, address):
     raise ValueError("Font address is not mapped")
 
 
-def extract_font(dol):
-    # main.c registers 0x8027A500 first. gs_msg.c FontFileHeader / FontBank /
-    # GlyphEntry and fn_800FD69C establish dimensions, bearing and linear I4.
-    base = dol_offset(dol, 0x8027A500)
-    font_id, width, height, _ = struct.unpack_from(">HBBI", dol, base)
+# Font 0's banks in GSmsgFontOpen order. main.c opens 0x8027A500 (ASCII,
+# accents, kana, full-width forms) and then 0x802BD260, whose font-0 bank
+# (the star in P*DA, the wave dash, ellipsis, a few kanji) GSmsgFontOpen
+# chains behind the first; gs_msg.c's glyph lookup walks the banks in that
+# order, so a code in both comes from the first.
+FONT0_BANKS = ((0x8027A500, 408), (0x802BD260, 59))
+# floorReadFontPostFunc chains a floor's own font file (an archive member)
+# behind those while the floor is loaded. Two English lines need a glyph that
+# only a floor font holds; each code has one definition on the whole disc, so
+# the pack carries it for every floor: the note in the KIDS GRID song
+# (D2_magma_2) and the box in the BERRY line (M3_out).
+FLOOR_GLYPHS = (("D2_magma_2.fsys", 0x02850C00, 3, 0x266A), ("M3_out.fsys", 0x01E90C00, 36, 0x25A1))
+
+
+def font_bank_glyphs(data, base, expected):
+    font_id, width, height, _ = struct.unpack_from(">HBBI", data, base)
     bank = base + 8
-    count = struct.unpack_from(">H", dol, bank)[0]
-    pixels = struct.unpack_from(">I", dol, bank + 4)[0]
-    if (font_id, width, height, count) != (0, 22, 22, 408):
+    count = struct.unpack_from(">H", data, bank)[0]
+    pixels = struct.unpack_from(">I", data, bank + 4)[0]
+    if (font_id, width, height, count) != (0, 22, 22, expected):
         raise ValueError("Original main font header differs")
-    glyphs, extra = {}, {}
     for i in range(count):
-        code, w, h, packed = struct.unpack_from(">HBBI", dol, bank + 16 + i * 8)
+        code, w, h, packed = struct.unpack_from(">HBBI", data, bank + 16 + i * 8)
         bearing = struct.unpack("b", bytes((packed >> 24,)))[0]
         offset = bank + pixels + (packed & 0xFFFFFF)
         stride = (w + 1) // 2
-        if not 1 <= w <= 22 or h != 22 or bearing < 0 or bearing + h > 48 or offset + stride * h > len(dol):
+        if not 1 <= w <= 22 or h != 22 or bearing < 0 or bearing + h > 48 or offset + stride * h > len(data):
             raise ValueError("Original glyph exceeds bounds")
+        yield data, code, w, bearing, offset, stride, h
+
+
+def font0_glyphs(dol, archives):
+    for address, expected in FONT0_BANKS:
+        yield from font_bank_glyphs(dol, dol_offset(dol, address), expected)
+    for name, member, expected, wanted in FLOOR_GLYPHS:
+        font = read_member(archives[name], member, 65536)
+        found = [g for g in font_bank_glyphs(font, 0, expected) if g[1] == wanted]
+        if len(found) != 1:
+            raise ValueError("Floor font lacks its glyph: " + name)
+        yield found[0]
+
+
+def extract_font(dol, archives):
+    # gs_msg.c FontFileHeader / FontBank / GlyphEntry and fn_800FD69C
+    # establish dimensions, bearing and linear I4.
+    glyphs, extra = {}, {}
+    for data, code, w, bearing, offset, stride, h in font0_glyphs(dol, archives):
+        if code in glyphs or code in extra:
+            continue
         # Area-average 2x2 coverage. Preserve original advance and top bearing
         # at half GameCube resolution, with one native pixel letter spacing.
         out = bytearray(256)
@@ -149,7 +182,7 @@ def extract_font(dol):
                     for dx in range(2):
                         sx = x * 2 + dx
                         if 0 <= sx < w and 0 <= sy < h:
-                            value = dol[offset + sy * stride + sx // 2]
+                            value = data[offset + sy * stride + sx // 2]
                             total += ((value & 15) if sx & 1 else value >> 4) * 17
                 out[y * 16 + x] = (total + 2) // 4
         (glyphs if 32 <= code <= 126 else extra)[code] = ((w + 1) // 2 + 1, bytes(out))
@@ -213,11 +246,11 @@ def prepare(main_dol, files):
         if key not in images:
             images[key] = decode_texture(read_member(archives[name], member, 1024 * 1024))
         sprites.append(crop(images[key], rect))
-    ascii_glyphs, extra = extract_font(dol)
+    ascii_glyphs, extra = extract_font(dol, archives)
     data = encode_pack(sprites, ascii_glyphs, extra)
     return data, {"format": "C3UI", "version": PACK_VERSION, "main_dol_sha1": MAIN_DOL_SHA1,
         "archives": provenance, "sprites": [{"archive": n, "member": hex(m), "crop": r} for n, m, r in SPRITES],
-        "font": {"address": "0x8027A500", "id": 0, "characters": "ASCII 32..126 (absent source braces display '?') plus %d non-ASCII glyphs" % len(extra), "resampling": "2x2 area average; original top bearing and half-width advance plus 1px spacing"},
+        "font": {"address": "0x8027A500", "id": 0, "characters": "ASCII 32..126 (absent source braces display '?') plus %d non-ASCII glyphs from font 0's DOL banks and two floor fonts" % len(extra), "resampling": "2x2 area average; original top bearing and half-width advance plus 1px spacing"},
         "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
         "scope": "Original art/font with native 320x240 layout. GS window animations are not ported."}
 
