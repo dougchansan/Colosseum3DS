@@ -26,6 +26,7 @@ static size_t scene_count;
 static C3StageVertexCache vertex_cache[C3_STAGE_MAX_MODELS];
 static uint8_t model_modulation[C3_STAGE_MAX_MODELS][4];
 static size_t draw_leading; /* stage_order.h; 0: one draw group */
+static size_t depth_split;  /* stage_order.h battle depth split; 0: none */
 
 static bool c3d_started, program_started;
 static C3D_RenderTarget *target;
@@ -294,6 +295,7 @@ int c3_stage_renderer_init(const C3Title *const *models, size_t count,
     memset(vertex_cache, 0, sizeof vertex_cache);
     memset(model_modulation, 0, sizeof model_modulation);
     draw_leading = 0;
+    depth_split = 0;
     effect_pass_reset();
     hud_texture = UINT32_MAX;
     overlay_texture = UINT32_MAX; overlay_alpha = 0.0f; overlay_scale = 1.0f;
@@ -465,6 +467,12 @@ int c3_stage_renderer_set_draw_groups(size_t leading)
 {
     if(leading>scene_count)return 0;
     draw_leading=leading;
+    return 1;
+}
+int c3_stage_renderer_set_depth_split(size_t stage_models)
+{
+    if(stage_models>scene_count)return 0;
+    depth_split=stage_models;
     return 1;
 }
 int c3_stage_renderer_set_modulation(size_t model, const uint8_t rgb[3])
@@ -1103,6 +1111,38 @@ static void draw_battle_hud(C3TitleRenderStats *stats)
 #include "confusion_renderer.inc"
 #include "effect_pass_renderer.inc"
 
+/* fn_800D3FA4's quad between the stage and everything else: depth only,
+ * ALWAYS, written at the far end (PICA reversed depth: 0 is far; a hair
+ * inside so the plane is not clipped). */
+static void depth_reset(C3TitleRenderStats *stats)
+{
+    C3D_Mtx identity;
+    Mtx_Identity(&identity);
+    skin_restore(&scenes[0], &identity);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, mvp_location, &identity);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, color_pass_location, 1, 0, 0, 0);
+    for (int stage = 0; stage < 6; ++stage) C3D_TexEnvInit(C3D_GetTexEnv(stage));
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+    static const float clip[3][2] = {{-1,-1},{3,-1},{-1,3}};
+    const float far_z = -1.0f/65536.0f;
+    C3D_ImmDrawBegin(GPU_TRIANGLES);
+    for (unsigned i = 0; i < 3; ++i) {
+        C3D_ImmSendAttrib(clip[i][0], clip[i][1], far_z, 1);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+        C3D_ImmSendAttrib(0, 0, 0, 0);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+    }
+    C3D_ImmDrawEnd();
+    if (stats) { stats->draw_calls++; stats->vertices += 3; }
+}
+
 int c3_stage_renderer_draw(const C3Title *const *models, size_t count,
                           const C3TitleCamera *authored_camera, float fade,
                           C3TitleRenderStats *stats, char *error, size_t capacity)
@@ -1278,8 +1318,14 @@ int c3_stage_renderer_draw(const C3Title *const *models, size_t count,
          * then each later model draw opaque-then-translucent in turn, as
          * GSmodel submits them; otherwise every model shares one group. */
         size_t lead = capture || offscreen ? 0u : draw_leading;
+        /* #69: the main pass resets depth after the battle stage; the
+         * confusion capture redraws every model in one pass, as the
+         * original's capture does. */
+        size_t split = capture || offscreen ? 0u : depth_split;
+        int reset_done = 0;
         for (size_t group = 0, group_end; group < count; group = group_end) {
-        group_end = c3_stage_draw_group_end(group, count, lead);
+        group_end = c3_stage_draw_group_end_split(group, count, lead, split);
+        if (c3_stage_depth_reset_due(group, split, reset_done)) { depth_reset(stats); reset_done = 1; }
         for (unsigned pass = 0; pass < passes; ++pass) {
             for (size_t model = group; model < group_end; ++model) {
                 if (!capture && tv.configured && (offscreen ? model != tv.model : model == tv.model)) continue;
@@ -1379,6 +1425,8 @@ int c3_stage_renderer_draw(const C3Title *const *models, size_t count,
             }
         }
         } /* draw groups */
+        /* A stage with no later model still resets before the effects. */
+        if (c3_stage_depth_reset_due(count, split, reset_done)) depth_reset(stats);
     } /* The texture-backed pass precedes the main camera in one GPU queue. */
     /* Composites, particles, HUD and fade assume the title program. */
     skin_restore(&scenes[0], &mvp);

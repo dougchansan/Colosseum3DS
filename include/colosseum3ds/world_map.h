@@ -56,6 +56,15 @@ int c3_world_map_choose(const C3WorldMap *map, int visible_index,
  * and 0 when a flag read fails. */
 uint32_t c3_world_map_info_message(uint32_t index, C3WorldMapFlag flag, void *context);
 
+/* The location picture of the highlighted destination (the row's image
+ * resource, a 134x100 still; boot/worldmap.c3w keys 3 + row). Clears a
+ * 400x240 top framebuffer in libctru's rotated BGR8 layout (columns of 240
+ * pixels, bottom row first) to black and draws rgba (top-down rows) over it
+ * at the largest whole scale that fits, centred. Returns the scale, or 0
+ * (screen left black) for an image that does not fit. */
+#define C3_WORLD_MAP_PICTURE_KEY 3u
+unsigned c3_world_map_picture(uint8_t *top_bgr, const uint8_t *rgba, uint32_t width, uint32_t height);
+
 /* The journey (menu 0xC3, gs_title.c fn_80025F84). Two cycling indices
  * (lbl_8047A394 east, lbl_8047A398 west) live for the whole session; the
  * world map's open (fn_800259B0) does not reset them. */

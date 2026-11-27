@@ -100,7 +100,8 @@ int c3_world_map_scene_available(void) { return 1; }
 typedef struct { const uint8_t *rgba; uint32_t w, h; } MapImage;
 typedef struct { uint16_t item; int16_t x, y; uint16_t w, h; } MapItem;
 typedef struct {
-    uint8_t *data; MapImage image[3]; MapItem items[16]; uint32_t item_count;
+    /* image 0-2 map, cursor, marker; 3 + row: the row's location picture. */
+    uint8_t *data; MapImage image[C3_WORLD_MAP_PICTURE_KEY + 16]; MapItem items[16]; uint32_t item_count;
 } MapPack;
 
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -126,7 +127,7 @@ static int pack_load(MapPack *pack)
         uint32_t key = le32(d + at), w = le32(d + at + 4), h = le32(d + at + 8);
         at += 12;
         if (!w || !h || w > 640 || h > 480 || at + (size_t)w * h * 4 > (size_t)size) goto bad;
-        if (key < 3) { pack->image[key].rgba = d + at; pack->image[key].w = w; pack->image[key].h = h; }
+        if (key < C3_WORLD_MAP_PICTURE_KEY + 16) { pack->image[key].rgba = d + at; pack->image[key].w = w; pack->image[key].h = h; }
         at += (size_t)w * h * 4;
     }
     for (uint32_t i = 0; i < items && i < 16; ++i, at += 10) {
@@ -161,11 +162,12 @@ static int pack_hit(const MapPack *pack, const C3WorldMap *map, int x, int y)
     return best;
 }
 
-/* Top screen: the highlighted destination's exterior map packs (already on
- * the SD card for the field), streamed on the second core by the area
- * prefetch and orbited by a slow camera. A port presentation; the original
- * shows a still snapshot. The prefetch keeps the packs: when the player
- * travels to this destination, the field load takes them. */
+/* Top screen: the highlighted destination's location picture, the still the
+ * original menu shows (#68: its row's image resource, from the pack). The
+ * destination's exterior map packs still stream on the second core: when
+ * the player travels there, the field load takes them. An older pack
+ * without pictures falls back to orbiting those packs with a slow camera,
+ * which shows the map's edges the original never reveals. */
 #define PREVIEW_REST 0.35f   /* seconds the cursor rests before loading */
 #define PREVIEW_SPEED 0.30f  /* orbit, radians per second */
 typedef struct {
@@ -175,6 +177,8 @@ typedef struct {
     int streaming, ready;
     float center[3], radius, angle, clock, rest;
     int walk_bounds; float walk_lo[3], walk_hi[3]; /* the area's walkable ground */
+    const MapImage *picture; /* highlighted row's still, or NULL */
+    int shown;               /* the picture is on screen */
 } Preview;
 static Preview *preview;
 
@@ -255,6 +259,15 @@ static void preview_frame(float seconds, FILE *trace)
     preview->rest += seconds;
     if (preview->wanted && preview->wanted != preview->floor && !preview->streaming && preview->rest >= PREVIEW_REST)
         preview_start(preview->wanted, trace);
+    if (preview->picture) {
+        /* The packs only prefetch for travel; nothing draws them. */
+        if (preview->ready) { (void)c3_render_recover(trace, "world-map-preview", 0, C3_RECOVER_DRAIN); preview->ready = 0; preview->count = 0; }
+        if (preview->streaming && c3_area_prefetch_done() >= c3_area_prefetch_count()) preview->streaming = 0;
+        c3_n3ds_top_picture(preview->picture->rgba, preview->picture->w, preview->picture->h);
+        preview->shown = 1;
+        return;
+    }
+    preview->shown = 0;
     preview_poll(trace);
     if (!preview->ready) {
         unsigned total = c3_area_prefetch_count();
@@ -880,7 +893,7 @@ int c3_world_map_scene_run(C3GameState *state, FILE *trace, char *error, size_t 
                   map_loaded = 1;
                   while (f && fgets(line, sizeof line, f)) if (sscanf(line, "map %lx", &a) == 1 && map_count < 32) map_floor[map_count++] = (uint32_t)a;
                   if (f) fclose(f); }
-              if (waited >= 120 && preview && preview->ready && map_next < map_count) {
+              if (waited >= 120 && preview && (preview->ready || preview->shown) && map_next < map_count) {
                   waited = 0;
                   for (uint32_t i = 0; i < map.visible_count; ++i) {
                       C3WorldMapEntry e; int idx = c3_world_map_visible(&map, i);
@@ -888,7 +901,7 @@ int c3_world_map_scene_run(C3GameState *state, FILE *trace, char *error, size_t 
                   }
                   if (trace) { fprintf(trace, "probe_map_choice floor=%03lx found=%d\n", (unsigned long)map_floor[map_next], choice >= 0); fflush(trace); }
                   ++map_next;
-              } else if (waited >= 120 && preview && preview->ready) {
+              } else if (waited >= 120 && preview && (preview->ready || preview->shown)) {
                   waited = 0;
                   for (uint32_t n = 0; n < map.visible_count; ++n) {
                       uint32_t i = (rotation + n) % map.visible_count;
@@ -967,8 +980,10 @@ int c3_world_map_scene_run(C3GameState *state, FILE *trace, char *error, size_t 
             if (native) draw_native(&pack, &map, note); else draw(&map, note);
             /* The highlighted destination becomes the top screen's preview. */
             C3WorldMapEntry entry; int index = c3_world_map_visible(&map, map.cursor);
-            if (preview && index >= 0 && c3_world_map_entry((uint32_t)index, &entry) && entry.floor != preview->wanted) {
-                preview->wanted = entry.floor; preview->rest = 0;
+            if (preview && index >= 0 && c3_world_map_entry((uint32_t)index, &entry)) {
+                const MapImage *still = native && (uint32_t)index < 16 ? pack.image + C3_WORLD_MAP_PICTURE_KEY + index : NULL;
+                preview->picture = still && still->rgba ? still : NULL;
+                if (entry.floor != preview->wanted) { preview->wanted = entry.floor; preview->rest = 0; }
             }
             dirty = 0;
         }

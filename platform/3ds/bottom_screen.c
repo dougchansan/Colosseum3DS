@@ -11,7 +11,14 @@ static C3BottomUi screen;
 static unsigned char frame[320u*240u*3u];
 static size_t pending_bytes;
 static int pending_format;
-
+/* Publication is triple-buffered (#64). Slot 0 is libctru's single bottom
+ * buffer, which the text console also draws into; slots 1 and 2 are VRAM.
+ * A frame is copied into a slot that is neither scanning out nor queued for
+ * the next vblank, then queued with gspPresentBuffer, so a copy never lands
+ * in the image being scanned and nothing waits for vblank. */
+#define SLOT_BYTES (320u*240u*3u)
+static unsigned char *slots[3];
+static int slot_shown,slot_queued,slot_select,slots_tried;
 
 void c3_bottom_screen_init(void)
 {
@@ -30,6 +37,7 @@ void c3_bottom_screen_init(void)
 void c3_bottom_screen_close(void)
 {
     free(pack);pack=NULL;assets=(C3UiAssets){0};pending_bytes=0;
+    if(!slots[1])slots_tried=0; /* retry VRAM on the next publication */
 }
 
 int c3_bottom_screen_has_original_assets(void){return pack!=NULL;}
@@ -45,13 +53,58 @@ C3BottomUi *c3_bottom_screen_begin(void)
     return &screen;
 }
 
+static void present_slot(int slot,int format)
+{
+    /* The same framebuffer descriptor libctru builds for the bottom screen:
+     * pixel format, 240-pixel column stride, and the memory-type bits for
+     * the buffer's location (0x300 VRAM, 0x100 FCRAM). */
+    u32 phys=osConvertVirtToPhys(slots[slot]);
+    u32 mode=(u32)format|(phys>=0x18000000u&&phys<0x18600000u?0x300u:0x100u);
+    u32 stride=240u*(format==GSP_RGB565_OES?2u:3u);
+    slot_select^=1;
+    gspPresentBuffer(GFX_BOTTOM,(unsigned)slot_select,slots[slot],slots[slot],stride,mode);
+    slot_queued=slot;
+}
+
 void c3_bottom_screen_present(void)
 {
     if(!pending_bytes)return;
-    int format=gfxGetScreenFormat(GFX_BOTTOM)==GSP_RGB565_OES?C3_UI_ROTATED_RGB565:C3_UI_ROTATED_BGR8;
-    unsigned char *pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
-    if(pixels&&format==pending_format){memcpy(pixels,frame,pending_bytes);gfxFlushBuffers();}
+    int screen_format=gfxGetScreenFormat(GFX_BOTTOM);
+    int format=screen_format==GSP_RGB565_OES?C3_UI_ROTATED_RGB565:C3_UI_ROTATED_BGR8;
+    unsigned char *console=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
+    if(!console||format!=pending_format){pending_bytes=0;return;}
+    if(!slots_tried){
+        slots_tried=1;slots[1]=vramAlloc(SLOT_BYTES);slots[2]=vramAlloc(SLOT_BYTES);
+        if(!slots[1]||!slots[2]){vramFree(slots[1]);vramFree(slots[2]);slots[1]=slots[2]=NULL;}
+    }
+    slots[0]=console;
+    if(!slots[1]){
+        /* No VRAM: the old single-buffer copy (may tear, never fails). */
+        memcpy(console,frame,pending_bytes);gfxFlushBuffers();pending_bytes=0;return;
+    }
+    /* Once GSP has taken the queued descriptor, that slot is on screen. */
+    if(!gspIsPresentPending(GFX_BOTTOM))slot_shown=slot_queued;
+    int target=0;
+    while(target==slot_shown||target==slot_queued)++target;
+    memcpy(slots[target],frame,pending_bytes);
+    GSPGPU_FlushDataCache(slots[target],(u32)pending_bytes);
+    present_slot(target,screen_format);
     pending_bytes=0;
+}
+
+void c3_bottom_screen_console(void)
+{
+    /* Text console output lands in slot 0; put it back on screen. */
+    if(!slots[1]||(slot_shown==0&&slot_queued==0))return;
+    if(!gspIsPresentPending(GFX_BOTTOM))slot_shown=slot_queued;
+    slots[0]=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
+    if(slots[0])present_slot(0,gfxGetScreenFormat(GFX_BOTTOM));
+}
+
+const unsigned char *c3_bottom_screen_pixels(void)
+{
+    /* The newest published image (queued or already on screen). */
+    return slots[1]?slots[slot_queued]:gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
 }
 
 void c3_bottom_screen_title(int waiting,int accepted)

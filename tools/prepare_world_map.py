@@ -10,7 +10,9 @@ data: keep it private and never commit it.
 C3W1 layout (little endian):
   "C3W1", u32 image count, u32 item count
   per image: u32 key, u32 width, u32 height, width*height RGBA8
-    key 0 map (320x240), 1 cursor (outline diamond), 2 marker (solid diamond)
+    key 0 map (320x240), 1 cursor (outline diamond), 2 marker (solid diamond),
+    3 + n the location picture of world-map table row n (134x100; the
+    original menu shows it for the highlighted destination)
   per item: u16 item id, s16 x, s16 y, u16 w, u16 h  (bottom-screen pixels)
 """
 import argparse
@@ -24,6 +26,10 @@ import prepare_pda as pda
 MAP_IMAGE, SPRITES = 0x0C681200, 0x0C691200
 ITEM_TABLE, ITEM_BYTES = 0x802EF0A8, 0x1C
 DESTINATION_ITEMS = (0x907, 0x908, 0x909, 0x90A, 0x90B, 0x90C, 0x90D, 0x918, 0x919)
+# REL 3 lbl_3_data_0 (vendor/colosseum/src/rel/worldmap_menu_rel/
+# worldmap_menu_rel.c): the fourth word of each row, in table order.
+LOCATION_IMAGES = (0x0C671200, 0x0C991200, 0x0C621200, 0x0C611200, 0x0C601200,
+                   0x0C661200, 0x0C651200, 0x0C641200, 0x0C631200)
 
 
 def red_box(image, region):
@@ -54,6 +60,11 @@ def prepare(disc):
     cursor = sheet.crop(red_box(sheet, (24, 30, 66, 70)))
     marker = sheet.crop(red_box(sheet, (24, 68, 46, 90)))
     images = [(0, board), (1, cursor), (2, marker)]
+    for entry, member in enumerate(LOCATION_IMAGES):
+        w, h, pixels = pda.decode_texture(pda.read_member(archive, member, 1024 * 1024))
+        if not (1 <= w <= 400 and 1 <= h <= 240):
+            raise ValueError("Unexpected location image size %dx%d" % (w, h))
+        images.append((3 + entry, Image.frombytes("RGBA", (w, h), bytes(pixels))))
     items = []
     for item in DESTINATION_ITEMS:
         record = dol.read(ITEM_TABLE + item * ITEM_BYTES, ITEM_BYTES)

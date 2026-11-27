@@ -52,6 +52,10 @@ int c3_n3ds_capture_bottom(const char *path);
  * CPU straight into the top framebuffer and presented; no GPU state. Falls
  * back to a ring of dots when the pack lacks the sprite. */
 void c3_n3ds_top_loading(float fraction);
+/* Top screen: a still picture (RGBA8, top-down) centred at the largest whole
+ * scale over black, written straight to the framebuffer like the loading
+ * screen (no C3D frame). */
+void c3_n3ds_top_picture(const uint8_t *rgba, uint32_t width, uint32_t height);
 
 #ifdef C3_CAMPAIGN
 /* Campaign build: while enabled, every poll adds an A press each

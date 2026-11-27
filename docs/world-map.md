@@ -35,7 +35,11 @@ requests floor `0x38E` with entrance 0 once the scene accepts that floor.
 cursor on the bottom screen (`boot/worldmap.c3w`, `tools/prepare_world_map.py`);
 the D-pad follows the original link table and a tap selects a marker (tap
 again to go); B is the menu's cancel. Without that pack it falls back to a
-list in table order. The top screen orbits the highlighted destination.
+list in table order. The top screen shows the highlighted destination's
+location picture, as the original does: the row's image resource
+(`lbl_3_data_0` fourth word, a 134x100 still in `world_map.fsys`), pack keys
+`3 + row`, drawn 2x and centred over black (`c3_world_map_picture`). A pack
+from before the pictures falls back to orbiting the destination's map packs.
 - Destination names are the original's: the first line of each entry's
   info message. `c3_world_map_info_message` lowers `fn_800246FC` (the first
   row of `lbl_3_data_90` whose flag is zero or set, column
@@ -44,7 +48,7 @@ list in table order. The top screen orbits the highlighted destination.
   `tools/prepare_menu_messages.py`. So floor `0x66` is CONSTRUCTION LOT
   until flag `0x45D` (then REALGAM TOWER) and floor `0x41` MYSTERY LAB before
   SHADOW PKMN LAB. Without the pack the port's own labels are used. The
-  info text below the name and the twelve location images are not drawn.
+  info text below the name is not drawn.
 - A travel choice plays the original journey on the top screen (below).
 - The original 3D Orre map menu and the info text slots are not drawn.
 - The world-map script bank `01E00E00` (init/pre/main/post, native `B4`) is
@@ -80,8 +84,8 @@ The trace records `world_map_journey row= route= camera= bike= west=`,
 ### The ride is the destination's loading time
 
 The highlighted destination's map packs (`<prefix>_map%u.c3t`) stream on the
-second core while the map is open (`platform/3ds/area_prefetch.c`); the
-orbit preview draws them. When the player travels there, the journey plays
+second core while the map is open (`platform/3ds/area_prefetch.c`); only the
+fallback orbit preview draws them. When the player travels there, the journey plays
 while they finish, and the field load takes them instead of reading them
 again (`field_prefetch taken=N of=M`). The fade starts at `0xAE` frames or
 when the prefetch is done, whichever is later; the last route frame holds if

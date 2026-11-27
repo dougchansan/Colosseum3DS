@@ -387,7 +387,8 @@ static void display_frame(const unsigned char *pixels)
     memcpy(framebuffer + bar, pixels, C3_MOVIE_FRAME_BYTES);
     memset(framebuffer + bar + C3_MOVIE_FRAME_BYTES, 0, bar);
     gfxFlushBuffers();
-    gfxSwapBuffers();
+    /* Top only: the bottom screen publishes its own buffers (bottom_screen.c). */
+    gfxScreenSwapBuffers(GFX_TOP, false);
 }
 
 static const char *codec_name(const C3Movie *movie)

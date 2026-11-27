@@ -2,6 +2,7 @@
 #include "stage_renderer.h"
 #include "bottom_screen.h"
 #include "colosseum3ds/touch_ring.h"
+#include "colosseum3ds/world_map.h"
 #ifdef C3_AGENT_HARNESS
 #include "agent_link.h"
 #endif
@@ -344,7 +345,8 @@ int c3_n3ds_capture_bottom(const char *path)
     /* Bottom screen: 240 x 320 columns, rotated like the top screen, in
      * BGR8 or RGB565 (bottom_screen.c chooses). Written as a 24-bit BMP. */
     u16 width = 0, height = 0;
-    const u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+    (void)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+    const u8 *fb = c3_bottom_screen_pixels();
     int format = gfxGetScreenFormat(GFX_BOTTOM);
     if (!fb || width != 240 || height < 320 || (format != GSP_BGR8_OES && format != GSP_RGB565_OES)) return -1;
     FILE *file = fopen(path, "wb");
@@ -439,6 +441,17 @@ void c3_n3ds_top_loading(float fraction)
     gfxScreenSwapBuffers(GFX_TOP, false);
 }
 
+void c3_n3ds_top_picture(const uint8_t *rgba, uint32_t width, uint32_t height)
+{
+    u16 fb_width = 0, fb_height = 0;
+    if (gfxGetScreenFormat(GFX_TOP) != GSP_BGR8_OES) return;
+    u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &fb_width, &fb_height);
+    if (!fb || fb_width != 240 || fb_height < 400) return;
+    (void)c3_world_map_picture(fb, rgba, width, height);
+    gfxFlushBuffers();
+    gfxScreenSwapBuffers(GFX_TOP, false);
+}
+
 void c3_n3ds_log_memory(FILE *trace, const char *stage)
 {
     if (!trace) return;
@@ -466,6 +479,7 @@ const char *c3_n3ds_data_root(void)
 
 void c3_n3ds_wait_for_exit(void)
 {
+    c3_bottom_screen_console();
     while (aptMainLoop()) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;

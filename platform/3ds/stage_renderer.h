@@ -123,6 +123,11 @@ int c3_stage_renderer_set_static(size_t model_index, bool enabled);
  * group, then each later model with its own opaque and translucent passes
  * (GSmodel order). 0, the default reset by init, keeps one group. */
 int c3_stage_renderer_set_draw_groups(size_t leading);
+/* Battle (#69): models [0, stage_models) are the stage. The main pass draws
+ * them, resets depth to far as the original's GSgfx_BeginFrame does, then
+ * draws every later model, effect and particle, which the floor therefore
+ * never hides. 0 (the init default) disables the split. */
+int c3_stage_renderer_set_depth_split(size_t stage_models);
 /* Source GSmaterial RGB modulation is 2*color*previous, not an opaque overlay.
  * NULL disables. Render-side only, no asset/animation mutation. */
 int c3_stage_renderer_set_modulation(size_t model_index, const uint8_t rgb[3]);
