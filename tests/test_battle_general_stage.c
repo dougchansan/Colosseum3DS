@@ -24,6 +24,7 @@ void c3_stage_renderer_request_gpu_skin(uint64_t m) { (void)m; }
 int c3_stage_renderer_validate(const C3Title *t, char *e, size_t c) { (void)t; (void)e; (void)c; return 1; }
 uint64_t c3_stage_renderer_gpu_skin_mask(size_t m) { (void)m; return 0; }
 int c3_stage_renderer_confusion(const C3ConfusionType12 *s) { (void)s; return 1; }
+int c3_stage_renderer_set_depth_split(size_t n) { (void)n; return 1; }
 int c3_stage_renderer_set_model_matrix(size_t m, const float x[12]) { (void)m; (void)x; return 1; }
 int c3_stage_renderer_set_instances(const C3StageInstance *i, unsigned n) { (void)i; (void)n; return 1; }
 int c3_stage_renderer_set_effect_triangles(const C3StageEffectVertex *v, unsigned n) { (void)v; (void)n; return 1; }
