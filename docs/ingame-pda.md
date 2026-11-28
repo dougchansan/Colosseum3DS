@@ -125,9 +125,13 @@ changes bag pockets, changes Pokémon summary tabs or moves between letters.
 Mail X sorts and Y opens alert tones; Y replays the highlighted tone. Memo X sorts and Y opens
 two-type/color search; source-unregistered records do not appear in those
 filtered/height/weight results. A advances long text; X views an attached photo.
-On item details and party summaries, X opens actions. Y on Pokémon, Memo or
-Snag details opens/closes the model; B closes the model first. The C-stick
-rotates it. Item quantity and move/evolution prompts use D-pad and A/B.
+On item details and party summaries, X opens actions. A party summary shows
+its Pokémon's 3D model on the top screen as soon as it opens, as the original
+menuPokemonStatus does; Up/Down step to the previous/next party member on the
+same page and the model follows. Y hides or shows that model (kept for the
+rest of the menu). On Memo or Snag details Y opens/closes the model and B
+closes it first. The C-stick orbits it (a 3DS extra; the original has no
+rotation input). Item quantity and move/evolution prompts use D-pad and A/B.
 
 `tests/test_pda.c` uses the existing synthetic card fixture plus a clearly
 synthetic PDA pack. It checks list bounds, unlocks, registration preservation,
@@ -192,7 +196,29 @@ the current native renderer. Spinda's source PID texture synthesis is
 implemented and tested, but its five-stage material chain remains unsupported
 by the viewer. Unown's saved-form binding is also guarded. These cases produce
 explicit notices; their models/materials are not silently substituted or
-stripped. A prepared model is required for each additional Memo/party species.
+stripped. A species without a prepared PDA model uses its battle model pack instead
+(`boot/battle3d/index.c3n` and its `pkx*.c3t`, the same packs the 3D battles
+load), with the PKX idle entry 0 looping. The battle index carries no shiny
+filter, so that source keeps normal colours; Unown/Spinda/Metagross draw as
+they do in battle. A summary model that cannot load leaves the field on the
+top screen without a notice (Y asks again and shows why).
+
+## Summary model framing
+
+`menuPokemonStatus` (decomp `gbaCommunication.c`, `fn_8009769C` →
+`menuModelInit` 200×180 → `fn_80109C88`; framing `fn_8010AB00` in
+`gs_range_80109C88.c`) turns the model once by (−0.0873, 0.2618, 0) rad,
+tipped back 5° and turned 15°, with no auto-rotation, and puts a 35° camera
+on +Z at the model's centre height, 0.8 × max(width, height) / tan 17.5°
+away. `pda_preview.c` uses the same pose, lens and distance for both sources.
+The original's window crops a deep model; the full top screen does not, so a
+model whose bounding box would leave the screen in that pose moves back until
+it fits. Battle packs are framed on their idle loop sampled at 16 points. Not
+reproduced: the size-class scale (`fn_801DAC24`), `memoGetScaleAngle` and
+the shadow aura id (0x25/0x87) the original applies to Shadow Pokémon.
+`tests/pda_battle_preview_native.c` checks the idle-clip choice in
+`make test`; given a prepared battle3d folder it opens, animates and frames
+every indexed species.
 
 Inventory tests cover source item metadata, multi-move learning, evolution
 decline, Shedinja, held-item transfers, reusable flutes, shadow friendship,

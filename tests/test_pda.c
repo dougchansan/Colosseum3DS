@@ -33,6 +33,36 @@ static void runtime_events(const char *pack_path,const C3PdaAssets *assets)
     C3GameMemo memo;CHECK(c3_game_state_memo(&state,0,&memo));
     CHECK(c3_ingame_preview_identity(&menu,&state,&species,&pid,&trainer));
     CHECK(species==memo.species&&pid==memo.personality&&trainer==memo.trainer_id);
+    /* A Memo entry shows its model only after Y; leaving the page drops it. */
+    menu.model_request=0;CHECK(!c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+    CHECK(tap(&menu,&state,C3_PAD_Y).kind==C3_INGAME_PREVIEW&&menu.model_request);
+    CHECK(c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer)&&species==memo.species);
+    CHECK(tap(&menu,&state,C3_PAD_Y).kind==C3_INGAME_PREVIEW&&!menu.model_request);
+    tap(&menu,&state,C3_PAD_Y);tap(&menu,&state,C3_PAD_B);
+    CHECK(menu.page==C3_GAME_MEMO&&!menu.model_request&&!c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+    /* A party summary wants its Pokemon's model as soon as it opens. */
+    menu.page=C3_GAME_HUB;menu.selection=0;menu.model_hidden=0;menu.preview=0;
+    tap(&menu,&state,C3_PAD_A);CHECK(menu.page==C3_GAME_PARTY);
+    unsigned party=menu.count;CHECK(party>=1);
+    tap(&menu,&state,C3_PAD_A);CHECK(menu.page==C3_GAME_POKEMON&&menu.detail==menu.order[0]);
+    CHECK(c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer)&&species==197);
+    /* Y while it is not drawn (failed to load) asks again; drawn, Y hides it
+     * for the rest of the menu; Y again shows it. */
+    CHECK(tap(&menu,&state,C3_PAD_Y).kind==C3_INGAME_PREVIEW&&!menu.model_hidden);
+    menu.preview=1;CHECK(tap(&menu,&state,C3_PAD_Y).kind==C3_INGAME_PREVIEW&&menu.model_hidden);
+    menu.preview=0;CHECK(!c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+    tap(&menu,&state,C3_PAD_Y);CHECK(!menu.model_hidden&&c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+    /* Up/Down step through the party on the same tab; the model follows. */
+    menu.tab=1;
+    for(unsigned i=1;i<party;++i){
+        tap(&menu,&state,C3_PAD_DOWN);
+        CHECK(menu.page==C3_GAME_POKEMON&&menu.tab==1&&menu.selection==i&&menu.detail==menu.order[i]);
+        uint8_t p[312];CHECK(c3_game_state_pokemon(&state,menu.detail,p));
+        CHECK(c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer)&&species==c3_pda_be16(p)&&pid==c3_pda_be32(p+4));
+    }
+    tap(&menu,&state,C3_PAD_DOWN);CHECK(menu.selection==party-1u);
+    tap(&menu,&state,C3_PAD_UP);CHECK(menu.selection==(party>1?party-2u:0u)&&menu.detail==menu.order[menu.selection]&&menu.tab==1);
+    tap(&menu,&state,C3_PAD_B);CHECK(menu.page==C3_GAME_PARTY&&!c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
     menu.page=C3_GAME_MAIL;
     C3IngameEvent event=tap(&menu,&state,C3_PAD_Y);CHECK(menu.page==C3_GAME_TONES&&event.kind==C3_INGAME_PLAY_TONE&&event.tone==0);
     event=tap(&menu,&state,C3_PAD_DOWN);CHECK(event.kind==C3_INGAME_PLAY_TONE&&event.tone==1);

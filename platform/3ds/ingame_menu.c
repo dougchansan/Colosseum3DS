@@ -13,7 +13,7 @@ static const char *const tones[]={"Bell 1","Bell 2","Phone","Alarm","Melody 1","
 static const char *const types[]={"NORMAL","FIGHTING","FLYING","POISON","GROUND","ROCK","BUG","GHOST","STEEL","???","FIRE","WATER","GRASS","ELECTRIC","PSYCHIC","ICE","DRAGON","DARK"};
 static const char *const colors[]={"RED","BLUE","YELLOW","GREEN","BLACK","BROWN","PURPLE","GRAY","WHITE","PINK"};
 static void page(C3IngameMenu *m,C3IngamePage next,unsigned selection)
-{m->page=next;m->selection=selection;m->pager=(C3UiPager){0};m->dirty=1;m->held_seconds=m->repeat_seconds=0;}
+{m->page=next;m->selection=selection;m->pager=(C3UiPager){0};m->dirty=1;m->held_seconds=m->repeat_seconds=0;m->model_request=0;}
 void c3_ingame_error(C3IngameMenu *m,const char *text)
 {if(!m)return;
 m->parent=m->page;m->notice_selection=m->selection;snprintf(m->error,sizeof m->error,"%s",text?text:"Unable to open this page.");page(m,C3_GAME_NOTICE,0);}
@@ -195,6 +195,14 @@ int c3_ingame_preview_identity(const C3IngameMenu *m,const C3GameState *state,
     }
     return 0;
 }
+int c3_ingame_model_wanted(const C3IngameMenu *m,const C3GameState *state,
+                           uint16_t *species,uint32_t *pid,uint32_t *trainer)
+{
+    if(!m||!m->active)return 0;
+    int wanted=m->page==C3_GAME_POKEMON?!m->model_hidden:
+               (m->page==C3_GAME_MEMO_ENTRY||m->page==C3_GAME_SNAG_ENTRY)&&m->model_request;
+    return wanted&&c3_ingame_preview_identity(m,state,species,pid,trainer);
+}
 /* A key item's USE runs its field function fn_80021A9C: the item must be
  * in the list the field registered (native 11) when the menu opened; then
  * the menu closes and the field runs its script. Otherwise the original
@@ -216,6 +224,10 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
     uint16_t pressed=input->pressed,keys=navigation(m,input,dt)|m->touch_keys;m->touch_keys=0;if(keys||pressed)m->dirty=1;
     int accept=!!(pressed&C3_PAD_A),back=!!(pressed&C3_PAD_B);
     if((pressed&C3_PAD_Y)&&(m->page==C3_GAME_POKEMON||m->page==C3_GAME_MEMO_ENTRY||m->page==C3_GAME_SNAG_ENTRY)){
+        /* Y hides or shows the summary's model; when it is wanted but not
+         * drawn (it failed to load), Y asks again and the notice says why. */
+        if(m->page==C3_GAME_POKEMON){if(m->preview||m->model_hidden)m->model_hidden^=1u;}
+        else m->model_request^=1u;
         e.kind=C3_INGAME_PREVIEW;return e;
     }
     if(m->page==C3_GAME_HUB){
@@ -296,6 +308,10 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
         if(back)open_list(m,state,C3_GAME_PARTY,m->selection);
         else if(pressed&(C3_PAD_L|C3_PAD_R)){m->tab=(m->tab+((pressed&C3_PAD_L)?2u:1u))%3u;m->pager=(C3UiPager){0};}
         else if(pressed&C3_PAD_X)inventory_start(m,1);
+        /* Up/Down step through the party on the same page, as the
+         * original summary does; the top-screen model follows. */
+        else if((keys&(C3_PAD_UP|C3_PAD_DOWN))&&m->count){unsigned before=m->selection;move(m,keys,m->count,1);
+            if(m->selection!=before){m->detail=m->order[m->selection];m->pager=(C3UiPager){0};}}
         else if(accept)c3_ui_pager_advance(&m->pager,&pressed);
     }else if(m->page==C3_GAME_MEMO_ENTRY||m->page==C3_GAME_SNAG_ENTRY||m->page==C3_GAME_ITEM){
         if(back)open_list(m,state,m->page==C3_GAME_MEMO_ENTRY?C3_GAME_MEMO:m->page==C3_GAME_SNAG_ENTRY?C3_GAME_SNAG:C3_GAME_ITEMS,m->selection);
@@ -640,7 +656,8 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             if(id!=own)snprintf(value,sizeof value,"-- PP");
             else snprintf(value,sizeof value,"%u/%u PP",p[0x7a+i*4],d?(unsigned)d[1]*(5u+ups)/5u:0);
             c3_ui_row_value(ui,70+(int)i*32,label,id?value:"",0,id==C3_SHADOW_HIDDEN_MOVE);
-        }footer(ui,m->preview?"C-stick: rotate   B/Y: close":m->pager.more?"A: more   Y: model   B: party":"L/R: pages  X: actions  Y: model");break;
+        }footer(ui,m->pager.more?(m->preview?"A: more   Y: hide model   B: party":"A: more   Y: model   B: party"):
+                 m->preview?"L/R: pages  X: actions  Y: hide":"L/R: pages  X: actions  Y: model");break;
     }
     case C3_GAME_TRAINER:{
         header(m,ui,s.name,"TRAINER");const uint8_t *b=c3_game_state_body(state,NULL);
