@@ -486,7 +486,8 @@ static void camera_scene(C3BattleGeneralStage *s)
         x->is_trainer = slot >= 4;
         x->pokemon_count = (uint16_t)(s->cast.active_per_side ? s->cast.active_per_side : 1);
         x->source_facing = slot == 4 || slot < 2 ? 1 : -1;
-        x->scale_selector = 1;
+        /* fn_801DABAC reads the owner's PKX sequence kind (Rui's cut-in: 0). */
+        x->scale_selector = s->scale_selector[slot];
         if (m < 0) continue;
         const float *t = s->transforms[m];
         x->present = slot >= 4 || s->presentation.visible[slot];

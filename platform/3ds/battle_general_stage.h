@@ -60,6 +60,7 @@ typedef struct {
      * body-part bones, timing marks and entry clips from the index. */
     struct C3BattleWzxLayer *wzx;
     uint8_t part_bone[6][17];
+    int8_t scale_selector[6]; /* the WZX camera scale selector (PKX header +0x0C) */
     float timing[6][C3_BATTLE3D_ENTRIES][4];
     uint32_t entry_clip[6][C3_BATTLE3D_ENTRIES];
     char wzx_damage[48];
@@ -77,6 +78,7 @@ typedef struct {
     const C3Battle3dIndex *index;
     int32_t cutin_model, cutin_parked; /* model indices, -1: none */
     uint8_t cutin_active, cutin_part_bone[17];
+    int8_t cutin_scale_selector;
     float cutin_timing[C3_BATTLE3D_ENTRIES][4];
     uint32_t cutin_entry_clip[C3_BATTLE3D_ENTRIES];
     C3BattlePreviewEvent cutin_event; /* its appearance event: the aura follows */

@@ -261,9 +261,11 @@ static void dat_checks(const C3WzxCameraTables *t)
     C3WzxCameraScene scene; Parts parts;
     make_scene(&scene, &parts);
     uint8_t samples[3 * 36];
-    put_sample(samples, (float[]){ 0, 0, 10 }, (float[]){ 0, 5, 0 }, 40);
-    put_sample(samples + 36, (float[]){ 10, 0, 0 }, (float[]){ 0, 5, 0 }, 41);
-    put_sample(samples + 72, (float[]){ 0, 20, 10 }, (float[]){ 0, 5, 0 }, 42);
+    /* Camera DAT samples are importer units (the original * 0.1, as the
+     * stage): a sample 1 away is 1 native unit away (defect #75). */
+    put_sample(samples, (float[]){ 0, 0, 1 }, (float[]){ 0, .5f, 0 }, 40);
+    put_sample(samples + 36, (float[]){ 1, 0, 0 }, (float[]){ 0, .5f, 0 }, 41);
+    put_sample(samples + 72, (float[]){ 0, 2, 1 }, (float[]){ 0, .5f, 0 }, 42);
     C3WzxCameraActor *a = &scene.actors[1];
     a->position[0] = 1; a->position[1] = 0; a->position[2] = 2; a->yaw = 0; a->scale_selector = 0;
     C3WzxCamera c;

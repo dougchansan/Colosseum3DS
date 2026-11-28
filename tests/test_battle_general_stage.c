@@ -11,6 +11,7 @@
  * pack the aura plays alone. */
 #define _GNU_SOURCE
 #include "battle_general_stage.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,7 +70,8 @@ static int appearance(const char *root, const C3Battle3dIndex *x, int with_cutin
         CHECK(s->cutin_entry_clip[7] != C3_BATTLE3D_NO_CLIP && s->cutin_entry_clip[7] < s->models[s->cutin_model].clip_count);
     } else CHECK(s->cutin_model < 0);
     CHECK(c3_battle_general_stage_submit(s, e, 2));
-    unsigned cutin_frames = 0, entry_frames = 0, steps = 0;
+    unsigned cutin_frames = 0, entry_frames = 0, steps = 0, framed = 0;
+    float last_eye_y = 0, last_target_y = 0;
     long cutin_end = -1;
     for (; steps < 3000 && !c3_battle_general_stage_idle(s); ++steps) {
         CHECK(c3_battle_general_stage_step(s, 16, error, sizeof error));
@@ -85,6 +87,21 @@ static int appearance(const char *root, const C3Battle3dIndex *x, int with_cutin
             /* fn_801EF7C4(0): no other trainer or Pokemon is drawn meanwhile. */
             for (uint32_t i = 0; i < s->count; ++i) if (s->slots[i] < 6 && (int)i != cut) CHECK(s->models[i].hidden);
             CHECK(!s->presentation.held);
+            /* special 0xA0's DAT camera dollies in on her face (defect #75:
+             * it framed her boots, its importer-unit samples taken as GC
+             * units and her scale selector taken as 1 instead of 0). */
+            if (cutin_frames > 1) { /* the sequence camera is published on the next step */
+                const float *t = s->transforms[cut];
+                float top = 0;
+                for (uint32_t v = 0; v < s->models[cut].vertex_count; ++v)
+                    if (s->models[cut].vertices[v].pos[1] > top) top = s->models[cut].vertices[v].pos[1];
+                top *= t[4];
+                float dx = s->camera.eye[0] - t[0], dz = s->camera.eye[2] - t[2];
+                CHECK(sqrtf(dx * dx + dz * dz) < 4.5f * t[4]);
+                CHECK(s->camera.eye[1] - t[1] > .5f * top && s->camera.target[1] - t[1] > .5f * top);
+                last_eye_y = (s->camera.eye[1] - t[1]) / top; last_target_y = (s->camera.target[1] - t[1]) / top;
+                ++framed;
+            }
         } else if (cutin_frames && cutin_end < 0) cutin_end = (long)steps;
         if (s->presentation.held) c3_battle_presentation_release(&s->presentation);
     }
@@ -94,6 +111,8 @@ static int appearance(const char *root, const C3Battle3dIndex *x, int with_cutin
          * seconds of cut-in in 16 ms steps. */
         CHECK(cutin_frames >= 115 && cutin_frames <= 135 && cutin_end > 0);
         CHECK(entry_frames >= 55 && entry_frames <= 70); /* its one-second entry-7 clip, then idle */
+        /* It ends at her face: eye and target in the top fifth of her height. */
+        CHECK(framed + 1 == cutin_frames && last_eye_y > .72f && last_eye_y < .95f && last_target_y > .75f && last_target_y < 1.f);
         CHECK(slot_model(s, 4) == hero && s->models[s->cutin_model].hidden && !s->models[hero].hidden);
         CHECK(!s->models[slot_model(s, 2)].hidden && !s->models[slot_model(s, 5)].hidden); /* fn_801EF7C4(1) */
     } else CHECK(!cutin_frames);

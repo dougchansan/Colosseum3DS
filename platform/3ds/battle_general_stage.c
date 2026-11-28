@@ -86,7 +86,7 @@ static int load_actor(C3BattleGeneralStage *s,const char *root,const C3Battle3dM
     slot_position(slot,s->cast.active_per_side,s->transforms[i]);
     s->transforms[i][4]=m->scale;
     s->appear[i]=1;s->draw[i]=t;
-    if(slot<6){memcpy(s->part_bone[slot],m->part_bone,17);memcpy(s->timing[slot],m->timing,sizeof s->timing[slot]);
+    if(slot<6){memcpy(s->part_bone[slot],m->part_bone,17);s->scale_selector[slot]=(int8_t)m->scale_selector;memcpy(s->timing[slot],m->timing,sizeof s->timing[slot]);
         memcpy(s->entry_clip[slot],m->entry_clip,sizeof s->entry_clip[slot]);}
     return 1;
 }
@@ -295,6 +295,7 @@ static void cutin_swap(C3BattleGeneralStage *s,int on)
     if(cut<0||hero<0||(on!=0)==(s->cutin_active!=0))return;
     uint8_t bones[17];float timing[C3_BATTLE3D_ENTRIES][4];uint32_t clips[C3_BATTLE3D_ENTRIES];
     memcpy(bones,s->part_bone[4],sizeof bones);memcpy(s->part_bone[4],s->cutin_part_bone,sizeof bones);memcpy(s->cutin_part_bone,bones,sizeof bones);
+    {int8_t k=s->scale_selector[4];s->scale_selector[4]=s->cutin_scale_selector;s->cutin_scale_selector=k;}
     memcpy(timing,s->timing[4],sizeof timing);memcpy(s->timing[4],s->cutin_timing,sizeof timing);memcpy(s->cutin_timing,timing,sizeof timing);
     memcpy(clips,s->entry_clip[4],sizeof clips);memcpy(s->entry_clip[4],s->cutin_entry_clip,sizeof clips);memcpy(s->cutin_entry_clip,clips,sizeof clips);
     if(on){
@@ -343,7 +344,7 @@ static void cutin_load(C3BattleGeneralStage *s,const char *root)
     snprintf(s->files[i],sizeof s->files[i],"%s",model.file);
     s->count=i+1;s->slots[i]=CUTIN_IDLE;s->clips[i]=s->roles[i][0];s->clocks[i]=0;s->hold[i]=0;s->appear[i]=1;s->sampled[i]=0;
     memset(s->transforms[i],0,sizeof s->transforms[i]);s->transforms[i][4]=model.scale;s->draw[i]=t;
-    memcpy(s->cutin_part_bone,model.part_bone,sizeof s->cutin_part_bone);
+    memcpy(s->cutin_part_bone,model.part_bone,sizeof s->cutin_part_bone);s->cutin_scale_selector=(int8_t)model.scale_selector;
     memcpy(s->cutin_timing,model.timing,sizeof s->cutin_timing);
     memcpy(s->cutin_entry_clip,model.entry_clip,sizeof s->cutin_entry_clip);
     s->cutin_model=(int32_t)i;
@@ -581,7 +582,7 @@ int c3_battle_general_stage_swap(C3BattleGeneralStage *s,const C3Battle3dIndex *
     for(unsigned r=0;r<9;++r)if(s->roles[m][r]!=C3_BATTLE3D_NO_CLIP&&s->roles[m][r]>=t->clip_count)s->roles[m][r]=s->roles[m][0];
     s->clips[m]=s->roles[m][0];s->clocks[m]=0;s->hold[m]=0;s->appear[m]=1;s->sampled[m]=0;
     s->transforms[m][4]=model.scale;s->cast.species[slot]=species;s->presentation.visible[slot]=0;
-    memcpy(s->part_bone[slot],model.part_bone,17);memcpy(s->timing[slot],model.timing,sizeof s->timing[slot]);
+    memcpy(s->part_bone[slot],model.part_bone,17);s->scale_selector[slot]=(int8_t)model.scale_selector;memcpy(s->timing[slot],model.timing,sizeof s->timing[slot]);
     memcpy(s->entry_clip[slot],model.entry_clip,sizeof s->entry_clip[slot]);
     s->draw[m]=t;
     return renderer_start(s,error,cap);

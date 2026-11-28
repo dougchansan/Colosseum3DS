@@ -613,14 +613,20 @@ def encode_index(species_models, trainer_models, floors, models):
         output[at:at + len(name)] = name
         struct.pack_into("<17IIf", output, at + 48, *model["entry_clip"], model["kind"], 1.)
         parts = model.get("body_parts")
+        # flags bit1: +424 s32 the PKX header's sequence kind (+0x0C), the
+        # owner's WZX camera scale selector (fn_801DD5E8 -> fn_801DABAC).
+        selector = model.get("pkx_scale_selector")
+        flags = (1 if parts else 0) | (2 if selector is not None else 0)
         if parts:
             # v2: +124 flags, +128 part_bone[17], +145 camera_part[3],
             # +148 closed-eye texture animation, +152 timing[17][4] (ticks).
-            struct.pack_into("<I17B3BI", output, at + 124, 1, *parts["part_bone"],
+            struct.pack_into("<I17B3BI", output, at + 124, flags, *parts["part_bone"],
                              *parts["camera_part"], parts["closed_eye_texanim"] & 0xFFFFFFFF)
             struct.pack_into("<68f", output, at + 152, *[v for row in parts["timing"] for v in row])
         else:
-            struct.pack_into("<I17B3BI", output, at + 124, 0, *[0xFF] * 20, 0xFFFFFFFF)
+            struct.pack_into("<I17B3BI", output, at + 124, flags, *[0xFF] * 20, 0xFFFFFFFF)
+        if selector is not None:
+            struct.pack_into("<i", output, at + 424, selector)
     return bytes(output)
 
 
@@ -1133,8 +1139,16 @@ class Run:
             self.report["models"].append(item)
             self.save()
 
+    def pkx_scale_selector(self, model):
+        """PKX header +0x0C of the model's member: the camera scale selector."""
+        payload = member(self.archive(model["archive"]), int(model["member"], 16))
+        return struct.unpack_from(">i", payload, 0x0C)[0]
+
     def write_index(self):
         models = sorted(self.report["models"], key=lambda m: (m["kind"], m["key"]))
+        for model in models:
+            if "pkx_scale_selector" not in model:
+                model["pkx_scale_selector"] = self.pkx_scale_selector(model)
         species, trainers = {}, {}
         for index, model in enumerate(models):
             for identity in model.get("species", []):

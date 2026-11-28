@@ -646,7 +646,9 @@ static void dat_publish(C3WzxCamera *c)
     float co = cosf(c->dat_yaw), si = sinf(c->dat_yaw), out[2][3];
     for (unsigned v = 0; v < 2; ++v) {
         float p[3];
-        for (unsigned k = 0; k < 3; ++k) p[k] = le_float(s + 12 * v + 4 * k) * c->dat_scale[k];
+        /* Samples are importer units (prepare_title.camera_values: the
+         * original * 0.1, like the stage); the offset maths is in GC units. */
+        for (unsigned k = 0; k < 3; ++k) p[k] = le_float(s + 12 * v + 4 * k) * TO_GC * c->dat_scale[k];
         float x = co * p[0] + si * p[2], z = -si * p[0] + co * p[2];
         if (c->dat_mirror) z = -z;
         out[v][0] = x + c->dat_offset[0];
