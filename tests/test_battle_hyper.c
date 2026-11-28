@@ -170,6 +170,31 @@ int main(void)
         CHECK(half ? g32(copy[0] + 0xe0) > 0 : g32(copy[0] + 0xe0) == 0);
         CHECK((int32_t)g32(copy[0] + 0xdc) == (half ? 1300 : 2900));
     }
+    /* #76: fn_802274F0 skips STAB and type effectiveness for Struggle and
+     * Shadow Rush, whatever type their rows hold. With the row typed Normal
+     * (the HERO's own type, resisted by Fire here, no effect on Ghost) the
+     * hit equals the typeless one and no effectiveness message is shown. */
+    {   C3BattlePack k = pack; k.bytes = malloc(pack.size); CHECK(k.bytes); memcpy(k.bytes, pack.bytes, pack.size);
+        k.bytes[128 + SHADOW_RUSH * 56 + 2] = 0;              /* the move table starts at 128 */
+        p16(k.bytes + k.types_at + 0 * 44 + 8 + 10 * 2, 0x42);   /* Normal vs Fire: resisted */
+        unsigned dealt[2];
+        for (unsigned v = 0; v < 2; ++v) {
+            hero(4, 3000); CHECK(c3_general_battle_begin(&b, v ? &k : &pack, 0, party, 11, error));
+            for (unsigned i = 0; i < b.party_count[1]; ++i) { b.party[1][i].hp = b.party[1][i].max_hp = 999; b.party[1][i].types[0] = b.party[1][i].types[1] = 10; }
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}}; CHECK(c3_general_battle_turn(&b, v ? &k : &pack, c, error));
+            CHECK(moves_by(&b, 0) == 1 && !has(&b, "effective") && !has(&b, "doesn't affect"));
+            dealt[v] = 999u - b.party[1][b.active[1][0]].hp;
+        }
+        CHECK(dealt[0] > 0 && dealt[0] == dealt[1]);
+        for (unsigned s = 0; s < 2; ++s) {   /* Shadow Rush, then Struggle, on a Ghost */
+            hero(4, 3000); CHECK(c3_general_battle_begin(&b, &k, 0, party, 12, error));
+            for (unsigned i = 0; i < b.party_count[1]; ++i) { b.party[1][i].hp = b.party[1][i].max_hp = 999; b.party[1][i].types[0] = b.party[1][i].types[1] = 7; }
+            if (s) memset(b.party[0][0].pp, 0, sizeof b.party[0][0].pp);
+            C3GeneralCommand c[2] = {{0, (uint8_t)(s ? 4 : 0), 2}, {0}}; CHECK(c3_general_battle_turn(&b, &k, c, error));
+            CHECK(!has(&b, "doesn't affect") && b.party[1][b.active[1][0]].hp < 999);
+        }
+        free(k.bytes);
+    }
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-hyper: entry, misbehaviour, critical rule, reminder, Call, gauge drops and banking ok");
     return 0;

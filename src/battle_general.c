@@ -604,7 +604,11 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
 {
     C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r;
     unsigned type=mv[2],special=type>=10;
-    if(!effectiveness(p,type,y,num,den)){*out=0;return 1;}
+    /* fn_802274F0 skips STAB, Levitate, type effectiveness and Wonder Guard
+     * for Struggle and Shadow Rush: neutral, no effectiveness message. */
+    int typeless=id==STRUGGLE||id==SHADOW_RUSH;
+    if(typeless)*num=*den=1;
+    else if(!effectiveness(p,type,y,num,den)){*out=0;return 1;}
     unsigned crit_rate=be16(mv+26)==E_HIGH_CRITICAL?8u:16u;
     /* doCriticalAttackFlag: colosseum and Mt. Battle kinds have none. */
     if(!b->link&&!b->info.critical)*critical=0;
@@ -628,7 +632,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(!v)v=1;
     v+=2u;
     if(*critical)v*=2u;
-    if(type==x->types[0]||type==x->types[1])v=v*3u/2u;
+    if(!typeless&&(type==x->types[0]||type==x->types[1]))v=v*3u/2u;
     v=v**num/ *den;
     if(!roll(b,16,&r))return 0;
     v=v*(85u+r)/100u;
