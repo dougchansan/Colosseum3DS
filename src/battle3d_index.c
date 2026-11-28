@@ -82,8 +82,13 @@ static int model(const C3Battle3dIndex *x, unsigned m, C3Battle3dModel *out)
         if (!(out->scale > 0.01f && out->scale < 100.f)) out->scale = 1.f;
         memset(out->part_bone, 0xFF, sizeof out->part_bone); memset(out->camera_part, 0xFF, sizeof out->camera_part);
         out->closed_eye_texanim = 0xFFFFFFFFu;
+        out->scale_selector = out->kind == 1 ? 0 : 1; /* the stage's earlier constant for Pokemon */
         if (x->version == 2) {
             out->flags = le32(r + 124);
+            if ((out->flags & 2u) && x->model_bytes >= 428u) {
+                int32_t v = (int32_t)le32(r + 424);
+                if (v >= -2 && v <= 3) out->scale_selector = v;
+            }
             memcpy(out->part_bone, r + 128, 17); memcpy(out->camera_part, r + 145, 3);
             out->closed_eye_texanim = le32(r + 148);
             for (unsigned e = 0; e < C3_BATTLE3D_ENTRIES; ++e)

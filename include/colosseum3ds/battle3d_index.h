@@ -19,7 +19,9 @@ typedef struct {
     uint32_t kind; /* 0 Pokemon, 1 trainer */
     float scale;
     /* Version 2 (zero/0xFF in a version-1 index): */
-    uint32_t flags;           /* bit0: body parts present */
+    uint32_t flags;           /* bit0: body parts present; bit1: scale_selector present */
+    int32_t scale_selector;   /* PKX header +0x0C: the WZX camera scale selector (fn_801DABAC);
+                                 without bit1 0 for a trainer, 1 for a Pokemon */
     uint8_t part_bone[17];    /* PKX body-map slots 0..15 and the centre -> pack bone, 0xFF none */
     uint8_t camera_part[3];
     uint32_t closed_eye_texanim;
