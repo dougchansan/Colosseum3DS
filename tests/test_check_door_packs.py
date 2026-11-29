@@ -1,5 +1,6 @@
 """tools/check_door_packs.py on synthetic manifests; no original assets."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -53,6 +54,26 @@ class CheckDoorPacksTests(unittest.TestCase):
             listing = Path(directory) / "plan.txt"
             listing.write_text("boot files=4\nboot/f024.c3d -> packs/f024/f024.c3d\nf024.c3r\n"
                                "boot/f024_obj3.c3t\n/3ds/Colosseum3DS/boot/f04b.c3d\n", encoding="utf-8")
+            self.assertEqual(self.run_main(["--doors", str(doors), "--listing", str(listing)]), 0)
+
+    def test_stale_table_on_the_card_fails(self):
+        # Defect 78: the card kept an older f041.c3d without model names.
+        with tempfile.TemporaryDirectory() as directory:
+            doors, boot = Path(directory) / "doors", Path(directory) / "boot"
+            doors.mkdir()
+            boot.mkdir()
+            built = b"C3D1 with model names"
+            manifest = {"f041.c3d": {"floor": 0x41, "rows": 1, "models": [],
+                                     "sha256": hashlib.sha256(built).hexdigest()}}
+            (doors / "area-doors.json").write_text(json.dumps([{"index": 0x53, "floor": 0x41}]), encoding="utf-8")
+            (doors / "door-packs.json").write_text(json.dumps(manifest), encoding="utf-8")
+            (boot / "f041.c3d").write_bytes(b"C3D1 older")
+            self.assertEqual(check.stale_files(manifest, check.tree_files(boot)), {0x41: ["f041.c3d"]})
+            self.assertEqual(self.run_main(["--doors", str(doors), "--boot", str(boot)]), 1)
+            (boot / "f041.c3d").write_bytes(built)
+            self.assertEqual(self.run_main(["--doors", str(doors), "--boot", str(boot)]), 0)
+            listing = Path(directory) / "plan.txt"
+            listing.write_text("boot/f041.c3d\n", encoding="utf-8")
             self.assertEqual(self.run_main(["--doors", str(doors), "--listing", str(listing)]), 0)
 
 

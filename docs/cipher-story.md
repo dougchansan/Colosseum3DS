@@ -51,6 +51,42 @@ Items, key `0x1FD` -> door `0x53`, three random DNA discs written to
 (native CD), the B2 disc door (native CC, `0xA4D`), the B2/B3 rooms
 (native 3A boxes) and Ein (`0xA50`-`0xA54`).
 
+### Where the MAINGATE KEY comes from (playtest defects 77-80)
+
+The crawl ignores walls, so it can make the Lab look like one walk. The
+original's walls make two separate parts of it:
+
+- Exterior 0x41: the fence (CCD object 3) and the main gate (object 0, door
+  row 0x53, open flag 0x57) close the compound. The world map arrives at
+  entrance 0 outside it. The original loads every CCD object enabled
+  (`fn_8010CD6C` writes 0 to each object's enable word), its wall grid lists
+  every gate and fence triangle, and no floor script opens the gate except
+  the key's (function 7). The key slot is outside the fence.
+- Garage B2 0x48 is two rooms. Walls 0 and 2 close each one, and nothing
+  connects them. The south room is entered from 0x47 (entrance 1, two
+  scripted Cipher Peons). The north room is entered from 0x49 through door 2
+  (entrance 0) and holds treasure row 26, the MAINGATE KEY 0x1FD.
+- Garage B3 0x49 is where the Shadow Liner from The Under stops
+  ([under-story.md](under-story.md)).
+
+So the key is taken during The Under: train, then 0x49, door 2, then 0x48.
+The player arrives at the Lab with it already. `tests/routes/under-subway.route`
+now takes it on that trip. A save from a run that skipped it has no way into
+the compound; that is the original's design, not a collision fault.
+
+Treasure models (people info 0x0377 chest, 0x0378/0x0379 items) are still not
+drawn (see shortcuts below), so the key, and Myron's CARD KEY on 0x47 (row
+46, kind 2, shown once 0x45B is set), cannot be seen. The original chat
+search (people.c `fn_8018CD08`, hero_move.c range 1.2, cone 40 degrees)
+reaches a kind 2 item within 12 + 4 + 1 source units of the hero and 40
+degrees of his facing. The two A presses in the round 14 console trace on
+0x47 missed it: one 0.5 units past it with his back to it, one 49 degrees off.
+
+A door table built before door model names (the cipher lane's
+f041-f045/f049/f084/f085/f088 `.c3d`) opens its doors in collision only and
+leaves their models drawn shut (defect 78, the main gate).
+`tools/check_door_packs.py --boot` now reports such stale tables.
+
 ## Engine pieces this lane added
 
 - Treasure (`<prefix>.c3r`, `prepare_story.py --doors-only`): the common

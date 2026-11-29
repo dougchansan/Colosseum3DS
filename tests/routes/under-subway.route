@@ -54,6 +54,20 @@ expect_floor 0x49
 press 154.23 -74.77 270 0
 expect 0xb2 1
 expect_item 0x1fb 1
+# Garage door 2 leads to the north half of garage B2 (0x48): that half is
+# walled off from the half the Lab's own route reaches later (from 0x47),
+# and its treasure row 26 is the MAINGATE KEY 0x1FD (pickup flag 0xB1, then
+# 0xDCD). This is the only source of the key that opens the Lab exterior's
+# main gate (0x41 key slot, door row 0x53), so the player takes it on this
+# trip; door 1 of 0x48 returns to 0x49.
+door 2
+expect_floor 0x48
+press 44.3 11.5 0
+expect 0xb1 1
+expect 0xdcd 1
+expect_item 0x1fd 1
+door 1
+expect_floor 0x49
 door 0
 expect_floor 0x3d
 # Back to the Under: the other key slot (surface 5) runs train function 7,
