@@ -123,11 +123,13 @@ static int close_stage(C3BattleGeneralStage *s, FILE *trace, unsigned frames)
     return exit_requested;
 }
 
+/* notice: the loading panel, only for the opening load; a mid-battle
+ * rebuild keeps the battle panel up (playtest #82). */
 static int open_stage(C3BattleGeneralStage *s, const C3Battle3dIndex *index, const C3BattleGeneralCast *cast,
-                      const C3BattlePack *pack, const uint16_t hp[4], int audio, FILE *trace, char *error, size_t cap)
+                      const C3BattlePack *pack, const uint16_t hp[4], int audio, int notice, FILE *trace, char *error, size_t cap)
 {
     uint64_t start = c3_n3ds_time_us();
-    c3_bottom_screen_notice("BATTLE", "Loading the battle stage...", "");
+    if (notice) c3_bottom_screen_notice("BATTLE", "Loading the battle stage...", "");
     if (!c3_battle_general_stage_load(s, index, cast, pack, C3_BATTLE3D_ROOT, EFFECTS_ROOT, hp, trace, error, cap)) return 0;
     s->sound_cue = audio || sfx_open_ok ? battle_cue : silent;
     s->sound_cue_pan = battle_cue_pan; s->sound_owner = -1;
@@ -188,7 +190,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
     C3BattleMusic music; c3_battle_music_begin(&music, &b->info, trace);
     c3_general_view_restart(&view, b);
     uint16_t hp[4]; memcpy(hp, view.hp, sizeof hp);
-    if (!open_stage(stage, &index, &cast, pack, hp, audio, trace, error, sizeof error)) goto done;
+    if (!open_stage(stage, &index, &cast, pack, hp, audio, 1, trace, error, sizeof error)) goto done;
     uint32_t first = 0, count = 0, shown = UINT32_MAX, held_logged = UINT32_MAX;
     C3GeneralUiPage drawn_page = C3_GUI_RESULT;
     int dirty = 1, drawn_cutin = 0;
@@ -219,6 +221,9 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                     for (unsigned p = 0; p < 4; ++p) if (!stage->presentation.visible[p]) hp[p] = 0;
                     if (trace) { fprintf(trace, "general_battle_swap position=%u species=%u->%u\n", pos, stage->cast.species[pos], species); fflush(trace); }
                     uint64_t swap_start = c3_n3ds_time_us();
+                    /* The send-out's message ("<trainer> sent out X!") stays
+                     * on the battle panel while the stage takes the newcomer. */
+                    if (first < b->event_count) { c3_general_ui_draw(pack, b, &ui, &b->events[first]); shown = first; drawn_page = ui.page; drawn_cutin = 0; }
                     if (c3_render_recover(trace, "general_battle_swap", frames, C3_RECOVER_DRAIN) == C3_RECOVERY_EXIT) { result = 1; goto done; }
                     if (c3_battle_general_stage_swap(stage, &index, pos, species, C3_BATTLE3D_ROOT, error, sizeof error)) {
                         if (trace) { fprintf(trace, "general_battle_swap_fast us=%llu\n", (unsigned long long)(c3_n3ds_time_us() - swap_start)); fflush(trace); }
@@ -227,7 +232,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                         if (trace) { fprintf(trace, "general_battle_swap_reload reason=%s\n", error); fflush(trace); }
                         error[0] = 0;
                         if (close_stage(stage, trace, frames)) { result = 1; goto done; }
-                        if (!open_stage(stage, &index, &next, pack, hp, audio, trace, error, sizeof error)) goto done;
+                        if (!open_stage(stage, &index, &next, pack, hp, audio, 0, trace, error, sizeof error)) goto done;
                     }
                     previous = c3_n3ds_active_time_us();
                 }
