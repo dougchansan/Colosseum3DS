@@ -82,6 +82,14 @@ reaches a kind 2 item within 12 + 4 + 1 source units of the hero and 40
 degrees of his facing. The two A presses in the round 14 console trace on
 0x47 missed it: one 0.5 units past it with his back to it, one 49 degrees off.
 
+`test_story_crawl` now writes `crawl_reach` lines after each arrival. They come
+from a flood fill with the production collision from where the hero stands,
+and say whether each door, A-button surface and treasure can be walked to.
+From the playtest saves: 0x41 entrance 0 with the gate shut reaches only the
+world-map edge, the key slot, the gate and the two treasures outside the fence
+(rows 22, 23). 0x48 entrance 1 (from 0x47) reaches door 0 and row 25.
+Entrance 0 (from 0x49) reaches door 1 and row 26, the key.
+
 A door table built before door model names (the cipher lane's
 f041-f045/f049/f084/f085/f088 `.c3d`) opens its doors in collision only and
 leaves their models drawn shut (defect 78, the main gate).
