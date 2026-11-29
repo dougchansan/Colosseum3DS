@@ -239,6 +239,122 @@ static int run(Scene *s, unsigned frames, uint32_t *next, uint32_t *spawn)
     return 1;
 }
 
+/* The crawl reaches every event by placing the hero, so it ignores walls.
+ * After each arrival this flood-fills the floor on a grid (one hero radius
+ * apart) with the production collision (c3_field_resolve_position, the CCD
+ * objects as the arrival left them) from where the hero stands, and writes
+ * one "crawl_reach" line per door/touch surface, A-button surface and
+ * treasure: reachable=1 when a walked cell is close enough to use it. A
+ * report only: a floor split on purpose (garage 0x48, reached from both
+ * sides) is not a failure. Ranges: a surface is used by walking into it
+ * (hero radius plus one cell); A reaches 12 source units plus the hero's
+ * radius (hero_move.c fn_8018CD08 range 1.2); a treasure adds its own
+ * radius (people info 0x0377/0x0379: 3, 0x0378: 1). */
+enum { REACH_MAX = 160000 };
+static float reach_cells[REACH_MAX][3];
+
+static unsigned flood(const C3FieldMap *map, const float start[3])
+{
+    float min_x = INFINITY, max_x = -INFINITY, min_z = INFINITY, max_z = -INFINITY;
+    for (uint32_t i = 0; i < map->walk_count; ++i)
+        for (unsigned k = 0; k < 3; ++k) {
+            float x = map->walk[i].vertices[k * 3], z = map->walk[i].vertices[k * 3 + 2];
+            if (x < min_x) min_x = x;
+            if (x > max_x) max_x = x;
+            if (z < min_z) min_z = z;
+            if (z > max_z) max_z = z;
+        }
+    float step = map->radius;
+    unsigned w = (unsigned)((max_x - min_x) / step) + 3, h = (unsigned)((max_z - min_z) / step) + 3;
+    if (!map->walk_count || (size_t)w * h > REACH_MAX) return 0;
+    int *cell = calloc((size_t)w * h, sizeof *cell); /* index + 1 into reach_cells */
+    unsigned *queue = malloc((size_t)w * h * sizeof *queue), head = 0, tail = 0, count = 0;
+    if (!cell || !queue) { free(cell); free(queue); return 0; }
+    long sx = lroundf((start[0] - min_x) / step) + 1, sz = lroundf((start[2] - min_z) / step) + 1;
+    if (sx < 0 || sz < 0 || sx >= (long)w || sz >= (long)h) { free(cell); free(queue); return 0; }
+    unsigned first = (unsigned)sz * w + (unsigned)sx;
+    memcpy(reach_cells[count], start, sizeof reach_cells[0]);
+    cell[first] = (int)++count; queue[tail++] = first;
+    static const int dx[4] = {1, -1, 0, 0}, dz[4] = {0, 0, 1, -1};
+    while (head < tail) {
+        unsigned at = queue[head++];
+        const float *from = reach_cells[cell[at] - 1];
+        long x = (long)(at % w), z = (long)(at / w);
+        for (unsigned d = 0; d < 4; ++d) {
+            long nx = x + dx[d], nz = z + dz[d];
+            if (nx < 0 || nz < 0 || nx >= (long)w || nz >= (long)h) continue;
+            unsigned next = (unsigned)nz * w + (unsigned)nx;
+            if (cell[next]) continue;
+            C3FieldPlayer p = {0};
+            p.position[0] = min_x + (float)(nx - 1) * step; p.position[1] = from[1];
+            p.position[2] = min_z + (float)(nz - 1) * step;
+            float target_x = p.position[0], target_z = p.position[2];
+            if (!c3_field_resolve_position(map, &p, from)) continue;
+            /* Accept a move the walls did not push aside. */
+            if (hypotf(p.position[0] - target_x, p.position[2] - target_z) > step * 0.25f) continue;
+            memcpy(reach_cells[count], p.position, sizeof reach_cells[0]);
+            cell[next] = (int)++count; queue[tail++] = next;
+        }
+    }
+    free(cell); free(queue);
+    return count;
+}
+
+static int reached(unsigned cells, const float point[3], float range)
+{
+    for (unsigned i = 0; i < cells; ++i)
+        if (hypotf(reach_cells[i][0] - point[0], reach_cells[i][2] - point[2]) <= range &&
+            fabsf(reach_cells[i][1] - point[1]) <= 2.0f) return 1;
+    return 0;
+}
+
+static void reach_report(Scene *s)
+{
+    const C3FieldMap *map = &s->map;
+    unsigned cells = flood(map, s->hero.position);
+    fprintf(report, "crawl_reach floor=%03lx cells=%u from=%.1f,%.1f\n", (unsigned long)s->floor, cells,
+            s->hero.position[0] / map->scale, s->hero.position[2] / map->scale);
+    if (!cells) return;
+    for (int pass = 0; pass < 2; ++pass) {
+        const C3FieldTriangle *list = pass ? s->area.interactions : s->area.transitions;
+        uint32_t n = pass ? s->area.interaction_count : s->area.transition_count;
+        for (uint32_t i = 0; i < n; ++i) {
+            unsigned seen = 0;
+            for (uint32_t j = 0; j < i; ++j) seen |= list[j].source_id == list[i].source_id;
+            if (seen) continue;
+            int ok = 0, enabled = 0, have = 0;
+            float centre[3] = {0, 0, 0};
+            for (uint32_t j = i; j < n; ++j) {
+                if (list[j].source_id != list[i].source_id) continue;
+                if (!c3_field_object_enabled(map, list[j].object)) continue;
+                enabled = 1;
+                float c[3];
+                for (unsigned k = 0; k < 3; ++k)
+                    c[k] = (list[j].vertices[k] + list[j].vertices[3 + k] + list[j].vertices[6 + k]) / 3.0f;
+                if (!have) { memcpy(centre, c, sizeof c); have = 1; }
+                /* A surface spans its triangle: test its corners and centre. */
+                float range = pass ? 12.0f * map->scale + map->radius : 2.0f * map->radius;
+                for (unsigned k = 0; k < 4 && !ok; ++k) {
+                    const float *v = k < 3 ? list[j].vertices + k * 3 : c;
+                    float ground[3] = {v[0], v[1], v[2]}, y;
+                    if (c3_field_ground(map, ground, &y)) ground[1] = y;
+                    ok = reached(cells, ground, range);
+                }
+            }
+            fprintf(report, "crawl_reach floor=%03lx %s:%u enabled=%d reachable=%d at=%.0f,%.0f\n",
+                    (unsigned long)s->floor, pass ? "search" : "door", (unsigned)list[i].source_id, enabled, ok,
+                    centre[0] / map->scale, centre[2] / map->scale);
+        }
+    }
+    for (unsigned i = 0; i < c3_field_story_treasure_count(&s->story); ++i) {
+        const C3StoryTreasure *r = c3_field_story_treasure(&s->story, i);
+        float range = 12.0f * map->scale + map->radius + (r->kind == 2 ? 1.0f : 3.0f) * map->scale;
+        fprintf(report, "crawl_reach floor=%03lx treasure:%u row=%lu reachable=%d at=%.0f,%.0f\n",
+                (unsigned long)s->floor, i, (unsigned long)r->index, reached(cells, r->position, range),
+                r->position[0] / map->scale, r->position[2] / map->scale);
+    }
+}
+
 /* Loads a floor at an entrance and plays its arrival. */
 static int load(Scene *s, uint32_t floor, uint32_t spawn, uint32_t *next, uint32_t *next_spawn)
 {
@@ -286,7 +402,9 @@ static int load(Scene *s, uint32_t floor, uint32_t spawn, uint32_t *next, uint32
     if (!c3_field_story_enter(&s->story, error)) return 0;
     fprintf(report, "crawl_floor floor=%03lx entrance=%lu\n", (unsigned long)floor, (unsigned long)spawn);
     last_visit[floor & 0x3ff] = ++clock_tick;
-    return run(s, 3600, next, next_spawn);
+    int result = run(s, 3600, next, next_spawn);
+    if (result && !*next) reach_report(s);
+    return result;
 }
 
 enum { TALK, TOUCH, SEARCH, TREASURE, REGION, GAZE, DOOR };
