@@ -1,4 +1,5 @@
 #include "n3ds_platform.h"
+#include "launch_log.h"
 #include "boot_scene.h"
 #ifdef C3_BATTLE_PREVIEW_PROBE
 #include "battle_preview_scene.h"
@@ -33,12 +34,14 @@ int main(void)
     int core_status, data_result;
     bool paused = false;
 
+    c3_launch_log_begin();
     if (c3_n3ds_init(error, sizeof(error)) != 0) {
         printf("Colosseum3DS\n\n%s\n\nSTART: exit\n", error);
         c3_n3ds_wait_for_exit();
         c3_n3ds_shutdown();
         return 1;
     }
+    c3_launch_step("selftest");
     core_status = c3_port_selftest();
 #ifdef C3_BATTLE_PREVIEW_PROBE
     if(core_status==0){int result=c3_battle_preview_probe_run();c3_n3ds_shutdown();return result;}
@@ -49,7 +52,9 @@ int main(void)
 #ifdef C3_LINK_PROBE
     if(core_status==0){int result=c3_link_probe_run();c3_n3ds_shutdown();return result;}
 #endif
+    c3_launch_step("data_probe");
     data_result = c3_data_probe(c3_n3ds_data_root(), data_status, sizeof(data_status));
+    c3_launch_step("boot_scene");
     if (c3_boot_scene_available()) {
         int result = c3_boot_scene_run(core_status);
         c3_n3ds_shutdown();

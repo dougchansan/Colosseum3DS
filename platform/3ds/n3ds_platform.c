@@ -1,6 +1,8 @@
 #include "n3ds_platform.h"
 #include "stage_renderer.h"
 #include "bottom_screen.h"
+#include "launch_log.h"
+#include "boot_index.h"
 #include "colosseum3ds/touch_ring.h"
 #include "colosseum3ds/world_map.h"
 #ifdef C3_AGENT_HARNESS
@@ -107,16 +109,20 @@ int c3_n3ds_init(char *error, size_t capacity)
 {
     bool is_new = false;
     Result result;
+    /* #81: each step is on the card before it runs (launch_log.h). */
+    c3_launch_step("init_gfx");
     gfxInitDefault();
     graphics_started = true;
     gfxSet3D(false);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
+    c3_launch_step("init_console");
     consoleInit(GFX_BOTTOM, NULL);
     previous_buttons = 0;
     deferred_buttons = 0;
     LightLock_Init(&clock_lock);
     clock_pause_mask = 0;
     clock_pause_start = clock_paused_us = 0;
+    c3_launch_step("init_apt");
     aptHook(&clock_hook, application_clock_hook, NULL);
     result = APT_CheckNew3DS(&is_new);
     if (R_FAILED(result)) {
@@ -128,8 +134,11 @@ int c3_n3ds_init(char *error, size_t capacity)
      * The model is recorded in every memory trace line. */
     console_is_new = is_new;
     /* This is a request to the system; it is not a measured clock-rate claim. */
+    c3_launch_step("init_speedup");
     osSetSpeedupEnable(true);
+    c3_launch_step("init_bottom_screen");
     c3_bottom_screen_init();
+    c3_launch_step("init_done");
     if (capacity) error[0] = '\0';
     return 0;
 }
@@ -492,15 +501,23 @@ void c3_n3ds_wait_for_exit(void)
 
 void c3_n3ds_shutdown(void)
 {
+    /* The listing thread is detached: record whether it is still touching
+     * the card when the process ends. */
+    c3_launch_step(c3_boot_index_thread_running() ? "exit_begin index_thread=running" : "exit_begin index_thread=done");
 #ifdef C3_AGENT_HARNESS
+    c3_launch_step("exit_agent_link");
     c3_agent_link_close();
 #endif
     if (graphics_started) {
         c3_bottom_screen_close();
+        c3_launch_step("exit_renderer");
         c3_stage_renderer_fini();
         aptUnhook(&clock_hook);
+        c3_launch_step("exit_speedup");
         osSetSpeedupEnable(false);
+        c3_launch_step("exit_gfx");
         gfxExit();
         graphics_started = false;
     }
+    c3_launch_step("exit_done");
 }

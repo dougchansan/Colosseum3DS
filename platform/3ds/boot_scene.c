@@ -3,6 +3,7 @@
 #include "agent_link.h"
 #endif
 #include "boot_index.h"
+#include "launch_log.h"
 #include "link_play.h"
 #include "trace_writer.h"
 #include "field_scene.h"
@@ -391,8 +392,10 @@ int c3_boot_scene_run(int core_status)
     C3GameMenuOptions session_options = {0};
     int options_edited = 0;
     c3_movie_player_set_mono(0);
+    c3_launch_step("trace_open");
     FILE *trace = c3_trace_open("sdmc:/3ds/Colosseum3DS/boot-trace.log");
     if (trace) { fprintf(trace, "boot_build %s core=%d\n", C3_BUILD_ID, core_status); fflush(trace); }
+    c3_launch_step(trace ? "trace_ready" : "trace_unavailable");
     c3_n3ds_log_memory(trace, "boot_start");
 #ifdef C3_REALGAM_STAGE_PROBE
     {
