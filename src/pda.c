@@ -75,7 +75,8 @@ static int text_context(const C3PdaAssets *a,uint32_t id,const char *hero,const 
             case 3:text="\n\n";break;
             case 4:case 6:ruby=0;break;
             case 5:ruby=1;break;
-            case 7:if(pos>=size)goto fail;++pos;break;
+            /* 0x38 (one argument) lays out the P*DA card's labels. */
+            case 7:case 0x38:if(pos>=size)goto fail;++pos;break;
             case 0x2b:case 0x4d:text=hero?hero:"";break;
             case 0x2c:text=partner?partner:"";break;
             case 0x31:if(!location)goto fail;text=location;break;
