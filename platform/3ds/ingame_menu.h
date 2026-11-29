@@ -23,6 +23,11 @@ typedef struct {
     C3IngamePage page,parent;
     unsigned selection,hub_selection,pda_selection,pocket,sort,tab,detail,option_mono,option_rumble;
     unsigned count,order[512],active,dirty,preview;
+    /* Top-screen model: a party summary shows its Pokemon unless Y hid it
+     * (model_hidden, kept while the menu is open); a Memo/Snag entry shows
+     * one after Y (model_request, cleared by any page change). preview is
+     * set by the owner of the model while one is drawn. */
+    unsigned model_request,model_hidden;
     unsigned idle; /* hub shown as the field bottom screen: no cursor */
     unsigned mail_alert; /* new-mail envelope visible this frame (mail_alert.h), drawn on the hub */
     unsigned filter_types[2],filter_color,saved_filters[3];
@@ -87,4 +92,8 @@ int c3_ingame_hit(const C3IngameMenu *menu,int x,int y);
 uint16_t c3_ingame_touch(C3IngameMenu *menu,const C3N3dsInput *input);
 int c3_ingame_preview_identity(const C3IngameMenu *menu,const C3GameState *state,
                               uint16_t *species,uint32_t *personality,uint32_t *trainer);
+/* 1 and the saved identity when the current page wants its top-screen
+ * model (a party summary unless hidden, a Memo/Snag entry after Y). */
+int c3_ingame_model_wanted(const C3IngameMenu *menu,const C3GameState *state,
+                           uint16_t *species,uint32_t *personality,uint32_t *trainer);
 #endif

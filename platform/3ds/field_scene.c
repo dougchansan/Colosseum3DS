@@ -933,6 +933,9 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     C3IngameMenu *ingame=calloc(1,sizeof *ingame);
     C3PdaPreview *pda_preview=NULL;
     float pda_seconds=0;
+    /* The saved identity the open model shows, and the last one that failed
+     * to load (not retried until the page wants another, or Y asks again). */
+    uint16_t pda_species=0,pda_failed_species=0;uint32_t pda_pid=0,pda_trainer=0,pda_failed_pid=0,pda_failed_trainer=0;int pda_failed=0;
     int pda_audio_ready=0;
     /* New-mail alert (mailMainStartSe / fn_801D2404) for native AD deliveries. */
     C3MailAlert mail_alert={0};uint32_t mail_seen=0;float mail_frames=0;
@@ -1923,51 +1926,63 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                 C3IngamePage old_page=ingame->page;
                 /* Stylus taps become the same button edges (Back = B). */
                 input.pressed|=c3_ingame_touch(ingame,&input);
-                if(pda_preview&&(input.pressed&C3_PAD_B)){
-                    if(c3_render_recover(trace,"pda-to-field",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
-                    if(!c3_pda_preview_close(&pda_preview)){snprintf(error,capacity,"PDA renderer still owns its model.");result=-1;break;}
-                    ingame->preview=0;ingame->dirty=1;input.pressed&=(uint16_t)~C3_PAD_B;
-                    if(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
-                       (tv_index!=UINT32_MAX&&!field_tv_bind(view->tv_enabled,error,capacity))){result=-1;break;}
-                    previous=c3_n3ds_active_time_us();
+                /* B closes a Memo/Snag model first; a party summary's own
+                 * model goes with its page. */
+                if(pda_preview&&ingame->page!=C3_GAME_POKEMON&&(input.pressed&C3_PAD_B)){
+                    ingame->model_request=0;ingame->dirty=1;input.pressed&=(uint16_t)~C3_PAD_B;
                 }
                 C3IngameEvent event=c3_ingame_update(ingame,state,&input,delta);
-                if(pda_preview&&(old_page!=ingame->page||event.kind==C3_INGAME_PREVIEW)){
-                    if(c3_render_recover(trace,"pda-to-field",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
-                    if(!c3_pda_preview_close(&pda_preview)){snprintf(error,capacity,"PDA renderer still owns its model.");result=-1;break;}
-                    ingame->preview=0;ingame->dirty=1;
-                    if(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
-                       (tv_index!=UINT32_MAX&&!field_tv_bind(view->tv_enabled,error,capacity))){result=-1;break;}
-                    if(event.kind==C3_INGAME_PREVIEW)event.kind=C3_INGAME_NONE;
-                    previous=c3_n3ds_active_time_us();
-                }
+                int model_toggled=event.kind==C3_INGAME_PREVIEW;
+                if(model_toggled)event.kind=C3_INGAME_NONE;
                 if(ingame->sound){c3_pda_sound_play(ingame->sound);ingame->sound=0;}
                 if(ingame->dirty)dirty=1;
-                if(trace&&(old_page!=ingame->page||event.kind)){
+                if(trace&&(old_page!=ingame->page||event.kind||model_toggled)){
                     fprintf(trace,"ingame_page page=%u event=%u input=%04x\n",(unsigned)ingame->page,(unsigned)event.kind,input.pressed);fflush(trace);
                 }
-                if(event.kind==C3_INGAME_PREVIEW){
-                    uint16_t species;uint32_t pid,trainer;char preview_error[192];
-                    if(!c3_ingame_preview_identity(ingame,state,&species,&pid,&trainer))c3_ingame_error(ingame,"A model is not available for this saved entry yet.");
-                    else{
-                        if(c3_render_recover(trace,"field-to-pda",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
-                        if(c3_pda_preview_open(&pda_preview,"sdmc:/3ds/Colosseum3DS/pda/models",species,pid,trainer,preview_error,sizeof preview_error)){
-                            ingame->preview=1;pda_seconds=0;
-                            if(trace){fprintf(trace,"pda_preview species=%u pid=%08lx trainer=%08lx vm_preserved=1\n",species,(unsigned long)pid,(unsigned long)trainer);fflush(trace);}
+                /* The top-screen model follows the page: a party summary's
+                 * Pokemon (Up/Down switch it), a Memo/Snag entry after Y.
+                 * The field VM is not ticked while the menu is open; its
+                 * renderer is drained while a model owns the GPU and comes
+                 * back when no model is wanted or one fails to load. */
+                {
+                    uint16_t species=0;uint32_t pid=0,trainer=0;
+                    int want=c3_ingame_model_wanted(ingame,state,&species,&pid,&trainer);
+                    int same=pda_preview&&want&&species==pda_species&&pid==pda_pid&&trainer==pda_trainer;
+                    int failed=want&&pda_failed&&species==pda_failed_species&&pid==pda_failed_pid&&trainer==pda_failed_trainer;
+                    if(!want||(model_toggled&&failed))pda_failed=failed=0;
+                    int closed=0,need_field=0;
+                    if(pda_preview&&!same){
+                        if(c3_render_recover(trace,"pda-close",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                        if(!c3_pda_preview_close(&pda_preview)){snprintf(error,capacity,"PDA renderer still owns its model.");result=-1;break;}
+                        ingame->preview=0;ingame->dirty=1;dirty=1;pda_species=0;closed=need_field=1;
+                        if(trace){fprintf(trace,"pda_preview_close\n");fflush(trace);}
+                    }
+                    if(want&&!pda_preview&&!failed){
+                        char preview_error[192];
+                        if(!closed&&c3_render_recover(trace,"field-to-pda",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                        if(c3_pda_preview_open_any(&pda_preview,"sdmc:/3ds/Colosseum3DS/pda/models",C3_BATTLE3D_ROOT,
+                                                   species,pid,trainer,preview_error,sizeof preview_error)){
+                            ingame->preview=1;ingame->dirty=1;pda_seconds=0;pda_species=species;pda_pid=pid;pda_trainer=trainer;need_field=0;
+                            if(trace){fprintf(trace,"pda_preview species=%u pid=%08lx trainer=%08lx source=%u page=%u vm_preserved=1\n",species,
+                                              (unsigned long)pid,(unsigned long)trainer,c3_pda_preview_source(pda_preview),(unsigned)ingame->page);fflush(trace);}
                         }else{
                             if(pda_preview){
                                 if(c3_render_recover(trace,"pda-failed",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
                                 if(!c3_pda_preview_close(&pda_preview)){result=-1;break;}
                             }
-                            if(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
-                               (tv_index!=UINT32_MAX&&!field_tv_bind(view->tv_enabled,error,capacity))){result=-1;break;}
-                            c3_ingame_error(ingame,preview_error);
+                            pda_failed=1;pda_failed_species=species;pda_failed_pid=pid;pda_failed_trainer=trainer;need_field=1;
+                            if(trace){fprintf(trace,"pda_preview_failed species=%u error=%s\n",species,preview_error);fflush(trace);}
+                            /* Only an explicit Y says why; a summary's own
+                             * model just leaves the field on the top screen. */
+                            if(model_toggled)c3_ingame_error(ingame,preview_error);
                         }
-                        previous=c3_n3ds_active_time_us();
+                        dirty=1;closed=1;
                     }
-                    dirty=1;
+                    if(need_field&&(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
+                       (tv_index!=UINT32_MAX&&!field_tv_bind(view->tv_enabled,error,capacity)))){result=-1;break;}
+                    if(closed)previous=c3_n3ds_active_time_us();
                 }
-                else if(event.kind==C3_INGAME_PLAY_TONE){char audio_error[192];
+                if(event.kind==C3_INGAME_PLAY_TONE){char audio_error[192];
                     if(!pda_audio_ready)pda_audio_ready=c3_pda_audio_open("sdmc:/3ds/Colosseum3DS",audio_error,sizeof audio_error);
                     if(!pda_audio_ready||!c3_pda_audio_preview(event.tone,audio_error,sizeof audio_error))c3_ingame_error(ingame,audio_error);
                     c3_pda_audio_trace(trace,"preview");dirty=1;

@@ -451,6 +451,16 @@ build/pda_valid_batch.inc: platform/3ds/title_renderer.c | build
 build/test_pda_preview: tests/pda_preview_native.c platform/3ds/pda_preview.c platform/3ds/pda_spinda.c src/title.c build/pda_valid_batch.inc $(HEADERS) platform/3ds/pda_preview.h platform/3ds/pda_spinda.h
 	$(CC) $(CPPFLAGS) -Iplatform/3ds -Ibuild -DC3_PDA_VALIDATE_BATCH $(CFLAGS) tests/pda_preview_native.c platform/3ds/pda_preview.c platform/3ds/pda_spinda.c src/title.c $(LDFLAGS) -lm -o $@
 
+# Summary model battle-pack source: idle clip choice always; pass a prepared
+# boot/battle3d folder (and optional species) to open and frame real packs.
+build/test_pda_battle_preview: tests/pda_battle_preview_native.c platform/3ds/pda_preview.c platform/3ds/pda_spinda.c src/title.c src/battle3d_index.c $(HEADERS) platform/3ds/pda_preview.h platform/3ds/pda_spinda.h | build
+	$(CC) $(CPPFLAGS) -Iplatform/3ds $(CFLAGS) tests/pda_battle_preview_native.c platform/3ds/pda_preview.c platform/3ds/pda_spinda.c src/title.c src/battle3d_index.c $(LDFLAGS) -lm -o $@
+all: build/test_pda_battle_preview
+test: pda-battle-preview-check
+.PHONY: pda-battle-preview-check
+pda-battle-preview-check: build/test_pda_battle_preview
+	./build/test_pda_battle_preview
+
 build/test_bottom_screen: tests/test_bottom_screen.c tests/bottom_screen_stubs/3ds.h platform/3ds/bottom_screen.c platform/3ds/bottom_screen.h src/bottom_ui.c include/colosseum3ds/bottom_ui.h | build
 	$(CC) $(CPPFLAGS) -Itests/bottom_screen_stubs -Iplatform/3ds $(CFLAGS) tests/test_bottom_screen.c platform/3ds/bottom_screen.c src/bottom_ui.c $(LDFLAGS) -o $@
 all: build/test_bottom_screen
