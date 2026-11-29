@@ -157,9 +157,24 @@ def prepare(main_dol, common_rel, files):
               (3, "pda_menu.fsys", 0x03731200, (110, 86, 31, 22)),
               (4, "pda_menu.fsys", 0x03731200, (159, 85, 31, 25)),
               # New-mail envelope fn_801D2404 blinks while mail arrives.
-              (5, "common.fsys", 0x0C881200, None))
+              (5, "common.fsys", 0x0C881200, None),
+              # P*DA top page (pda_range_80037158 events 0x6E3..0x777): the
+              # card atlas's player portrait, name plate and its rule, row
+              # arrow and the cursor's outer/middle/inner rings; the header
+              # atlas's B button for the "(B) Cancel" hint.
+              (7, "pda_menu.fsys", 0x0B511200, (184, 247, 83, 97)),
+              (8, "pda_menu.fsys", 0x0B511200, (1, 245, 165, 36)),
+              (9, "pda_menu.fsys", 0x0B511200, (3, 284, 120, 4)),
+              (10, "pda_menu.fsys", 0x0B511200, (96, 291, 18, 22)),
+              (11, "pda_menu.fsys", 0x0B511200, (7, 292, 33, 33)),
+              (12, "pda_menu.fsys", 0x0B511200, (46, 291, 23, 23)),
+              (13, "pda_menu.fsys", 0x0B511200, (76, 291, 13, 13)),
+              (14, "pda_menu.fsys", 0x0B4F1200, (397, 106, 26, 26)))
+    textures = {}
     for key, name, mid, rect in images:
-        texture = decode_texture(read_member(archives[name], mid, 1024 * 1024))
+        if (name, mid) not in textures:
+            textures[name, mid] = decode_texture(read_member(archives[name], mid, 1024 * 1024))
+        texture = textures[name, mid]
         w, h, pixels = crop(texture, rect) if rect else texture
         entries[6, key] = struct.pack("<II", w, h) + pixels
     for i, mid in enumerate((0x05CE1200, 0x11EA1200, 0x11EB1200)):

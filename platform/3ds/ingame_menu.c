@@ -424,6 +424,13 @@ static int row_hit(int x,int y,int top,int pitch,unsigned first,unsigned shown,u
 }
 static int back_hit(int x,int y)
 {return x>=C3_INGAME_BACK_X-8&&x<320&&y>=C3_INGAME_BACK_Y-6&&y<240;}
+/* P*DA rows: the left column beside the trainer card, each owning its
+ * whole pitch from 6 px above its text. */
+static int pda_row_hit(int x,int y)
+{
+    if(x<0||x>=C3_INGAME_PDA_ROW_RIGHT||y<C3_INGAME_PDA_ROW_TOP-6||y>=C3_INGAME_PDA_ROW_TOP-6+4*C3_INGAME_PDA_ROW_PITCH)return C3_INGAME_HIT_NONE;
+    return (y-(C3_INGAME_PDA_ROW_TOP-6))/C3_INGAME_PDA_ROW_PITCH;
+}
 int c3_ingame_hit(const C3IngameMenu *m,int x,int y)
 {
     if(!m||x<0||y<0||x>=320||y>=240)return C3_INGAME_HIT_NONE;
@@ -431,7 +438,7 @@ int c3_ingame_hit(const C3IngameMenu *m,int x,int y)
     unsigned first6=m->selection/6u*6u;
     switch(m->page){
     case C3_GAME_HUB:return c3_ingame_hub_hit(x,y);
-    case C3_GAME_PDA:return row_hit(x,y,68,32,0,4,4);
+    case C3_GAME_PDA:return pda_row_hit(x,y);
     case C3_GAME_ITEM_ACTIONS:return row_hit(x,y,65,25,0,5,5);
     case C3_GAME_PARTY_ACTIONS:return row_hit(x,y,65,25,0,4,4);
     case C3_GAME_ITEM_TARGET:{
@@ -523,6 +530,63 @@ static void back_button(const C3IngameMenu *m,C3BottomUi *ui)
     if(pressed)c3_ui_sprite(ui,C3_UI_HAND,x+3,y+3,15,11);
     c3_ui_text(ui,x+(pressed?19:15),y,C3_INGAME_BACK_W-(pressed?19:15),1,"BACK",pressed?C3_UI_WHITE:0x8dcbaau);
 }
+static void pda_label(C3IngameMenu *m,const C3GameSummary *s,unsigned id,const char *fallback,char *out,size_t cap)
+{if(!c3_pda_text_utf8(&m->assets,id,s->name,s->partner,out,cap))snprintf(out,cap,"%s",fallback);}
+static void grouped(char *out,size_t cap,unsigned long v)
+{
+    char digits[24];snprintf(digits,sizeof digits,"%lu",v);size_t n=strlen(digits),used=0;
+    for(size_t i=0;i<n&&used+2<cap;++i){if(i&&(n-i)%3==0)out[used++]=',';out[used++]=digits[i];}
+    out[used]=0;
+}
+/* The P*DA top page as pda_range_80037158 builds it (rows 0x437..0x43A,
+ * card values 0x754..0x757, help line 0x777), reflowed for 320x240: the
+ * header with its "(B) Cancel" hint, the rows down the left with the ringed
+ * cursor and arrows, the metal trainer card on the right and the selected
+ * row's help between two dashed rules. Text is the original pda_menu
+ * messages; images are the card and header atlases (tools/prepare_pda.py
+ * keys 0, 1, 7..14). A pack without the newer keys still draws the text. */
+static void pda_top(C3IngameMenu *m,const C3GameState *state,const C3GameSummary *s,C3BottomUi *ui)
+{
+    static const unsigned rows[]={0x36d3,0x36d1,0x36d2,0x36d0},help[]={0x36d6,0x36d7,0x36d8,0x36d9};
+    static const char *const row_text[]={"Snag List","Strategy Memo","e-mail","Cancel"};
+    static const char *const help_text[]={"Display Snagged POKeMON data.","Display data on all POKeMON met so far.","Read received e-mail.","Close P*DA"};
+    char label[160],value[48];size_t n;unsigned chosen=m->selection<4?m->selection:0;
+    c3_ui_rect(ui,0,0,320,240,0x06180eu);
+    for(int y=1;y<240;y+=3)c3_ui_rect(ui,0,y,320,1,0x041209u);
+    if(c3_pda_entry(&m->assets,6,1,&n))image(m,ui,1,0,0,320,48);else c3_ui_panel(ui,5,5,310,43);
+    pda_label(m,s,0x36b2,"P*DA",label,sizeof label);c3_ui_text(ui,34,22,150,1,label,0x77ef74u);
+    image(m,ui,14,198,23,14,14);pda_label(m,s,0x36d4,"Cancel",label,sizeof label);c3_ui_text(ui,215,22,44,1,label,C3_UI_WHITE);
+    /* Rows: the Strategy Memo stays dim, without its arrow, until flag 0x3F0. */
+    uint32_t unlocked=0;c3_game_state_get_flag(state,0x3f0,&unlocked);
+    for(unsigned i=0;i<4;++i){int y=C3_INGAME_PDA_ROW_TOP+(int)i*C3_INGAME_PDA_ROW_PITCH,locked=i==1&&!unlocked;
+        if(i==chosen){
+            if(c3_pda_entry(&m->assets,6,11,&n)){image(m,ui,11,6,y-1,18,18);image(m,ui,12,9,y+2,12,12);image(m,ui,13,12,y+5,7,7);}
+            else c3_ui_sprite(ui,C3_UI_HAND,4,y+1,21,16);
+        }
+        pda_label(m,s,rows[i],row_text[i],label,sizeof label);
+        c3_ui_text(ui,28,y,96,1,label,locked?C3_UI_MUTED:C3_UI_WHITE);
+        if(!locked)image(m,ui,10,125,y+2,10,12);
+    }
+    /* Trainer card: portrait, name plate, ID (heroGetStatus 2, low 16 bits),
+     * money (0xD), coupons (0xC) and play time. */
+    if(c3_pda_entry(&m->assets,6,0,&n))image(m,ui,0,138,50,180,140);else c3_ui_panel(ui,138,50,180,140);
+    image(m,ui,7,158,74,40,47);image(m,ui,8,200,75,107,21);image(m,ui,9,203,96,78,2);
+    c3_ui_text(ui,215,77,90,1,s->name,0x77ef74u);
+    pda_label(m,s,0x36db,"IDNo.",label,sizeof label);c3_ui_text(ui,204,100,48,1,label,C3_UI_WHITE);
+    snprintf(value,sizeof value,"%05u",(unsigned)(s->trainer_id&65535u));c3_ui_text_right(ui,311,100,60,value,C3_UI_WHITE);
+    const uint8_t *b=c3_game_state_body(state,NULL);unsigned long coupons=b?(unsigned long)c3_pda_be32(b+0x70+0xa88):0;
+    static const unsigned card[]={0x36dc,0x36dd,0x36de};static const char *const card_text[]={"Pokemon Dollars","Poke Coupon","Play Time"};
+    for(unsigned i=0;i<3;++i){int y=122+(int)i*16;
+        pda_label(m,s,card[i],card_text[i],label,sizeof label);
+        if(i==0){char digits[32];grouped(digits,sizeof digits,(unsigned long)s->money);snprintf(value,sizeof value,"$%s",digits);}
+        else if(i==1)snprintf(value,sizeof value,"%lu pts",coupons);
+        else snprintf(value,sizeof value,"%lu:%02lu",(unsigned long)(s->play_seconds/3600u),(unsigned long)(s->play_seconds/60u%60u));
+        int w=c3_ui_text_right(ui,311,y,80,value,C3_UI_WHITE);
+        c3_ui_text(ui,157,y,311-157-(w?w+5:0),1,label,0x77ef74u);
+    }
+    for(int x=6;x<314;x+=9){c3_ui_rect(ui,x,192,6,1,0x3fd35au);c3_ui_rect(ui,x,215,6,1,0x3fd35au);}
+    pda_label(m,s,help[chosen],help_text[chosen],label,sizeof label);c3_ui_text(ui,12,196,296,1,label,C3_UI_WHITE);
+}
 void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
 {
     if(!m||!state||!ui)return;
@@ -530,7 +594,7 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
     int previous_inset=ui->content_inset;ui->content_inset=16;
     char label[256],value[128],name[96],sub[128];size_t n;
     snprintf(sub,sizeof sub,"%s   $%lu   %lu:%02lu",s.name,(unsigned long)s.money,(unsigned long)(s.play_seconds/3600u),(unsigned long)(s.play_seconds/60u%60u));
-    header(m,ui,"P*DA",sub);
+    if(m->page!=C3_GAME_PDA)header(m,ui,"P*DA",sub);
     switch(m->page){
     case C3_GAME_HUB:{
         const char *labels[]={"POKEMON","ITEMS","P*DA",s.name,"OPTIONS","SAVE","MAIN MENU","RESUME"};
@@ -543,12 +607,7 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
         }footer(ui,m->idle?"Tap an item   X / START: menu":"D-pad: choose   A: open   B: resume");
         break;
     }
-    case C3_GAME_PDA:{
-        static const char *const labels[]={"SNAG LIST","STRATEGY MEMO","MAIL","CANCEL"};uint32_t unlocked=0;c3_game_state_get_flag(state,0x3f0,&unlocked);
-        for(unsigned i=0;i<4;++i){snprintf(value,sizeof value,"%s",i==1&&!unlocked?"LOCKED":"");
-            c3_ui_row_value(ui,68+(int)i*32,labels[i],value,m->selection==i,i==1&&!unlocked);}
-        footer(ui,"A: open   B: in-game menu");break;
-    }
+    case C3_GAME_PDA:pda_top(m,state,&s,ui);break;
     case C3_GAME_ITEM_ACTIONS:case C3_GAME_PARTY_ACTIONS:{
         static const char *const item_actions[]={"USE","GIVE","TOSS","SWITCH","CANCEL"};
         static const char *const party_actions[]={"SUMMARY","TAKE ITEM","SWITCH","CANCEL"};
