@@ -37,6 +37,10 @@ static u32 *soc_buffer;
 static struct sockaddr_in target;
 static uint64_t interval_us = 1000000u / C3_AGENT_HZ, next_us;
 static uint32_t frame, claimed_frame, sent_frame;
+/* The interval elapsed: scenes refresh their data, and the poll after a
+ * scene claims a frame sends it (or, should none claim, one interval on). */
+static int armed, armed_claim;
+static uint64_t armed_us;
 
 static void configure(char *host, size_t capacity, unsigned *port, int *enabled)
 {
@@ -104,21 +108,27 @@ void c3_agent_link_poll(const C3N3dsInput *input)
     }
     if (!open_link()) return;
     uint64_t now = c3_n3ds_time_us();
-    if (now < next_us) return;
-    next_us = now + interval_us;
-    ++feed.sequence;
-    feed.time_ms = (uint32_t)(now / 1000u);
-    feed.frames_since = (uint16_t)(frame - sent_frame > 65535u ? 65535u : frame - sent_frame);
-    uint8_t packet[C3_AGENT_PACKET_MAX];
-    size_t bytes = c3_agent_feed_encode(&feed, packet, sizeof packet);
-    if (bytes) (void)sendto(sock, packet, bytes, 0, (struct sockaddr *)&target, sizeof target);
-    sent_frame = frame;
-    feed.input_frames = 0; feed.held_latch = 0; feed.latch_stick_x = feed.latch_stick_y = 0;
+    if (armed && (armed_claim || now >= armed_us + interval_us)) {
+        armed = 0;
+        ++feed.sequence;
+        feed.time_ms = (uint32_t)(now / 1000u);
+        feed.frames_since = (uint16_t)(frame - sent_frame > 65535u ? 65535u : frame - sent_frame);
+        uint8_t packet[C3_AGENT_PACKET_MAX];
+        size_t bytes = c3_agent_feed_encode(&feed, packet, sizeof packet);
+        if (bytes) (void)sendto(sock, packet, bytes, 0, (struct sockaddr *)&target, sizeof target);
+        sent_frame = frame;
+        feed.input_frames = 0; feed.held_latch = 0; feed.latch_stick_x = feed.latch_stick_y = 0;
+    }
+    if (!armed && now >= next_us) {
+        armed = 1; armed_claim = 0; armed_us = now;
+        next_us = now + interval_us;
+    }
 }
 
 void c3_agent_link_scene(uint8_t mode)
 {
     claimed_frame = frame;
+    if (armed) armed_claim = 1;
     if (feed.mode == mode) return;
     int field_mode = mode == C3_AGENT_MODE_FIELD || mode == C3_AGENT_MODE_DIALOGUE || mode == C3_AGENT_MODE_MENU ||
                      mode == C3_AGENT_MODE_PDA || mode == C3_AGENT_MODE_EVENT || mode == C3_AGENT_MODE_LOADING;
@@ -129,8 +139,8 @@ void c3_agent_link_scene(uint8_t mode)
 
 int c3_agent_link_due(void)
 {
-    /* One frame ahead (30 fps): the next poll sends. */
-    return link_state >= 0 && c3_n3ds_time_us() + 40000u >= next_us;
+    /* Armed: the poll after this frame's claim sends, whatever the frame time. */
+    return armed;
 }
 
 void c3_agent_link_battle(const C3GeneralBattle *b, uint8_t ui_page)
