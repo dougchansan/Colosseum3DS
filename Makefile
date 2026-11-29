@@ -48,6 +48,15 @@ test: agent-feed-check
 .PHONY: agent-feed-check
 agent-feed-check: build/test_agent_feed
 	./build/test_agent_feed build/agent_feed_field.bin build/agent_feed_battle.bin
+# Its UDP link's send timing against a scene loop at any frame rate.
+build/test_agent_link: tests/test_agent_link.c tests/agent_link_stubs/3ds.h platform/3ds/agent_link.c platform/3ds/agent_link.h src/agent_feed.c include/colosseum3ds/agent_feed.h | build
+	$(CC) $(CPPFLAGS) -DC3_AGENT_HARNESS -Itests/agent_link_stubs -Iplatform/3ds $(CFLAGS) tests/test_agent_link.c platform/3ds/agent_link.c src/agent_feed.c $(LDFLAGS) -o $@
+
+all: build/test_agent_link
+test: agent-link-check
+.PHONY: agent-link-check
+agent-link-check: build/test_agent_link
+	./build/test_agent_link
 .PHONY: title-characters-check
 title-characters-check: build/test_title_characters
 	./build/test_title_characters

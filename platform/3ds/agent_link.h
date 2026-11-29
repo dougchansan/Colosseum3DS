@@ -9,12 +9,14 @@
 #include "n3ds_platform.h"
 
 /* Called by c3_n3ds_poll once per frame: counts the frame, records the input
- * the game sees, and sends the feed when its interval has elapsed. */
+ * the game sees, and arms the feed when its interval has elapsed; the poll
+ * after a scene claims an armed frame sends it (an interval on if none does). */
 void c3_agent_link_poll(const C3N3dsInput *input);
 /* A scene loop claims the current frame for its mode. A frame no loop claims
  * is reported as mode 0 (unknown); a new mode drops the old scene's data. */
 void c3_agent_link_scene(uint8_t mode);
-/* Nonzero when the next poll will send: refresh scene data only then. */
+/* Nonzero when the feed is armed, so the next poll sends what the scene
+ * claiming this frame fills now: refresh scene data only then. */
 int c3_agent_link_due(void);
 C3AgentFeed *c3_agent_link_feed(void);
 /* A battle loop claims the frame and, when due, records the battle summary. */
