@@ -649,3 +649,12 @@ all: build/test_dna_key
 test: dna-key-check
 dna-key-check: build/test_dna_key
 	./build/test_dna_key
+
+# #81 launch log: the previous run's last step carried into the next launch.
+build/test_launch_log: tests/test_launch_log.c include/colosseum3ds/launch_log.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_launch_log.c $(LDFLAGS) -o $@
+all: build/test_launch_log
+test: launch-log-check
+.PHONY: launch-log-check
+launch-log-check: build/test_launch_log
+	./build/test_launch_log

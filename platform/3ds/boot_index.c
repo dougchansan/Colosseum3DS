@@ -441,7 +441,18 @@ static void build(void)
     if (stale) { yield_to_loads(); save(x); }
 }
 
-static void build_thread(void *argument) { (void)argument; build(); }
+static volatile int thread_live;
+static void build_thread(void *argument)
+{
+    (void)argument;
+    build();
+    __atomic_store_n(&thread_live, 0, __ATOMIC_SEQ_CST);
+}
+
+int c3_boot_index_thread_running(void)
+{
+    return __atomic_load_n(&thread_live, __ATOMIC_SEQ_CST);
+}
 
 static int claim(void)
 {
@@ -456,7 +467,11 @@ void c3_boot_index_start(void)
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     /* Below the scene: it waits on the card, not the CPU. */
-    if (!threadCreate(build_thread, NULL, 32 * 1024, priority < 0x3f ? priority + 1 : priority, -2, true)) build();
+    __atomic_store_n(&thread_live, 1, __ATOMIC_SEQ_CST);
+    if (!threadCreate(build_thread, NULL, 32 * 1024, priority < 0x3f ? priority + 1 : priority, -2, true)) {
+        __atomic_store_n(&thread_live, 0, __ATOMIC_SEQ_CST);
+        build();
+    }
 }
 
 void c3_boot_index_busy(int loading)

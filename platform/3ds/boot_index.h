@@ -30,6 +30,9 @@
 /* Start listing on a background thread (idempotent). Before the list is
  * ready, lookups behave as without the index. */
 void c3_boot_index_start(void);
+/* 1 while the detached listing thread has not returned (it may still be
+ * listing the card or rewriting the saved index). */
+int c3_boot_index_thread_running(void);
 
 /* Compressed size of a boot file from the index (0 when unknown; may be
  * the saved size before the full listing). */
