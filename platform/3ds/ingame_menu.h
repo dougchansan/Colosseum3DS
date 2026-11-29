@@ -80,6 +80,11 @@ enum { C3_INGAME_HIT_NONE=-1, C3_INGAME_HIT_BACK=-2, C3_INGAME_HIT_PANEL=-3 };
 #define C3_INGAME_BACK_Y 221
 #define C3_INGAME_BACK_W 64
 #define C3_INGAME_BACK_H 18
+/* P*DA top page: four rows in the left column (text at TOP + i*PITCH),
+ * beside the trainer card. */
+#define C3_INGAME_PDA_ROW_TOP 60
+#define C3_INGAME_PDA_ROW_PITCH 32
+#define C3_INGAME_PDA_ROW_RIGHT 138
 /* What lies under (x,y) on the current page: a row/item index (an absolute
  * list index; the same value m->selection takes), the Back button, the text
  * panel of a detail page, or nothing. */

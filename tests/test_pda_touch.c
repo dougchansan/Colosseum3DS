@@ -100,7 +100,7 @@ int main(void)
      * hit box (all four corners and the centre), the rows' hit boxes leave no
      * gap between them, and nothing outside the rows is a target. */
     const ListPage lists[]={
-        {C3_GAME_PDA,68,32,4,4,0x30494bu},{C3_GAME_ITEM_ACTIONS,65,25,5,5,0x30494bu},{C3_GAME_PARTY_ACTIONS,65,25,4,4,0x30494bu},
+        {C3_GAME_ITEM_ACTIONS,65,25,5,5,0x30494bu},{C3_GAME_PARTY_ACTIONS,65,25,4,4,0x30494bu},
         {C3_GAME_ITEM_TARGET,63,24,6,6,0x30494bu},{C3_GAME_ITEM_QUANTITY,90,24,1,1,0x30494bu},{C3_GAME_ITEM_CONFIRM,85,30,2,2,0x30494bu},
         {C3_GAME_ITEM_CHOICE,63,24,4,4,0x30494bu},{C3_GAME_PARTY,62,25,6,6,0x30494bu},{C3_GAME_ITEMS,63,24,6,6,0x30494bu},
         {C3_GAME_MAIL,65,29,5,6,0x12502cu},{C3_GAME_TONES,65,24,6,10,0x30494bu},{C3_GAME_MEMO,65,24,2,2,0x30494bu},
@@ -119,6 +119,15 @@ int main(void)
         CHECK(c3_ingame_hit(&menu,20,L->top+5)==C3_INGAME_HIT_NONE);CHECK(c3_ingame_hit(&menu,300,L->top+5)==C3_INGAME_HIT_NONE);
         CHECK(c3_ingame_hit(&menu,160,30)==C3_INGAME_HIT_NONE);
     }
+    /* P*DA top: the rows are the left column beside the trainer card; each
+     * owns its whole pitch from 6 px above its text, the card is no target. */
+    prepare(&menu,C3_GAME_PDA,4);
+    for(int y=C3_INGAME_PDA_ROW_TOP-6;y<C3_INGAME_PDA_ROW_TOP-6+4*C3_INGAME_PDA_ROW_PITCH;++y)for(int x=0;x<C3_INGAME_PDA_ROW_RIGHT;x+=25){
+        int row=(y-(C3_INGAME_PDA_ROW_TOP-6))/C3_INGAME_PDA_ROW_PITCH;CHECK(c3_ingame_hit(&menu,x,y)==row);}
+    for(unsigned row=0;row<4;++row){int y=C3_INGAME_PDA_ROW_TOP+(int)row*C3_INGAME_PDA_ROW_PITCH;
+        CHECK(c3_ingame_hit(&menu,C3_INGAME_PDA_ROW_RIGHT-1,y+8)==(int)row);CHECK(c3_ingame_hit(&menu,C3_INGAME_PDA_ROW_RIGHT,y+8)==C3_INGAME_HIT_NONE);
+        CHECK(c3_ingame_hit(&menu,230,y+8)==C3_INGAME_HIT_NONE);}
+    CHECK(c3_ingame_hit(&menu,40,C3_INGAME_PDA_ROW_TOP-7)==C3_INGAME_HIT_NONE&&c3_ingame_hit(&menu,40,C3_INGAME_PDA_ROW_TOP-6+4*C3_INGAME_PDA_ROW_PITCH)==C3_INGAME_HIT_NONE);
     /* Lists that page by six/five map rows to the shown page's entries. */
     prepare(&menu,C3_GAME_SNAG,48);menu.selection=13;CHECK(c3_ingame_hit(&menu,160,65+5)==12&&c3_ingame_hit(&menu,160,65+24*5+5)==17);
     prepare(&menu,C3_GAME_MAIL,6);menu.selection=5;CHECK(c3_ingame_hit(&menu,160,70)==5&&c3_ingame_hit(&menu,160,100)==C3_INGAME_HIT_NONE);
@@ -181,15 +190,15 @@ int main(void)
     CHECK(!touch(&menu,0,0,1,32+40,65+10));CHECK(menu.selection==3);           /* release there does nothing */
     prepare(&menu,C3_GAME_HUB,0);tap_at(&menu,&state,32+40,65+36+10);CHECK(menu.page==C3_GAME_PDA&&menu.sound==C3_INGAME_SOUND_DECIDE);
     /* P*DA page: every row opens what A opens. */
-    tap_at(&menu,&state,160,68+5);CHECK(menu.page==C3_GAME_SNAG);tap_at(&menu,&state,290,230);
-    tap_at(&menu,&state,160,68+32+5);CHECK(menu.page==C3_GAME_MEMO);tap_at(&menu,&state,290,230);
-    tap_at(&menu,&state,160,68+64+5);CHECK(menu.page==C3_GAME_MAIL&&menu.count==6);
+    tap_at(&menu,&state,75,C3_INGAME_PDA_ROW_TOP+5);CHECK(menu.page==C3_GAME_SNAG);tap_at(&menu,&state,290,230);
+    tap_at(&menu,&state,75,C3_INGAME_PDA_ROW_TOP+C3_INGAME_PDA_ROW_PITCH+5);CHECK(menu.page==C3_GAME_MEMO);tap_at(&menu,&state,290,230);
+    tap_at(&menu,&state,75,C3_INGAME_PDA_ROW_TOP+2*C3_INGAME_PDA_ROW_PITCH+5);CHECK(menu.page==C3_GAME_MAIL&&menu.count==6);
     C3IngameEvent e=tap_at(&menu,&state,160,65+29*2+5);CHECK(menu.page==C3_GAME_LETTER&&e.kind==C3_INGAME_READ_MAIL&&menu.selection==2);
     tap_at(&menu,&state,290,230);CHECK(menu.page==C3_GAME_MAIL&&menu.selection==2);
-    tap_at(&menu,&state,290,230);tap_at(&menu,&state,160,68+96+5);CHECK(menu.page==C3_GAME_HUB); /* CANCEL row */
+    tap_at(&menu,&state,290,230);tap_at(&menu,&state,75,C3_INGAME_PDA_ROW_TOP+3*C3_INGAME_PDA_ROW_PITCH+5);CHECK(menu.page==C3_GAME_HUB); /* CANCEL row */
     /* Pressed and released within one frame (touch_ring.h) acts once. */
     prepare(&menu,C3_GAME_PDA,0);
-    C3N3dsInput quick={0};quick.touch_pressed=quick.touch_released=1;quick.touch_x=160;quick.touch_y=68+64+5;
+    C3N3dsInput quick={0};quick.touch_pressed=quick.touch_released=1;quick.touch_x=75;quick.touch_y=C3_INGAME_PDA_ROW_TOP+2*C3_INGAME_PDA_ROW_PITCH+5;
     quick.pressed=c3_ingame_touch(&menu,&quick);CHECK(quick.pressed==C3_PAD_A);c3_ingame_update(&menu,&state,&quick,1.0f/60.0f);CHECK(menu.page==C3_GAME_MAIL);
     /* Options: rows toggle, END applies. */
     prepare(&menu,C3_GAME_OPTIONS,0);C3GameSummary summary;CHECK(c3_game_state_summary(&state,&summary));menu.option_mono=summary.sound_mono;

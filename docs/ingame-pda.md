@@ -10,6 +10,16 @@ pictures are privately prepared from the admitted GC6E01 assets and reflowed
 for 320×240. Source font/cursor rendering uses the existing `ui.c3ui` pack.
 The ASCII font currently renders the device label as `P*DA`.
 
+The P★DA top page follows the original layout (`pda_range_80037158`): the
+metal header with the B button's "Cancel" hint, the four rows (Snag List,
+Strategy Memo, *hero*'s e-mail, Cancel) down the left with the original
+three-ring cursor and row arrows, the metal trainer card on the right
+(portrait, name plate, IDNo., Pokémon Dollars, Poké Coupon, Play Time) and
+the selected row's original help line (messages `0x36D6`..`0x36D9`) between
+two dashed rules. The images are keys 0 and 7..14 of the card atlas
+`0x0B511200` and header atlas `0x0B4F1200`; an older pack without keys
+7..14 still shows the text and card.
+
 ## Connected save behavior
 
 | Page | Authoritative data and behavior |
@@ -49,7 +59,7 @@ The converter verifies the exact pinned DOL and common REL hashes and the
 reviewed sizes/SHA256 hashes of `common.fsys`, `pda_menu.fsys`,
 `pocket_menu.fsys`, `mail000.fsys`, `mail001.fsys` and `mail002.fsys`. It refuses
 existing outputs and writes a provenance manifest beside the pack. The current
-complete pack is **2,416,995 bytes / 6,380 entries**, including original item
+complete pack is **2,495,879 bytes / 6,389 entries**, including original item
 effect parameters, full learning/evolution data, nature rates and machine IDs.
 
 Install it as `sd:/3ds/Colosseum3DS/boot/pda.c3pd`, alongside the existing
