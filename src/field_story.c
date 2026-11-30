@@ -400,6 +400,7 @@ static void page(Impl *s)
     s->page_end=end?(size_t)(end-s->full_message):strlen(s->full_message);
     size_t n=s->page_end-s->page_start;
     memcpy(s->view.message,begin,n);s->view.message[n]=0;
+    s->view.page_more=end!=NULL;++s->view.page_serial;
 }
 /* Value controls of the message decoder (the control byte is the msgctrl
  * variable, msgctrlcode modes 1/2). Every control a field message can use

@@ -11,8 +11,16 @@ typedef struct {
     unsigned char *pixels;
     const C3UiAssets *assets;
     const unsigned char *fallback_font; /* libctru 8x8 ASCII, borrowed */
-    int rotated_bgr; /* 0: RGB8, 1: rotated BGR8, 2: rotated RGB565. */
+    int rotated_bgr; /* 0: RGB8, 1: rotated BGR8, 2: rotated RGB565, 3: RGBA8 layer. */
     int content_inset; /* Additional horizontal clearance for framed menus. */
+    int plain_glyphs; /* 1: glyphs without the drop shadow (the original field text) */
+    /* Typing: with reveal_on, c3_ui_text draws only the next `reveal`
+     * visible characters (spaces count) and sets reveal_cut when it had to
+     * stop early. pen_x/pen_y: the pen after the last glyph drawn (its
+     * line's top), where the original puts the next-page arrow. */
+    int reveal_on, reveal_cut;
+    unsigned reveal;
+    int pen_x, pen_y;
     /* Maintained by the drawing functions since c3_ui_begin: areas no longer
      * showing the plain backdrop. A panel drawn over untouched backdrop is
      * cached and later copied instead of re-blended. */
@@ -26,12 +34,18 @@ typedef struct {
 } C3UiPager;
 enum { C3_UI_STORY, C3_UI_BATTLE, C3_UI_OPTIONS, C3_UI_QUIT,
        C3_UI_HAND, C3_UI_START, C3_UI_WINDOW, C3_UI_HP_FRAME,
-       C3_UI_MOVE_FRAME, C3_UI_ARROW, C3_UI_BALL, C3_UI_SPRITES };
+       C3_UI_MOVE_FRAME, C3_UI_ARROW, C3_UI_BALL,
+       /* Pack version 4: the field talk window's next-page arrow and the
+        * field Yes/No window's frame and cursor (main.dol textures). */
+       C3_UI_TALK_ARROW, C3_UI_CHOICE_FRAME, C3_UI_CHOICE_CURSOR, C3_UI_SPRITES };
 #define C3_UI_SPRITES_V1 10u
+#define C3_UI_SPRITES_V2 11u
 #define C3_UI_WHITE 0xf5f5eeu
 #define C3_UI_MUTED 0xaab7b5u
 #define C3_UI_GOLD 0xffdc63u
-enum { C3_UI_RGB8, C3_UI_ROTATED_BGR8, C3_UI_ROTATED_RGB565 };
+/* C3_UI_RGBA8: a transparent 320x240 layer, rows top-down, premultiplied
+ * RGBA bytes; c3_ui_begin clears it. Drawn over the top screen's scene. */
+enum { C3_UI_RGB8, C3_UI_ROTATED_BGR8, C3_UI_ROTATED_RGB565, C3_UI_RGBA8 };
 int c3_ui_assets_open(C3UiAssets *assets,const void *data,size_t size);
 /* Borrowed RGBA8 pixels of one sprite; 0 when the pack lacks it. */
 int c3_ui_sprite_pixels(const C3UiAssets *assets,unsigned sprite,
@@ -55,6 +69,8 @@ void c3_ui_perf_take(C3UiPerf *out);
 void c3_ui_begin(C3BottomUi *ui,unsigned char *pixels,int rotated_bgr,
                  const C3UiAssets *assets,const unsigned char *fallback_font);
 void c3_ui_rect(C3BottomUi *ui,int x,int y,int w,int h,uint32_t color);
+/* c3_ui_rect blended at alpha (0..255). */
+void c3_ui_fill(C3BottomUi *ui,int x,int y,int w,int h,uint32_t color,unsigned alpha);
 void c3_ui_sprite(C3BottomUi *ui,unsigned sprite,int x,int y,int w,int h);
 void c3_ui_rgba(C3BottomUi *ui,const uint8_t *rgba,unsigned sw,unsigned sh,int x,int y,int w,int h);
 void c3_ui_panel(C3BottomUi *ui,int x,int y,int w,int h);

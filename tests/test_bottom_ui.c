@@ -51,7 +51,7 @@ static void rgb565_screen(const C3UiAssets *assets)
 /* Version 2 packs append C3_UI_BALL; version 1 packs stay valid without it. */
 static void ball_sprite(const C3UiAssets *v1)
 {
-    const unsigned count=C3_UI_SPRITES,table=32u+count*16u+95u*8u,size=table+count*256u+95u*256u;
+    const unsigned count=C3_UI_SPRITES_V2,table=32u+count*16u+95u*8u,size=table+count*256u+95u*256u;
     unsigned char *d=calloc(1,size);assert(d);
     memcpy(d,"C3UI",4);put32(d+4,2);put32(d+8,size);put32(d+12,count);put32(d+16,95);
     unsigned next=table;
@@ -62,11 +62,11 @@ static void ball_sprite(const C3UiAssets *v1)
     }
     for(unsigned i=0;i<95;++i){unsigned char *e=d+32+count*16+i*8;put32(e,8);put32(e+4,next);next+=256;}
     assert(next==size);
-    C3UiAssets a={0};assert(c3_ui_assets_open(&a,d,size)&&a.sprites==C3_UI_SPRITES);
+    C3UiAssets a={0};assert(c3_ui_assets_open(&a,d,size)&&a.sprites==C3_UI_SPRITES_V2);
     const uint8_t *rgba=NULL;unsigned w=0,h=0;
     assert(c3_ui_sprite_pixels(&a,C3_UI_BALL,&rgba,&w,&h)&&w==8&&h==8&&rgba[0]==10*C3_UI_BALL);
     assert(c3_ui_sprite_pixels(&a,C3_UI_STORY,&rgba,&w,&h)&&rgba[0]==0);
-    assert(!c3_ui_sprite_pixels(&a,C3_UI_SPRITES,&rgba,&w,&h));
+    assert(!c3_ui_sprite_pixels(&a,C3_UI_TALK_ARROW,&rgba,&w,&h));
     assert(v1->sprites==C3_UI_SPRITES_V1&&!c3_ui_sprite_pixels(v1,C3_UI_BALL,&rgba,&w,&h));
     assert(!c3_ui_sprite_pixels(NULL,0,&rgba,&w,&h));
     /* Text still reads the glyph table after the eleventh sprite entry. */
@@ -85,7 +85,7 @@ static void ball_sprite(const C3UiAssets *v1)
  * decoder's colour markup, which has no width. */
 static void extra_glyphs(void)
 {
-    const unsigned count=C3_UI_SPRITES,table=32u+count*16u+95u*8u+2u*16u,size=table+count*256u+97u*256u;
+    const unsigned count=C3_UI_SPRITES_V2,table=32u+count*16u+95u*8u+2u*16u,size=table+count*256u+97u*256u;
     unsigned char *d=calloc(1,size);assert(d);
     memcpy(d,"C3UI",4);put32(d+4,3);put32(d+8,size);put32(d+12,count);put32(d+16,95);put32(d+20,2);
     unsigned next=table;
@@ -147,12 +147,83 @@ static void spin_sprite(void)
     free(guard);
 }
 
+static const unsigned char *layer_px(const unsigned char *layer,unsigned x,unsigned y)
+{return layer+((size_t)y*320u+x)*4u;}
+
+/* The top screen's talk window: a transparent RGBA8 layer, typing one
+ * character per frame, four lines a page, the arrow only before a KeyWait,
+ * Yes/No only once the last page is printed, presses dropped meanwhile. */
+static void top_dialogue(const C3UiAssets *a)
+{
+    const size_t bytes=320u*240u*4u;unsigned char *guard=malloc(bytes+32);assert(guard);
+    memset(guard,0x77,bytes+32);unsigned char *layer=guard+16;C3BottomUi ui;
+    c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);
+    for(size_t i=0;i<bytes;++i)assert(!layer[i]);
+    c3_ui_fill(&ui,0,0,1,1,0xff0000,128);assert(!memcmp(layer_px(layer,0,0),"\x80\0\0\x80",4));
+    c3_ui_fill(&ui,0,0,1,1,0xff0000,128);assert(layer_px(layer,0,0)[0]==192&&layer_px(layer,0,0)[3]==192);
+    c3_ui_fill(&ui,INT_MIN,INT_MIN,INT_MAX,INT_MAX,0,10);c3_ui_fill(&ui,0,0,5,5,0,256);
+    /* Typing counts glyphs and spaces; the pen follows the last glyph. */
+    c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);ui.reveal_on=1;ui.reveal=3;
+    c3_ui_text(&ui,10,10,200,1,"AB CD",0xffffff);assert(ui.reveal_cut&&ui.pen_x==26&&ui.pen_y==10);
+    assert(layer_px(layer,18,10)[3]&&!layer_px(layer,26,10)[3]);
+    ui.reveal=5;ui.reveal_cut=0;c3_ui_text(&ui,10,10,200,1,"AB CD",0xffffff);assert(!ui.reveal_cut&&ui.pen_x==50);
+    ui.reveal_on=0;
+
+    C3FieldStoryView story={.control=1,.dialogue=1,.message_id=7,.page_serial=1,.page_more=1,.choice=1};
+    snprintf(story.message,sizeof story.message,"L1\nL2\nL3\nL4\nL5\nL6");
+    C3TopDialogue d={0};C3UiPager pager={0};
+    assert(c3_field_top_dialogue_active(FIELD_CONTROL,PAUSE_CLOSED,&story));
+    assert(!c3_field_top_dialogue_active(FIELD_ARRIVAL,PAUSE_CLOSED,&story)&&!c3_field_top_dialogue_active(FIELD_CONTROL,PAUSE_SAVE,&story));
+    c3_top_dialogue_tick(&d,&story,&pager,0);assert(!d.complete&&d.typed==0);
+    c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);c3_top_dialogue_draw(&ui,&d,&story,&pager);
+    assert(!d.complete&&d.drawn==c3_top_dialogue_key(&d,&story,&pager));
+    uint16_t pressed=0x0301u;assert(c3_top_dialogue_filter(&d,&pressed)&&!pressed);
+    for(unsigned frame=0;!d.complete;++frame){
+        assert(frame<20);c3_top_dialogue_tick(&d,&story,&pager,0.02f);
+        assert(c3_top_dialogue_key(&d,&story,&pager)!=d.drawn);
+        c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);c3_top_dialogue_draw(&ui,&d,&story,&pager);
+    }
+    /* 4 lines: "L1".."L4" (2 glyphs each, newline free) = 8 characters. */
+    assert((unsigned)d.typed==8u&&pager.more&&pager.next==12);
+    /* The box: black at alpha 127 inside, nothing beyond its feather or
+     * outside the band. The arrow (this pack's fallback sprite) after L4. */
+    assert(!memcmp(layer_px(layer,200,180),"\0\0\0\x7f",4)&&!layer_px(layer,11,180)[3]&&!layer_px(layer,5,5)[3]);
+    assert(!memcmp(layer_px(layer,46,208),"\x32\x64\x96\xff",4));
+    for(unsigned y=0;y<240;++y)if(y<C3_TOP_DIALOGUE_BAND_Y||y>=C3_TOP_DIALOGUE_BAND_Y+C3_TOP_DIALOGUE_BAND_H)
+        for(unsigned x=0;x<320;++x)assert(!layer_px(layer,x,y)[3]);
+    assert(!layer_px(layer,30,110)[3]); /* no Yes/No before the last page */
+    pressed=0x0100u;assert(!c3_top_dialogue_filter(&d,&pressed)&&pressed==0x0100u);
+    assert(c3_ui_pager_advance(&pager,&pressed)&&pager.offset==12);
+    c3_top_dialogue_tick(&d,&story,&pager,0);assert(!d.complete&&d.typed==0);
+    story.page_more=0;
+    while(!d.complete){c3_top_dialogue_tick(&d,&story,&pager,0.25f);c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);c3_top_dialogue_draw(&ui,&d,&story,&pager);}
+    assert(c3_top_dialogue_key(&d,&story,&pager)==d.drawn); /* the choice opened with the last character */
+    assert(!pager.more&&!memcmp(layer_px(layer,30,110),"\x32\x64\x96\xff",4)); /* the frame (fallback panel) */
+    assert(!memcmp(layer_px(layer,46,208),"\0\0\0\x7f",4)); /* no arrow at the message's end */
+    /* The bob moves the arrow; it is in the key only while shown. */
+    uint32_t key=c3_top_dialogue_key(&d,&story,&pager);c3_top_dialogue_tick(&d,&story,&pager,0.2f);
+    assert(c3_top_dialogue_key(&d,&story,&pager)==key);
+    story.choice_no=1;assert(c3_top_dialogue_key(&d,&story,&pager)!=key);
+    /* A choice with no message: no box, nothing to print. */
+    story.message[0]=0;story.page_serial=2;pager=(C3UiPager){0};
+    c3_top_dialogue_tick(&d,&story,&pager,0);assert(d.complete);
+    c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);c3_top_dialogue_draw(&ui,&d,&story,&pager);
+    assert(!layer_px(layer,200,180)[3]&&layer_px(layer,30,110)[3]);
+    for(unsigned k=0;k<16;++k)assert(guard[k]==0x77&&guard[bytes+16+k]==0x77);
+    /* The bottom hint keeps the YES/NO box where taps expect it. */
+    unsigned char *bottom=malloc(BYTES);assert(bottom);
+    C3GameSummary summary={.name="WES",.floor=1,.money=1000};
+    c3_ui_begin(&ui,bottom,0,a,NULL);c3_field_ui_hint_to(&ui,&summary,&story,&d,&pager);
+    assert(!memcmp(bottom+((size_t)170u*320u+250u)*3u,"\x32\x64\x96",3));
+    free(bottom);free(guard);
+}
+
 int main(void)
 {
     spin_sprite();
     unsigned char *data=fixture();C3UiAssets a={0};assert(c3_ui_assets_open(&a,data,PACK));
     rgb565_screen(&a);
-    ball_sprite(&a);extra_glyphs();
+    ball_sprite(&a);extra_glyphs();top_dialogue(&a);
     C3UiAssets previous=a;
     assert(!c3_ui_assets_open(&a,data,PACK-1));assert(a.data==previous.data&&a.size==previous.size);
     put32(data+32+8,0);assert(!c3_ui_assets_open(&a,data,PACK));put32(data+32+8,TABLE);

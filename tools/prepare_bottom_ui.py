@@ -38,9 +38,23 @@ SPRITES = (
     # indicator spins it.
     ("common.fsys", 0x00EE1200, (198, 4, 16, 16)),
 )
+# Version 4 appends the field talk window's art (C3_UI_TALK_ARROW,
+# C3_UI_CHOICE_FRAME, C3_UI_CHOICE_CURSOR), stored at half size for the
+# top screen's half-scale menu space. These textures are not in an archive:
+# menuInit registers GS textures that live in main.dol (menu.c), as
+# (address, crop). 0x031A1200 at 0x803156E0 is 156x103 RGBA8; window sprite
+# 0xB9 is the bobbing next-page arrow fn_800FC7E0 draws at a KeyWait.
+# 0x06221200 at 0x803254E0 is 186x87 RGBA8; sprites 0x156 and 0x157 are the
+# frame and cursor of the field Yes/No window (menu 0x12). Its fill, sprite
+# 0x155, is a solid black swatch the runtime draws as a black rectangle.
+DOL_SPRITES = (
+    (0x803156E0, (32, 63, 18, 19)),
+    (0x803254E0, (2, 2, 151, 83)),
+    (0x803254E0, (155, 1, 30, 23)),
+)
 # Version 3 appends the font's non-ASCII glyphs (Latin-1 letters, symbols,
 # kana, full-width forms) as a code-sorted table after the ASCII font.
-PACK_VERSION = 3
+PACK_VERSION = 4
 
 
 def decode_texture(data):
@@ -107,6 +121,41 @@ def crop(image, rect):
     if x < 0 or y < 0 or w < 1 or h < 1 or x + w > width or y + h > height:
         raise ValueError("UI crop exceeds atlas")
     return w, h, b"".join(data[((y + row) * width + x) * 4:((y + row) * width + x + w) * 4] for row in range(h))
+
+
+def half_size(image):
+    """2x2 area average weighted by alpha; texels past an odd edge count as
+    transparent. Returns straight RGBA like the other sprites."""
+    width, height, data = image
+    w, h = (width + 1) // 2, (height + 1) // 2
+    out = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            acc = [0, 0, 0, 0]
+            for dy in range(2):
+                for dx in range(2):
+                    sx, sy = x * 2 + dx, y * 2 + dy
+                    if sx < width and sy < height:
+                        p = data[(sy * width + sx) * 4:(sy * width + sx) * 4 + 4]
+                        for k in range(3):
+                            acc[k] += p[k] * p[3]
+                        acc[3] += p[3]
+            pos = (y * w + x) * 4
+            if acc[3]:
+                out[pos:pos + 3] = bytes((acc[k] + acc[3] // 2) // acc[3] for k in range(3))
+            out[pos + 3] = (acc[3] + 2) // 4
+    return w, h, bytes(out)
+
+
+def dol_texture(dol, address):
+    """A GS texture stored in main.dol (header as decode_texture reads)."""
+    offset = dol_offset(dol, address)
+    width, height = struct.unpack_from(">HH", dol, offset)
+    fmt = struct.unpack_from(">I", dol, offset + 8)[0]
+    if fmt != 0x45:
+        raise ValueError("Unexpected DOL UI texture format")
+    size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * 64
+    return decode_texture(dol[offset:offset + size])
 
 
 def dol_offset(data, address):
@@ -197,7 +246,7 @@ def extract_font(dol, archives):
 
 
 def encode_pack(sprites, glyphs, extra=()):
-    if len(sprites) != len(SPRITES) or len(glyphs) != 95:
+    if len(sprites) != len(SPRITES) + len(DOL_SPRITES) or len(glyphs) != 95:
         raise ValueError("Unexpected UI resource count")
     start = 32 + 16 * len(sprites) + 8 * len(glyphs) + 16 * len(extra)
     table, font_table, extra_table, payload = bytearray(), bytearray(), bytearray(), bytearray()
@@ -246,10 +295,15 @@ def prepare(main_dol, files):
         if key not in images:
             images[key] = decode_texture(read_member(archives[name], member, 1024 * 1024))
         sprites.append(crop(images[key], rect))
+    for address, rect in DOL_SPRITES:
+        if address not in images:
+            images[address] = dol_texture(dol, address)
+        sprites.append(half_size(crop(images[address], rect)))
     ascii_glyphs, extra = extract_font(dol, archives)
     data = encode_pack(sprites, ascii_glyphs, extra)
     return data, {"format": "C3UI", "version": PACK_VERSION, "main_dol_sha1": MAIN_DOL_SHA1,
-        "archives": provenance, "sprites": [{"archive": n, "member": hex(m), "crop": r} for n, m, r in SPRITES],
+        "archives": provenance, "sprites": [{"archive": n, "member": hex(m), "crop": r} for n, m, r in SPRITES] +
+            [{"main_dol": hex(a), "crop": r, "scale": "half, 2x2 alpha-weighted average"} for a, r in DOL_SPRITES],
         "font": {"address": "0x8027A500", "id": 0, "characters": "ASCII 32..126 (absent source braces display '?') plus %d non-ASCII glyphs from font 0's DOL banks and two floor fonts" % len(extra), "resampling": "2x2 area average; original top bearing and half-width advance plus 1px spacing"},
         "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
         "scope": "Original art/font with native 320x240 layout. GS window animations are not ported."}

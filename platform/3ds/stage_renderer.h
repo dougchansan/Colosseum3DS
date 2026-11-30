@@ -60,6 +60,15 @@ int c3_stage_renderer_set_overlay_image(const uint8_t *rgba, unsigned width, uns
                                         unsigned used_width, unsigned used_height, char *error, size_t capacity);
 /* Per frame: alpha 0 hides it. */
 void c3_stage_renderer_set_overlay(float alpha, float scale);
+/* A CPU-drawn UI layer over everything else on the top screen, the fade
+ * included: width x height premultiplied RGBA8 pixels (rows top-down,
+ * `stride` bytes apart) drawn 1:1 at screen (x,y). The pixels are borrowed
+ * until the layer is hidden (rgba NULL) or the renderer shuts down; the
+ * next draw copies them to the GPU only when serial differs from the last
+ * copied one. Its texture is allocated on first use, sized once. 1, or 0
+ * with error (the previous layer kept). */
+int c3_stage_renderer_set_ui_layer(const uint8_t *rgba, unsigned width, unsigned height, unsigned stride,
+                                   int x, int y, uint32_t serial, char *error, size_t capacity);
 
 /* Implemented by the shared renderer in title_renderer.c. Packs retain their
  * independent animation clocks and bounded C3Title storage. All packs must

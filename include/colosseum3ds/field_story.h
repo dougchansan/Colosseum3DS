@@ -32,6 +32,11 @@ typedef struct C3FieldStoryView {
     char blocked[C3_STORY_ERROR];
     uint32_t message_id, next_floor, next_spawn, battle_id;
     int prepared, control, dialogue, choice, choice_no, tv_enabled;
+    /* message is one page of the window: page_serial counts pages shown,
+     * page_more is 1 when a KeyWait (control 03, the bobbing arrow) ends it
+     * rather than the message's end. */
+    uint32_t page_serial;
+    int page_more;
     int camera_active;
     uint32_t name_entry; /* native 16 mode + 1 while the scene must collect a name */
     uint32_t shop;       /* native 19 shop number + 1 while the scene shows the shop */

@@ -47,19 +47,19 @@ class BottomUiPreparationTests(unittest.TestCase):
                 ui.crop(image, rect)
 
     def test_pack_counts_dimensions_and_glyph_bounds(self):
-        sprites = [(8, 8, bytes(256))] * 11
+        sprites = [(8, 8, bytes(256))] * 14
         glyphs = [(8, bytes(256))] * 95
         data = ui.encode_pack(sprites, glyphs)
         self.assertEqual(data[:4], b"C3UI")
-        self.assertEqual(struct.unpack_from("<IIIII", data, 4), (3, len(data), 11, 95, 0))
+        self.assertEqual(struct.unpack_from("<IIIII", data, 4), (4, len(data), 14, 95, 0))
         for bad_sprites, bad_glyphs in ((sprites[:-1], glyphs), (sprites, glyphs[:-1]), (sprites, [(17, bytes(256))] * 95)):
             with self.assertRaises(ValueError):
                 ui.encode_pack(bad_sprites, bad_glyphs)
         # Version 3: non-ASCII glyphs follow the ASCII table, sorted by code.
         extra = [(0xE9, (7, bytes(256))), (0x2642, (8, bytes(256)))]
         data = ui.encode_pack(sprites, glyphs, extra)
-        self.assertEqual(struct.unpack_from("<IIIII", data, 4), (3, len(data), 11, 95, 2))
-        table = 32 + 16 * 11 + 8 * 95
+        self.assertEqual(struct.unpack_from("<IIIII", data, 4), (4, len(data), 14, 95, 2))
+        table = 32 + 16 * 14 + 8 * 95
         self.assertEqual(struct.unpack_from("<II", data, table), (0xE9, 7))
         self.assertEqual(struct.unpack_from("<II", data, table + 16), (0x2642, 8))
         with self.assertRaises(ValueError):
@@ -68,6 +68,14 @@ class BottomUiPreparationTests(unittest.TestCase):
     def test_ball_sprite_follows_the_original_ten(self):
         self.assertEqual(len(ui.SPRITES), 11)
         self.assertEqual(ui.SPRITES[10], ("common.fsys", 0x00EE1200, (198, 4, 16, 16)))
+
+    def test_talk_window_sprites_come_from_the_dol_at_half_size(self):
+        self.assertEqual(ui.DOL_SPRITES, ((0x803156E0, (32, 63, 18, 19)), (0x803254E0, (2, 2, 151, 83)),
+                                          (0x803254E0, (155, 1, 30, 23))))
+        # 3x1: an opaque red and a transparent texel average to red at half
+        # coverage; the odd column averages with nothing.
+        image = 3, 1, bytes((255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255))
+        self.assertEqual(ui.half_size(image), (2, 1, bytes((255, 0, 0, 64, 0, 0, 255, 64))))
 
     def test_dol_section_mapping_rejects_outside_and_truncated(self):
         dol = bytearray(512)

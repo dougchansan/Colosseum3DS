@@ -1,7 +1,9 @@
 #include "game_ui_views.h"
 #include "colosseum3ds/floor_profile.h"
 #include "n3ds_platform.h"
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static const char *pokemon_name(uint16_t species)
 {
@@ -78,6 +80,128 @@ void c3_field_ui_draw_to(C3BottomUi *ui,const C3GameSummary *summary,FieldPhase 
         c3_ui_dialogue(ui,pager,message,0,0);
         if(!pager->more)c3_ui_footer(ui,"A / B: back");
     }
+}
+
+int c3_field_top_dialogue_active(FieldPhase phase,PausePage page,const C3FieldStoryView *story)
+{
+    /* Mirrors c3_field_ui_draw_to's story-message branch. */
+    return page==PAUSE_CLOSED&&story&&story->dialogue&&
+           phase!=FIELD_SETUP&&phase!=FIELD_ARRIVAL&&phase!=FIELD_ARRIVAL_OUT&&
+           !(story->blocked[0]&&(!story->battle_id||story->battle_refused==story->battle_id));
+}
+
+static int top_choice_open(const C3TopDialogue *d,const C3FieldStoryView *story,const C3UiPager *pager)
+{return story->choice&&d->complete&&!pager->more;}
+
+void c3_top_dialogue_tick(C3TopDialogue *d,const C3FieldStoryView *story,const C3UiPager *pager,float seconds)
+{
+    if(!d||!story||!pager)return;
+    if(d->page!=story->page_serial+1u||d->offset!=pager->offset){
+        d->page=story->page_serial+1u;d->offset=pager->offset;d->typed=0;d->bob=0;d->complete=!story->message[0];
+    }
+    if(!(seconds>0.0f))return;
+    if(seconds>0.25f)seconds=0.25f;
+    if(!d->complete&&d->typed<4096.0f)d->typed+=seconds*60.0f;
+    d->bob+=seconds*60.0f;
+    while(d->bob>=50.0f)d->bob-=50.0f;
+}
+
+/* fn_800FC7E0: the arrow sits 8 + 4cos(pi t/25) below the pen at 640x480. */
+static int top_arrow_bob(const C3TopDialogue *d)
+{return (int)lrintf(2.0f*cosf(3.14159265f*d->bob/25.0f));}
+
+static int top_arrow_shown(const C3TopDialogue *d,const C3FieldStoryView *story,const C3UiPager *pager)
+{return story->message[0]&&d->complete&&(pager->more||story->page_more);}
+
+uint32_t c3_top_dialogue_key(const C3TopDialogue *d,const C3FieldStoryView *story,const C3UiPager *pager)
+{
+    if(!d||!story||!pager)return 0;
+    uint32_t h=2166136261u;
+    uint32_t parts[6]={story->page_serial,(uint32_t)pager->offset,d->complete?0xffffffffu:(uint32_t)d->typed,
+        top_arrow_shown(d,story,pager)?(uint32_t)(top_arrow_bob(d)+8):0u,
+        top_choice_open(d,story,pager)?2u+(uint32_t)!story->choice_no:0u,(uint32_t)story->message_id};
+    for(unsigned i=0;i<6;++i){h^=parts[i];h*=16777619u;}
+    return h|1u;
+}
+
+void c3_top_dialogue_draw(C3BottomUi *ui,C3TopDialogue *d,const C3FieldStoryView *story,C3UiPager *pager)
+{
+    if(!ui||!d||!story||!pager)return;
+    const char *text=story->message;
+    size_t length=strlen(text);
+    if(pager->offset>length)pager->offset=0;
+    if(text[0]){
+        /* winMsgDraw -> fn_8001EC08: an untextured black box at window alpha
+         * / 2 (0x7F open) around the rect (53,303)-(588,426), solid out to 15
+         * px and fading to nothing at 30 px. Built once at half scale. */
+        static uint8_t box[92*298*4];static int box_ready;
+        if(!box_ready){
+            for(int y=0;y<92;++y)for(int x=0;x<298;++x){
+                float ox=(float)(x+11)*2.0f+1.0f,oy=(float)(y+136)*2.0f+1.0f;
+                float dx=ox<53.0f?53.0f-ox:ox>588.0f?ox-588.0f:0.0f,dy=oy<303.0f?303.0f-oy:oy>426.0f?oy-426.0f:0.0f;
+                float dist=sqrtf(dx*dx+dy*dy),f=(30.0f-dist)/15.0f;
+                f=f<0.0f?0.0f:f>1.0f?1.0f:f;
+                uint8_t *p=box+((size_t)y*298u+(size_t)x)*4u;p[0]=p[1]=p[2]=0;p[3]=(uint8_t)lrintf(127.0f*f);
+            }
+            box_ready=1;
+        }
+        c3_ui_rgba(ui,box,298,92,11,136,298,92);
+        /* Font 0 at half scale from the pen (53,299); white, no shadow
+         * (GSmsgExec leaves the shadow mode at 0); 4 lines a page, as the
+         * 121-pixel item holds 4 lines of the 33-pixel pitch. */
+        ui->plain_glyphs=1;ui->reveal_on=1;ui->reveal_cut=0;
+        ui->reveal=d->typed<0.0f?0u:d->typed>4096.0f?4096u:(unsigned)d->typed;
+        ui->pen_x=27;ui->pen_y=149;
+        pager->next=pager->offset+c3_ui_text(ui,27,149,272,4,text+pager->offset,0xffffffu);
+        pager->more=pager->next<length;
+        d->complete=!ui->reveal_cut;
+        ui->reveal_on=0;
+        if(top_arrow_shown(d,story,pager)){
+            const uint8_t *rgba;unsigned w,h;
+            if(c3_ui_sprite_pixels(ui->assets,C3_UI_TALK_ARROW,&rgba,&w,&h))
+                c3_ui_rgba(ui,rgba,w,h,ui->pen_x+1,ui->pen_y+4+top_arrow_bob(d),(int)w,(int)h);
+            else c3_ui_sprite(ui,C3_UI_ARROW,ui->pen_x+1,ui->pen_y+4+top_arrow_bob(d),9,9);
+        }
+    }else{pager->next=0;pager->more=0;d->complete=1;}
+    if(top_choice_open(d,story,pager)){
+        /* Menu 0x12 at (50,200): the black fill (sprite 0x155 stretched to
+         * 121x66 at item alpha 0xB3), YES and NO at (63,17)/(63,46), the
+         * frame (sprite 0x156) over them and the cursor 35 px left of the
+         * chosen answer; halved. */
+        const uint8_t *rgba;unsigned w,h;
+        ui->plain_glyphs=1;
+        c3_ui_fill(ui,34,105,61,33,0,0xb3);
+        c3_ui_text(ui,56,108,40,1,"YES",0xffffffu);
+        c3_ui_text(ui,56,123,40,1,"NO",0xffffffu);
+        if(c3_ui_sprite_pixels(ui->assets,C3_UI_CHOICE_FRAME,&rgba,&w,&h))c3_ui_rgba(ui,rgba,w,h,26,101,(int)w,(int)h);
+        else c3_ui_panel(ui,26,101,76,42);
+        int y=story->choice_no?123:108;
+        if(c3_ui_sprite_pixels(ui->assets,C3_UI_CHOICE_CURSOR,&rgba,&w,&h))c3_ui_rgba(ui,rgba,w,h,39,y,(int)w,(int)h);
+        else c3_ui_sprite(ui,C3_UI_HAND,39,y+2,15,11);
+    }
+    ui->plain_glyphs=0;
+    d->drawn=c3_top_dialogue_key(d,story,pager);
+}
+
+int c3_top_dialogue_filter(const C3TopDialogue *d,uint16_t *pressed)
+{
+    const uint16_t keys=C3_PAD_A|C3_PAD_B|C3_PAD_UP|C3_PAD_DOWN|C3_PAD_LEFT|C3_PAD_RIGHT;
+    if(!d||!pressed||d->complete||!(*pressed&keys))return 0;
+    *pressed&=(uint16_t)~keys;
+    return 1;
+}
+
+void c3_field_ui_hint_to(C3BottomUi *ui,const C3GameSummary *summary,const C3FieldStoryView *story,
+                         const C3TopDialogue *d,const C3UiPager *pager)
+{
+    char text[160];
+    snprintf(text,sizeof text,"%s   $%lu   %lu:%02lu",summary->name,(unsigned long)summary->money,
+        (unsigned long)(summary->play_seconds/3600u),(unsigned long)(summary->play_seconds/60u%60u));
+    c3_ui_header(ui,c3_floor_label(summary->floor)?c3_floor_label(summary->floor):"UNKNOWN AREA",text);
+    if(story&&d&&pager&&top_choice_open(d,story,pager)){
+        c3_ui_choices(ui,!story->choice_no);
+        c3_ui_footer(ui,"D-pad: choose   A: confirm   B: no");
+    }else c3_ui_footer(ui,story&&pager&&(pager->more||story->page_more)?"A / B / tap: next":"A / B / tap: continue");
 }
 
 void c3_battle_ui_draw_to(C3BottomUi *ui,const C3BattlePreview *b,const C3BattlePreviewTables *t,
