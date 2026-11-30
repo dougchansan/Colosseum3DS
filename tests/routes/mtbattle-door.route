@@ -1,0 +1,19 @@
+# Mt. Battle area 1 top (floor 0x4C) after Dakim, holding the F-Disk (item
+# 503). Floor main function 4 runs function 27 every frame before native 1F
+# (heroMoveMain): with the F-Disk it disables CCD object 0x16 (native 76) and
+# tests Wes against the north door, segment x 7..-7 at z -1643.45 (native AA,
+# seven words: no push). A touch stops him with Rui's message 0x5BC8. The
+# test sweeps his pad step, so it fires before he walks into reach (radius
+# 4) and he stands outside it afterwards: the message must not repeat while
+# he stands still (it did forever on hardware, playtest 2026-11-20).
+#
+# usage: test_story_route <newgame dir> <world boot dir> <save at floor 0x4C
+#        holding item 503, e.g. the playtest's save count 50> tests/routes/mtbattle-door.route
+floor 0x4c 0 0x4b
+expect_item 503 1
+at 0 -1600
+approach 0 -1700
+# Stopped just outside reach of the door line (z > -1639.45).
+expect_near 0 -1638.5 1.5
+run 600
+expect_near 0 -1638.5 1.5

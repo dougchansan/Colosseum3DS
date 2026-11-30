@@ -271,6 +271,12 @@ int c3_field_story_enter(C3FieldStory *story, char *error);
 /* Native 6F reads held directions and signed controller axes (dead zone 2),
  * independently of the edge presses consumed by dialogue/choice windows. */
 void c3_field_story_set_move_input(C3FieldStory *story,uint16_t held,int stick_x,int stick_y);
+/* The hero's pad step for the coming frame (field units; fn_80186B5C, the
+ * step c3_field_move proposes before wall correction), set before each
+ * tick. Native AA (fn_80186620) sweeps it from where the hero stands, as
+ * the original tests the pad mover's step before he takes it. Zero (the
+ * default) tests where he stands. */
+void c3_field_story_set_hero_step(C3FieldStory *story,const float step[3]);
 /* heroMoveAddAutoEvent (native 22) is hero-move work that survives a floor
  * link: a scene reads the pending script before closing a floor's story and
  * hands it to the next floor's story; it starts once the hero has control. */
