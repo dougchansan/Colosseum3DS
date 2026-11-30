@@ -83,6 +83,69 @@ windows with libctru's existing font and text menu labels. The boot trace record
 `bottom_ui original_assets=0`. Loading checks every sprite/glyph extent before
 exposing the borrowed bytes to drawing code.
 
+### Field dialogue on the top screen
+
+Field and story messages and the field Yes/No window now draw on the top
+screen over the 3D scene, as the original draws them. The bottom screen
+keeps the area header and a short hint ("A / B / tap: next"). During a
+choice it also shows the YES/NO box in the same place as before, so taps
+still land on the answers. A tap anywhere else advances the message like
+A. The port's own texts (save and leave prompts, an unplayable battle's
+reason, shop, PC, naming, P★DA, battle) stay on the bottom screen.
+
+The window follows the original code:
+- **The box:** `winMsgDraw` (menu `0x40`, item `0x66` at 53,303 535×121)
+  calls `fn_8001EC08`. That draws an untextured black box at half the
+  window alpha (`0x7F` when open) around the item rect. It is solid for
+  15 px past the rect and fades to nothing at 30 px.
+- **The text:** font 0, white, with no shadow, from the pen at (53,299).
+  A page holds 4 lines at a 33 px pitch.
+- **Typing:** one character per 1/60 s (`fn_800FC7E0` loops `frameDelta`
+  times). A/B (and taps) pressed while a page is still typing are dropped,
+  as `winMsgButton`'s presses reach only KeyWait/KeyEnd.
+- **The next-page arrow:** window sprite `0xB9`, drawn only at a KeyWait
+  (control 03, `\f` in the decoded text). It sits 2 px right of the pen
+  and bobs 8 + 4·cos(πt/25) px below it.
+- **The field Yes/No window:** native 0B opens menu `0x12` at (50,200).
+  It draws a black fill (sprite `0x155`) at item alpha `0xB3`, then YES
+  and NO, then the frame (sprite `0x156`). The cursor (sprite `0x157`)
+  sits 35 px left of the chosen answer.
+
+All of it is placed in the original 640×480 menu space at half scale. That
+is the scale of the pack's font, so the messages' hard line breaks still
+fit. The menu space maps to the top screen's central 320×240 (x 40–360).
+The CPU rasterizes the window into a premultiplied RGBA layer
+(`C3_UI_RGBA8`) only when its page, typing, arrow bob or choice changes.
+`c3_stage_renderer_set_ui_layer` uploads the layer's 128 rows (y 100–227)
+after `FrameBegin` and draws them 1:1, after the fade.
+
+Pack version 4 adds the three sprites. They are not in an archive:
+`menuInit` registers GS textures stored in `main.dol`:
+- `0x031A1200` at `0x803156E0` (156×103 RGBA8): crop (32,63) 18×19 is
+  the arrow.
+- `0x06221200` at `0x803254E0` (186×87 RGBA8): crop (2,2) 151×83 is the
+  frame, and crop (155,1) 30×23 is the cursor.
+
+Preparation stores these three at half size (2×2 alpha-weighted average).
+The first eleven sprites and the font are unchanged. Version 1–3 packs still
+load: the window then uses the older arrow, panel and glove. Without any
+pack, field dialogue stays on the bottom screen.
+
+Not ported yet:
+- the window's 2-frame fade-in and 5-frame fade-out;
+- the talk blip sound (control 54 / the `sound` argument);
+- the original's YES/NO in font 1 (18×18): the pack's font 0 is drawn
+  instead, slightly larger.
+
+Previews:
+
+```sh
+./build/render_bottom_ui_preview private/ui.c3ui private/top.ppm top-dialogue [backdrop-400x240.ppm]
+```
+
+The previews are `top-dialogue`, `top-typing` and `top-choice`. Each one
+also writes the bottom hint to `<name>-bottom.ppm`.
+
 ### Place names
 
 The area header (field P*DA panel, save prompt, Continue screen, loading

@@ -923,6 +923,10 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     float elapsed=0,phase_seconds=0,arrival_seconds=0;
     uint64_t previous=0,next_console=0,next_trace=0,skin_actors=0;
     C3UiPager ui_pager={0};
+    /* Field dialogue on the top screen (game_ui_views.h): a CPU layer over
+     * the scene, only with the original UI pack (else it stays below). */
+    C3TopDialogue top_dialogue={0};C3BottomUi top_ui;
+    uint8_t *top_layer=c3_bottom_screen_assets()?calloc(320u*240u,4u):NULL;int top_shown=0;
     C3NameEntry name_entry;C3NameEntryText name_text;C3Story name_messages={0};int naming=0,naming_probe=0;unsigned naming_step=0;
     (void)naming_step;
     C3ShopMenu shop_menu;C3ShopTable shop_table={0};C3PdaAssets shop_assets={0};
@@ -943,7 +947,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     const C3FieldStoryView *view=NULL;
     if(!ingame){snprintf(error,capacity,"In-game menu allocation failed.");return -1;}
     if(!state||!save_path||!c3_game_state_summary(state,&summary)||!c3_field_scene_supports(summary.floor)){
-        snprintf(error,capacity,"The saved location is not available in this build.");free(ingame);return -1;
+        snprintf(error,capacity,"The saved location is not available in this build.");free(ingame);free(top_layer);return -1;
     }
     const C3FloorProfile *profile=c3_floor_profile(summary.floor);
     const char *prefix=profile->prefix;
@@ -1689,6 +1693,9 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                 input.pressed|=C3_PAD_A;
             }
         }
+        /* On the top screen, presses while a page still prints are dropped
+         * as the original printer drops them (taps included). */
+        if(top_shown&&c3_field_top_dialogue_active(phase,page,view))c3_top_dialogue_filter(&top_dialogue,&input.pressed);
         /* Page locally before the VM sees A/B; do not acknowledge text that
          * has not been displayed. Reset on message and pause-page identity. */
         c3_ui_pager_sync(&ui_pager,c3_field_ui_identity(page,view));
@@ -2078,6 +2085,30 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                 if(trace){fprintf(trace,"mail_alert end=%lu frames=%lu\n",(unsigned long)mail_alert.started,(unsigned long)mail_alert.frames);fflush(trace);}
             }
         }
+        /* The field talk window on the top screen, redrawn on the CPU only
+         * when its page, typing, arrow bob or choice changes. */
+        int top_active=top_layer&&!naming&&!shopping&&!pc_open&&!relive_pick.open&&!item_pick.open&&
+            c3_field_top_dialogue_active(phase,page,view);
+        if(top_active){
+            int was_complete=top_dialogue.complete;
+            c3_ui_pager_sync(&ui_pager,c3_field_ui_identity(page,view));
+            c3_top_dialogue_tick(&top_dialogue,view,&ui_pager,delta);
+            if(!top_shown||c3_top_dialogue_key(&top_dialogue,view,&ui_pager)!=top_dialogue.drawn){
+                c3_ui_begin(&top_ui,top_layer,C3_UI_RGBA8,c3_bottom_screen_assets(),NULL);
+                c3_top_dialogue_draw(&top_ui,&top_dialogue,view,&ui_pager);
+            }
+            char layer_error[96];
+            if(!c3_stage_renderer_set_ui_layer(top_layer+(size_t)C3_TOP_DIALOGUE_BAND_Y*320u*4u,320,C3_TOP_DIALOGUE_BAND_H,320u*4u,
+                                               C3_TOP_DIALOGUE_X,C3_TOP_DIALOGUE_BAND_Y,top_dialogue.drawn,layer_error,sizeof layer_error)){
+                /* The dialogue stays on the bottom screen meanwhile. */
+                static int reported;
+                if(trace&&!reported){fprintf(trace,"top_dialogue_failed error=%s\n",layer_error);fflush(trace);reported=1;}
+                top_active=0;
+            }
+            if(top_active&&(!top_shown||was_complete!=top_dialogue.complete))dirty=1;
+        }
+        if(!top_active&&top_shown){c3_stage_renderer_set_ui_layer(NULL,0,0,0,0,0,0,NULL,0);top_dialogue.drawn=0;dirty=1;}
+        top_shown=top_active;
         if(dirty||input.pressed||now>=next_console){
             C3BottomUi *bottom=c3_bottom_screen_begin();
             if(naming)c3_name_entry_draw(&name_entry,bottom);
@@ -2093,6 +2124,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                  * when the hero has control). */
                 ingame->idle=1;ingame->page=C3_GAME_HUB;c3_ingame_draw_to(ingame,state,bottom);
             }
+            else if(top_active)c3_field_ui_hint_to(bottom,&summary,view,&top_dialogue,&ui_pager);
             else c3_field_ui_draw_to(bottom,&summary,phase,page,selection,yes,message,view,&ui_pager);
             /* The new-mail envelope over the field's bottom views, as the
              * original draws it over the scene; not over a modal menu. */
@@ -2326,6 +2358,7 @@ done:
     free(shop_pda);free(shop_pack);
     if(result<0)c3_n3ds_log_memory(trace,"field_failed");
     if(c3_render_recover(trace,"field",frames,result==1?C3_RECOVER_EXIT:C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT)result=1;
+    c3_stage_renderer_set_ui_layer(NULL,0,0,0,0,0,0,NULL,0);free(top_layer);
     c3_pda_preview_close(&pda_preview);
     field_tv.view=NULL;
     c3_field_story_close(&story);

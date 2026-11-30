@@ -49,6 +49,15 @@ static TitleGPUVertex *hud_vertices;
 static uint32_t overlay_texture = UINT32_MAX;
 static TitleGPUVertex *overlay_vertices;
 static float overlay_alpha, overlay_scale = 1.0f, overlay_u = 1.0f, overlay_v = 1.0f;
+/* Screen-space UI layer (c3_stage_renderer_set_ui_layer): its own texture,
+ * outside the scene's texture table, rewritten after FrameBegin. */
+static C3D_Tex ui_layer_texture;
+static bool ui_layer_allocated;
+static TitleGPUVertex *ui_layer_vertices;
+static const uint8_t *ui_layer_pixels;
+static unsigned ui_layer_width, ui_layer_height, ui_layer_stride;
+static int ui_layer_x, ui_layer_y;
+static uint32_t ui_layer_serial, ui_layer_uploaded;
 /* One original field-camera texture entry. Its model is a member of the
  * bounded scene arena, but is never submitted to the main room camera. */
 typedef struct { bool configured, enabled; size_t model, screen_model; uint32_t texture; } TVBinding;
@@ -1046,6 +1055,91 @@ static void draw_overlay(C3TitleRenderStats *stats)
     stats->draw_calls++; stats->vertices += 6;
 }
 
+int c3_stage_renderer_set_ui_layer(const uint8_t *rgba, unsigned width, unsigned height, unsigned stride,
+                                   int x, int y, uint32_t serial, char *error, size_t capacity)
+{
+    if (!rgba) { ui_layer_pixels = NULL; return 1; }
+    if (!scene_count || width < 8 || height < 8 || width > 512 || height > 256 || stride < width * 4u ||
+        x < -512 || x > 400 || y < -256 || y > 240)
+        return fail(error, capacity, "Invalid UI layer.");
+    unsigned tex_w = 8, tex_h = 8;
+    while (tex_w < width) tex_w <<= 1;
+    while (tex_h < height) tex_h <<= 1;
+    if (ui_layer_allocated && (ui_layer_texture.width != tex_w || ui_layer_texture.height != tex_h))
+        return fail(error, capacity, "The UI layer size cannot change.");
+    if (!ui_layer_vertices) {
+        ui_layer_vertices = linearAlloc(6 * sizeof *ui_layer_vertices);
+        if (!ui_layer_vertices) return fail(error, capacity, "UI layer vertex allocation failed.");
+    }
+    if (!ui_layer_allocated) {
+        if (!C3D_TexInit(&ui_layer_texture, (u16)tex_w, (u16)tex_h, GPU_RGBA8))
+            return fail(error, capacity, "UI layer texture allocation failed.");
+        memset(ui_layer_texture.data, 0, ui_layer_texture.size);
+        C3D_TexFlush(&ui_layer_texture);
+        C3D_TexSetFilter(&ui_layer_texture, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&ui_layer_texture, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        ui_layer_allocated = true; ui_layer_uploaded = 0;
+    }
+    if (ui_layer_pixels != rgba || ui_layer_width != width || ui_layer_height != height) ui_layer_uploaded = 0;
+    ui_layer_pixels = rgba; ui_layer_width = width; ui_layer_height = height; ui_layer_stride = stride;
+    ui_layer_x = x; ui_layer_y = y; ui_layer_serial = serial ? serial : 1u;
+    return 1;
+}
+
+/* Last on the top screen, after the fade: the original message windows
+ * stay readable over a faded scene. FrameBegin drained the previous frame,
+ * so the texture is rewritten here when the caller's serial changed. */
+static void draw_ui_layer(C3TitleRenderStats *stats)
+{
+    if (!ui_layer_pixels || !ui_layer_allocated || !ui_layer_vertices) return;
+    unsigned tw = ui_layer_texture.width, th = ui_layer_texture.height;
+    if (ui_layer_uploaded != ui_layer_serial) {
+        uint64_t started = stage_now_us();
+        /* Premultiplied RGBA rows to PICA ABGR 8x8 Morton tiles, rows
+         * reversed as write_texture_pixels stores them. */
+        for (unsigned sy = 0; sy < ui_layer_height; ++sy) {
+            unsigned y = th - 1u - sy;
+            const uint8_t *in = ui_layer_pixels + (size_t)sy * ui_layer_stride;
+            for (unsigned x = 0; x < ui_layer_width; ++x, in += 4) {
+                size_t tile = ((size_t)(y >> 3) * (tw >> 3) + (x >> 3)) * 64;
+                uint8_t *out = (uint8_t *)ui_layer_texture.data + (tile + morton8(x, y)) * 4;
+                out[0] = in[3]; out[1] = in[2]; out[2] = in[1]; out[3] = in[0];
+            }
+        }
+        C3D_TexFlush(&ui_layer_texture);
+        ui_layer_uploaded = ui_layer_serial;
+        frame_upload_us += stage_now_us() - started;
+        frame_upload_bytes += (uint64_t)ui_layer_width * ui_layer_height * 4u;
+    }
+    static const unsigned corners[6][2] = {{0,0},{1,0},{0,1},{0,1},{1,0},{1,1}};
+    float u = (float)ui_layer_width / (float)tw, v = (float)ui_layer_height / (float)th;
+    for (unsigned i = 0; i < 6; ++i) {
+        TitleGPUVertex *out = &ui_layer_vertices[i];
+        memset(out, 0, sizeof *out);
+        out->pos[0] = (float)ui_layer_x + (float)ui_layer_width * (float)corners[i][0];
+        out->pos[1] = (float)ui_layer_y + (float)ui_layer_height * (float)corners[i][1];
+        out->uv[0] = u * (float)corners[i][0]; out->uv[1] = v * (float)corners[i][1];
+        out->rgba[0] = out->rgba[1] = out->rgba[2] = out->rgba[3] = 1.0f;
+    }
+    C3D_Mtx ortho; Mtx_OrthoTilt(&ortho, 0, 400, 240, 0, -1, 1, false);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, mvp_location, &ortho);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, color_pass_location, 1, 0, 0, 0);
+    C3D_CullFace(GPU_CULL_NONE); C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+    for (int i = 0; i < 6; ++i) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    C3D_TexBind(0, &ui_layer_texture);
+    GSPGPU_FlushDataCache(ui_layer_vertices, 6 * sizeof *ui_layer_vertices);
+    C3D_BufInfo *buffers = C3D_GetBufInfo(); BufInfo_Init(buffers);
+    BufInfo_Add(buffers, ui_layer_vertices, sizeof *ui_layer_vertices, 5, 0x43210);
+    C3D_SetViewport(0, 0, 240, 400);
+    C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+    if (stats) { stats->draw_calls++; stats->vertices += 6; }
+}
+
 static void draw_battle_hud(C3TitleRenderStats *stats)
 {
     if(!battle_hud.enabled || hud_texture==UINT32_MAX || !hud_vertices)return;
@@ -1469,6 +1563,7 @@ int c3_stage_renderer_draw(const C3Title *const *models, size_t count,
         C3D_ImmDrawEnd();
         if (stats) { stats->draw_calls++; stats->vertices += 3; }
     }
+    draw_ui_layer(stats);
     if (stats) {
         uint64_t submit_end = stage_now_us();
         stats->draw_prepare_us = (svcGetSystemTick() - start) * 1000000ull / SYSCLOCK_ARM11;
@@ -1521,6 +1616,9 @@ void c3_title_renderer_shutdown(void)
     if (vertices) { linearFree(vertices); vertices = NULL; }
     if (hud_vertices) { linearFree(hud_vertices); hud_vertices = NULL; }
     if (overlay_vertices) { linearFree(overlay_vertices); overlay_vertices = NULL; }
+    if (ui_layer_vertices) { linearFree(ui_layer_vertices); ui_layer_vertices = NULL; }
+    if (ui_layer_allocated) { C3D_TexDelete(&ui_layer_texture); ui_layer_allocated = false; }
+    ui_layer_pixels = NULL; ui_layer_serial = ui_layer_uploaded = 0;
     if (character_vertices) { linearFree(character_vertices); character_vertices = NULL; }
     character_pack = NULL; characters_visible = false;
     if (particle_vertices) { linearFree(particle_vertices); particle_vertices=NULL; }
