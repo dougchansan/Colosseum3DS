@@ -1,6 +1,7 @@
 #include "colosseum3ds/bottom_ui.h"
 #include "game_menu.h"
 #include "game_ui_views.h"
+#include "n3ds_platform.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -210,12 +211,37 @@ static void top_dialogue(const C3UiAssets *a)
     c3_ui_begin(&ui,layer,C3_UI_RGBA8,a,NULL);c3_top_dialogue_draw(&ui,&d,&story,&pager);
     assert(!layer_px(layer,200,180)[3]&&layer_px(layer,30,110)[3]);
     for(unsigned k=0;k<16;++k)assert(guard[k]==0x77&&guard[bytes+16+k]==0x77);
-    /* The bottom hint keeps the YES/NO box where taps expect it. */
-    unsigned char *bottom=malloc(BYTES);assert(bottom);
-    C3GameSummary summary={.name="WES",.floor=1,.money=1000};
-    c3_ui_begin(&ui,bottom,0,a,NULL);c3_field_ui_hint_to(&ui,&summary,&story,&d,&pager);
-    assert(!memcmp(bottom+((size_t)170u*320u+250u)*3u,"\x32\x64\x96",3));
-    free(bottom);free(guard);
+    free(guard);
+}
+
+/* The field bottom screen keeps the idle P*DA hub while the top window
+ * shows a message; taps then never answer a choice from the bottom screen.
+ * Without the top window the message and its YES/NO box stay below. */
+static void field_bottom_during_dialogue(void)
+{
+    C3FieldStoryView story={.control=1};
+    assert(c3_field_bottom_hub(FIELD_CONTROL,PAUSE_CLOSED,&story,0)&&c3_field_bottom_hub(FIELD_FADE_IN,PAUSE_CLOSED,&story,0));
+    assert(!c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,250,170)&&!c3_field_dialogue_touch(PAUSE_CLOSED,&story,1,250,170));
+    story.control=0;story.dialogue=1;snprintf(story.message,sizeof story.message,"Hello.");
+    assert(c3_field_bottom_hub(FIELD_CONTROL,PAUSE_CLOSED,&story,1)&&!c3_field_bottom_hub(FIELD_CONTROL,PAUSE_CLOSED,&story,0));
+    assert(!c3_field_bottom_hub(FIELD_ARRIVAL,PAUSE_CLOSED,&story,1)&&!c3_field_bottom_hub(FIELD_CONTROL,PAUSE_SAVE,&story,1));
+    /* A tap anywhere advances the message, in either place. */
+    assert(c3_field_dialogue_touch(PAUSE_CLOSED,&story,1,40,80)==C3_PAD_A&&c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,40,80)==C3_PAD_A);
+    assert(!c3_field_dialogue_touch(PAUSE_MAIN,&story,1,40,80));
+    /* A choice: the bottom box picks the tapped answer; the top window's
+     * choice ignores taps (on the hub's buttons too). */
+    story.choice=1;story.choice_no=0;
+    assert(c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,250,170)==C3_PAD_A);
+    assert(c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,250,200)==(C3_PAD_A|C3_PAD_UP));
+    story.choice_no=1;
+    assert(c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,250,200)==C3_PAD_A);
+    assert(c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,250,170)==(C3_PAD_A|C3_PAD_UP));
+    assert(!c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,40,80));
+    for(int y=0;y<240;y+=7)for(int x=0;x<320;x+=9)assert(!c3_field_dialogue_touch(PAUSE_CLOSED,&story,1,x,y));
+    /* An unplayable battle's reason stays on the bottom screen; a tap
+     * there still means A. */
+    story=(C3FieldStoryView){0};snprintf(story.blocked,sizeof story.blocked,"Not playable.");
+    assert(!c3_field_bottom_hub(FIELD_CONTROL,PAUSE_CLOSED,&story,0)&&c3_field_dialogue_touch(PAUSE_CLOSED,&story,0,40,80)==C3_PAD_A);
 }
 
 int main(void)
@@ -223,7 +249,7 @@ int main(void)
     spin_sprite();
     unsigned char *data=fixture();C3UiAssets a={0};assert(c3_ui_assets_open(&a,data,PACK));
     rgb565_screen(&a);
-    ball_sprite(&a);extra_glyphs();top_dialogue(&a);
+    ball_sprite(&a);extra_glyphs();top_dialogue(&a);field_bottom_during_dialogue();
     C3UiAssets previous=a;
     assert(!c3_ui_assets_open(&a,data,PACK-1));assert(a.data==previous.data&&a.size==previous.size);
     put32(data+32+8,0);assert(!c3_ui_assets_open(&a,data,PACK));put32(data+32+8,TABLE);

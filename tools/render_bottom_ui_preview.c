@@ -44,12 +44,12 @@ static void scene_preview(C3BottomUi *ui,const char *kind)
 
 /* The top screen's field talk window (top-dialogue, top-typing, top-choice)
  * composited at 400x240 over a backdrop: a P6 400x240 PPM capture of the
- * scene when given, else a plain sky/ground gradient. The bottom hint that
- * goes with it is written to the same path with "-bottom" before ".ppm". */
+ * scene when given, else a plain sky/ground gradient. The bottom screen
+ * meanwhile is the idle P*DA hub (render_ingame_menu_preview hub-idle). */
 static int top_preview(const C3UiAssets *assets,const char *output,const char *kind,const char *backdrop)
 {
-    unsigned char *layer=calloc(320u*240u,4u),*screen=malloc(400u*240u*3u),*bottom=calloc(320u*240u,3u);
-    int failed=!layer||!screen||!bottom;
+    unsigned char *layer=calloc(320u*240u,4u),*screen=malloc(400u*240u*3u);
+    int failed=!layer||!screen;
     for(unsigned y=0;!failed&&y<240u;++y)for(unsigned x=0;x<400u;++x){
         unsigned char *p=screen+((size_t)y*400u+x)*3u;
         if(y<130u){p[0]=(unsigned char)(90u+y/3u);p[1]=(unsigned char)(130u+y/3u);p[2]=(unsigned char)(190u+y/4u);}
@@ -75,20 +75,10 @@ static int top_preview(const C3UiAssets *assets,const char *output,const char *k
         const unsigned char *s=layer+((size_t)y*320u+x)*4u;unsigned char *d=screen+((size_t)y*400u+x+C3_TOP_DIALOGUE_X)*3u;
         for(unsigned k=0;k<3u;++k)d[k]=(unsigned char)(s[k]+(d[k]*(255u-s[3])+127u)/255u);
     }
-    if(!failed){
-        C3GameSummary summary={.name="WES",.floor=1,.money=1000,.play_seconds=3723};
-        c3_ui_begin(&ui,bottom,0,assets,NULL);c3_field_ui_hint_to(&ui,&summary,&story,&dialogue,&pager);
-    }
-    char path[512];FILE *f=NULL;
+    FILE *f=NULL;
     if(!failed&&(f=fopen(output,"wb"))){fprintf(f,"P6\n400 240\n255\n");failed=fwrite(screen,3u,400u*240u,f)!=400u*240u;failed|=fclose(f)!=0;}
     else failed=1;
-    size_t n=strlen(output);
-    if(!failed&&n>4&&n<sizeof path-8){
-        snprintf(path,sizeof path,"%.*s-bottom.ppm",(int)(n-4),output);
-        if((f=fopen(path,"wb"))){fprintf(f,"P6\n320 240\n255\n");failed=fwrite(bottom,3u,320u*240u,f)!=320u*240u;failed|=fclose(f)!=0;}
-        else failed=1;
-    }
-    free(layer);free(screen);free(bottom);return failed;
+    free(layer);free(screen);return failed;
 }
 
 int main(int argc,char **argv)
