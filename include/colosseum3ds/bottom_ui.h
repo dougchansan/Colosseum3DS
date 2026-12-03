@@ -94,6 +94,8 @@ void c3_ui_row_value(C3BottomUi *ui,int y,const char *label,const char *value,in
 void c3_ui_footer(C3BottomUi *ui,const char *text);
 void c3_ui_choices(C3BottomUi *ui,int yes);
 void c3_ui_hp(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned maximum);
+/* c3_ui_hp's 5-pixel bar alone, in its green/yellow/red. */
+void c3_ui_hp_bar(C3BottomUi *ui,int x,int y,int width,unsigned hp,unsigned maximum);
 void c3_ui_experience(C3BottomUi *ui,int x,int y,int width,uint32_t progress,uint32_t range);
 /* A Shadow Pokemon's heart gauge in place of the EXP bar: five segments
  * (the dark levels' 20% steps), filled with the gauge left. */

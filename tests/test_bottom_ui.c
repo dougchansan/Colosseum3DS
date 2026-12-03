@@ -309,6 +309,12 @@ int main(void)
     assert(ui.pixels[(151u*320u+110u)*3u]==0x88);
     c3_ui_experience(&ui,10,150,102,1,0);
     assert(ui.pixels[(151u*320u+11u)*3u]==0x15);
+    c3_ui_hp_bar(&ui,10,160,102,1,2);
+    assert(ui.pixels[(161u*320u+11u)*3u]==0xe8&&ui.pixels[(161u*320u+60u)*3u]==0xe8&&ui.pixels[(161u*320u+61u)*3u]==0x11);
+    c3_ui_hp_bar(&ui,10,160,102,UINT_MAX,9);
+    assert(ui.pixels[(161u*320u+110u)*3u]==0x50);
+    c3_ui_hp_bar(&ui,10,160,102,1,0);
+    assert(ui.pixels[(161u*320u+11u)*3u]==0x11);
     size_t consumed=c3_ui_text(&ui,2,2,40,1,"one two three",0xffffff);assert(consumed>0&&consumed<13);
     /* A hard line that does not fit is squeezed onto one row rather than
      * wrapped: fixture glyphs advance 8 and show ink up to 9 (shadow

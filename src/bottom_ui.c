@@ -739,16 +739,22 @@ void c3_ui_choices(C3BottomUi *ui,int yes)
     c3_ui_sprite(ui,C3_UI_HAND,182,yes?170:192,20,15);
 }
 
+void c3_ui_hp_bar(C3BottomUi *ui,int x,int y,int width,unsigned hp,unsigned max)
+{
+    if(width<3||width>310||x < -310||x>320||y < -5||y>240)return;
+    c3_ui_rect(ui,x,y,width,5,0x111811u);
+    unsigned filled=max?(unsigned)((uint64_t)(hp>max?max:hp)*(unsigned)(width-2)/max):0;
+    uint32_t color=!max||(uint64_t)hp*5u<=max?0xe25e42u:(uint64_t)hp*2u<=max?0xe8cb42u:0x50c65eu;
+    c3_ui_rect(ui,x+1,y+1,(int)filled,3,color);
+}
+
 void c3_ui_hp(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned max)
 {
     char value[48];
     if(width<80||width>310)return;
     panel(ui,C3_UI_HP_FRAME,x,y,width,43);
     c3_ui_text(ui,x+8,y+4,width-16,1,name,C3_UI_WHITE);
-    c3_ui_rect(ui,x+9,y+21,width-18,5,0x111811u);
-    unsigned filled=max?(unsigned)((uint64_t)(hp>max?max:hp)*(unsigned)(width-20)/max):0;
-    uint32_t color=!max||(uint64_t)hp*5u<=max?0xe25e42u:(uint64_t)hp*2u<=max?0xe8cb42u:0x50c65eu;
-    c3_ui_rect(ui,x+10,y+22,(int)filled,3,color);
+    c3_ui_hp_bar(ui,x+9,y+21,width-18,hp,max);
     c3_ui_text(ui,x+9,y+26,32,1,"HP",C3_UI_WHITE);
     snprintf(value,sizeof value,"%u / %u",hp,max);
     c3_ui_text_right(ui,x+width-10,y+26,width-44,value,C3_UI_WHITE);

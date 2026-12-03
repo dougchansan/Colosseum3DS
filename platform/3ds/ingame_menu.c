@@ -670,9 +670,9 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             int w=c3_ui_text_right(ui,283,y,120,value,C3_UI_WHITE);c3_ui_text(ui,60,y,283-60-(w?w+10:0),1,label,C3_UI_WHITE);
             uint32_t progress,range;C3PdaHeart heart;
             if(c3_pda_heart(state,p,&heart)){
-                /* menuSub's party bar: the heart gauge for a Shadow Pokemon,
-                 * and beside it the EXP it will have once purified. */
-                c3_ui_text(ui,60,y+10,42,1,"HEART",heart.state==2?0xff6a6au:0xc98bffu);c3_ui_heart_gauge(ui,103,y+16,78,heart.progress,heart.range);
+                /* A Shadow Pokemon shows an HP bar where menuSub has its heart
+                 * gauge, and beside it the EXP it will have once purified. */
+                c3_ui_text(ui,60,y+10,42,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,103,y+16,78,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
                 if(c3_pda_shadow_experience(&m->assets,p,&progress,&range)){c3_ui_text(ui,187,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,212,y+17,71,progress,range);}
             }else if(c3_pda_experience(&m->assets,p,&progress,&range)){
                 c3_ui_text(ui,60,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,88,y+17,195,progress,range);
@@ -710,7 +710,7 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             uint32_t progress,range;if(c3_pda_experience(&m->assets,p,&progress,&range)){
                 c3_ui_text(ui,36,185,32,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,71,192,212,progress,range);
             }else if(shadow){
-                c3_ui_text(ui,36,184,46,1,"HEART",heart.state==2?0xff6a6au:0xc98bffu);c3_ui_heart_gauge(ui,85,190,198,heart.progress,heart.range);
+                c3_ui_text(ui,36,184,46,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,85,190,198,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
             }
         }else if(m->tab==1){
             const char *labels[]={"HP","ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED"};
