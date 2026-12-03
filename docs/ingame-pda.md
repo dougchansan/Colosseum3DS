@@ -32,7 +32,7 @@ two dashed rules. The images are keys 0 and 7..14 of the card atlas
 | Strategy Memo | Actual registered entries, national number, species name, seen/caught state and registration marker. Registered details show category, types, US height/weight and abilities. Name/number/height/weight sorting and two-type/color search operate on the save's records. |
 | Memo unlock/update | Original flag `0x3F0` gates the page. The `0x8000` entry marker hides unregistered detail/search data. Browsing does not perform the aide's update or invent registrations. |
 | Snag List | All 48 original ordered IDs, source species/level, encountered/snagged/purified/new-information flags, saved trainer name and original flag-driven location/reappearance hints. Unseen entries remain anonymous. |
-| Party | All six real party slots; nickname, level, current/max HP, stats, EXP, original trainer, selected ability and four moves with PP/PP Ups. |
+| Party | All six real party slots; the original menu face, nickname, level, current/max HP, stats, EXP, original trainer, selected ability and four moves with PP/PP Ups. A Shadow Pokemon's row shows its heart gauge and an EXP bar counting the EXP banked until purification (poolExp, +0xE0). |
 | Items | Actual stack IDs/counts across all six pockets. Use, give, take, toss, bag order and party order update the live save through one transaction. Medicine, PP recovery/PP Ups, vitamins, Rare Candy, machines, stones, Sacred Ash and cologne use original metadata. Move learning and evolution choices commit together. Cancelled or ineffective medicine/PP/machine actions consume nothing; colognes retain the original valid-target consumption rule. |
 | 3D previews | Party and registered Memo entries supply their saved species, personality and trainer IDs. Encountered Snag entries use saved shadow data, preferring an actual matching party record. Original PKX geometry, idle animation and shiny routing are prepared privately. Unknown entries remain hidden. |
 | Trainer/Options | Actual name, trainer ID, money, coupons, time, partner name and party count. END applies source sound/rumble preferences; B cancels edits. Movie output picks up the sound preference, and title-menu session preferences stay synchronized. |
@@ -57,7 +57,9 @@ python3 tools/prepare_pda.py \
 
 The converter verifies the exact pinned DOL and common REL hashes and the
 reviewed sizes/SHA256 hashes of `common.fsys`, `pda_menu.fsys`,
-`pocket_menu.fsys`, `mail000.fsys`, `mail001.fsys` and `mail002.fsys`. It refuses
+`pocket_menu.fsys`, `mail000.fsys`, `mail001.fsys`, `mail002.fsys` and
+`poke_face.fsys` (the menu faces the party list shows: each face table row's
+42x42 crop, the shiny row for flag bit 7, halved to 21x21). It refuses
 existing outputs and writes a provenance manifest beside the pack. The current
 complete pack is **2,495,879 bytes / 6,389 entries**, including original item
 effect parameters, full learning/evolution data, nature rates and machine IDs.

@@ -25,7 +25,7 @@ int c3_pda_assets_open(C3PdaAssets *assets,const void *memory,size_t size)
            (kind==11&&(!key||key>96||bytes%8||bytes>1024))||(kind==12&&(key>=128||bytes!=12))||(kind==13&&bytes!=76)||
            (kind==14&&(key>=64||bytes!=16))||(kind==15&&(!key||key>=413||bytes!=284))||
            (kind==16&&(key||bytes!=464))||(kind==17&&(key>=25||bytes!=40))||
-           (kind==18&&(key>2||bytes!=(key==0?16u:key==1?8u:36u)))||(kind==19&&(key||bytes!=80)))return 0;
+           (kind==18&&(key>3||bytes!=(key==0?16u:key==1?8u:key==2?36u:112u)))||(kind==19&&(key||bytes!=80)))return 0;
         if(kind==6){
             if(bytes<8)return 0;
             uint32_t w=le32(d+off),h=le32(d+off+4);
@@ -126,19 +126,43 @@ int c3_pda_species(const C3PdaAssets *a,unsigned id,C3PdaSpecies *out)
     s.abilities[0]=d[50];s.abilities[1]=d[51];s.color=size==65?d[64]:255;
     *out=s;return 1;
 }
-int c3_pda_experience(const C3PdaAssets *a,const uint8_t p[312],uint32_t *progress,uint32_t *range)
+static int experience_bar(const C3PdaAssets *a,const uint8_t p[312],uint32_t exp,uint32_t *progress,uint32_t *range)
 {
     C3PdaSpecies species;size_t size;
-    if(!p||!progress||!range||!c3_pda_species(a,c3_pda_be16(p),&species)||p[0x60]<1||p[0x60]>100||species.growth>=6)return 0;
-    if(c3_pda_be16(p+0xd8)&&!(c3_pda_be32(p+0xdc)&0x80000000u))return 0;
+    if(!c3_pda_species(a,c3_pda_be16(p),&species)||p[0x60]<1||p[0x60]>100||species.growth>=6)return 0;
     const uint8_t *table=c3_pda_entry(a,9,0,&size);if(!table)return 0;
     *progress=*range=0;if(p[0x60]==100)return 1;
     table+=species.growth*404u;unsigned level=p[0x60];
-    uint32_t lo=c3_pda_be32(table+level*4u),hi=c3_pda_be32(table+(level+1u)*4u),exp=c3_pda_be32(p+0x5c);
+    uint32_t lo=c3_pda_be32(table+level*4u),hi=c3_pda_be32(table+(level+1u)*4u);
     if(hi<=lo)return 0;
     *range=hi-lo;*progress=exp>lo?exp-lo:0;
     if(*progress>*range)*progress=*range;
     return 1;
+}
+int c3_pda_experience(const C3PdaAssets *a,const uint8_t p[312],uint32_t *progress,uint32_t *range)
+{
+    if(!p||!progress||!range)return 0;
+    if(c3_pda_be16(p+0xd8)&&!(c3_pda_be32(p+0xdc)&0x80000000u))return 0;
+    return experience_bar(a,p,c3_pda_be32(p+0x5c),progress,range);
+}
+int c3_pda_shadow_experience(const C3PdaAssets *a,const uint8_t p[312],uint32_t *progress,uint32_t *range)
+{
+    if(!p||!progress||!range||!c3_shadow_record_is_shadow(p))return 0;
+    uint32_t exp=c3_pda_be32(p+0x5c),pool=c3_pda_be32(p+0xe0);
+    return experience_bar(a,p,exp>UINT32_MAX-pool?UINT32_MAX:exp+pool,progress,range);
+}
+unsigned c3_pda_face_key(const C3PdaAssets *a,const uint8_t p[312])
+{
+    size_t n;unsigned species=p?c3_pda_be16(p):0;
+    if(!species)return 0;
+    if(p[0xcb]||species>=413)return 0x33du;
+    uint32_t pid=c3_pda_be32(p+4),ot=c3_pda_be32(p+0x14);
+    unsigned rare=((pid>>16)^(pid&65535u)^(ot>>16)^(ot&65535u))<8u;
+    if(species==201){const uint8_t *forms=c3_pda_entry(a,18,3,&n);
+        unsigned form=(((pid>>18)&0xc0u)|((pid>>12)&0x30u)|((pid>>6)&0x0cu)|(pid&3u))%28u;
+        return forms?c3_pda_be16(forms+form*4u+rare*2u):0;}
+    const uint8_t *d=c3_pda_entry(a,15,species,&n);
+    return d?c3_pda_be16(d+0x10eu+rare*8u):0;
 }
 static uint32_t heart_initial(const C3GameState *state,const uint8_t p[312])
 {
