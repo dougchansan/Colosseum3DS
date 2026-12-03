@@ -29,6 +29,21 @@ int c3_pda_mail_action(const C3PdaAssets *assets,const C3GameState *state,unsign
 /* Read-only helpers for actual memo/party records. */
 int c3_pda_memo_caught(const C3PdaAssets *assets,const C3GameState *state,unsigned species,int *caught);
 int c3_pda_experience(const C3PdaAssets *assets,const uint8_t pokemon[312],uint32_t *progress,uint32_t *range);
+/* A Shadow Pokemon's EXP bar: the record's EXP (+0x5C) plus the EXP banked
+ * while Shadow (poolExp, +0xE0, status 0xC6: fight_range_80211A00 adds each
+ * battle's gain at dark level 3+; _expRecover applies it with its level-ups
+ * on purification), measured against the current level's span. A full bar
+ * means purification will level it up. Returns 0 for a Pokemon that is not
+ * Shadow. */
+int c3_pda_shadow_experience(const C3PdaAssets *assets,const uint8_t pokemon[312],uint32_t *progress,uint32_t *range);
+/* pokemonFaceKey (gs_range_80109C88): the menu face a party record shows, as
+ * an index into the face table (common_rel data +0x44): the species' face
+ * (PokemonData +0x10C, shiny +0x114), Unown's by form (kind 18 key 3,
+ * lbl_8035B478) and 0x33D for an egg. 0 when there is none. Its 42x42 crop
+ * (fn_8010B718; the shiny half for bit 7) is packed, halved, as kind 6
+ * C3_PDA_FACE_IMAGE + key. */
+#define C3_PDA_FACE_IMAGE 0x10000u
+unsigned c3_pda_face_key(const C3PdaAssets *assets,const uint8_t pokemon[312]);
 /* A Shadow Pokemon's heart gauge as the summary bar draws it
  * (pokemonToMenuPokemonStatusSubBar / pokemonToMenuPokemonStatus): range is
  * the full gauge (fn_801EEEB8: the save's Shadow runtime table, row

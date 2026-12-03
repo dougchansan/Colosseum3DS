@@ -51,6 +51,25 @@ int main(int argc,char **argv)
             c3_game_state_set_flag(&state,snag.seen_flag,1);c3_game_state_set_flag(&state,snag.snag_flag,1);
             c3_game_state_set_flag(&state,snag.hint_flag,3);
         }
+        /* Two Shadow Pokemon after the starters, so the party list shows its
+         * heart gauge beside the banked EXP: Makuhita (gauge 2/3, banked EXP
+         * reaching 70% of its level) and Quilava in Hyper Mode (banked EXP
+         * past its next level: a full bar). */
+        static const struct {uint16_t species;uint8_t level,dark_id,initial,pool_tenths;int32_t dp;uint16_t hp;} shadows[]={
+            {335,30,1,30,5,2000,61},{156,29,2,40,14,600,70}};
+        uint8_t base[312];size_t n;const uint8_t *table=c3_pda_entry(&menu.assets,9,0,&n);
+        if(table&&c3_game_state_pokemon(&state,0,base))for(unsigned i=0;i<2;++i){
+            uint8_t p[312];memcpy(p,base,sizeof p);C3PdaSpecies sp;
+            if(!c3_pda_species(&menu.assets,shadows[i].species,&sp)||sp.growth>=6)continue;
+            unsigned level=shadows[i].level;uint32_t lo=c3_pda_be32(table+sp.growth*404u+level*4u),hi=c3_pda_be32(table+sp.growth*404u+(level+1u)*4u);
+            put16(p,shadows[i].species);memset(p+0x2e,0,22);p[0x60]=(uint8_t)level;
+            put32(p+0x5c,lo+(hi-lo)/5u);put32(p+0xe0,(hi-lo)*shadows[i].pool_tenths/10u);
+            put16(p+0x8a,shadows[i].hp);put16(p+0x8c,shadows[i].hp+12u);
+            put16(p+0xd6,0);put16(p+0xd8,shadows[i].dark_id);put32(p+0xdc,(uint32_t)shadows[i].dp);
+            if(i==1)put16(p+0xe8,0x3e);
+            put16(body+0x1b014+0x4a6+shadows[i].dark_id*0x18u,shadows[i].initial);
+            memcpy(body+0xa0+(2+i)*0x138u,p,sizeof p); /* party slots 3 and 4 (game_state.c PARTY) */
+        }
     }
     ok=snapshot(&menu,&state,&assets,argv[4],"hub");
     /* The field bottom screen while new mail arrives: idle hub with the

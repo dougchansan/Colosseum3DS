@@ -61,7 +61,7 @@ class PdaPreparationTests(unittest.TestCase):
 
     def test_resource_sources_are_fixed_to_the_pinned_inputs(self):
         self.assertEqual(len(pda.PIN), 20)
-        self.assertEqual(set(pda.ARCHIVES), {"common.fsys", "pda_menu.fsys", "pocket_menu.fsys", "mail000.fsys", "mail001.fsys", "mail002.fsys"})
+        self.assertEqual(set(pda.ARCHIVES), {"common.fsys", "pda_menu.fsys", "pocket_menu.fsys", "mail000.fsys", "mail001.fsys", "mail002.fsys", "poke_face.fsys"})
 
 
 if __name__ == "__main__":

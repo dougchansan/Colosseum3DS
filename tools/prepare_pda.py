@@ -8,8 +8,8 @@ import struct
 
 from prepare_boot_media import MAIN_DOL_SHA1
 from prepare_game_state import Dol, COMMON_SHA1
-from prepare_game_menu import read_member
-from prepare_bottom_ui import decode_texture, crop
+from prepare_game_menu import read_member, unpack_lzss
+from prepare_bottom_ui import decode_texture, crop, half_size
 from prepare_model import check_output
 
 PIN = bytes.fromhex("51bfe4314a218dfaf9592fc80723c50498d0ee55")
@@ -20,7 +20,9 @@ ARCHIVES = {
     "mail000.fsys": (38784, "91138e307f76f9831fcfeaf0c525a2460ca5756dd4c6480b08df33e5d2af8c18"),
     "mail001.fsys": (38784, "107989ae8b6a95044d4670b10c8c4c5df12933efaf6e48127a0a130d8a23693d"),
     "mail002.fsys": (38784, "93a8e8b5764557c6c5a4e4ebdbe14564a7b8142c76018781470b221576bf31ec"),
+    "poke_face.fsys": (4824000, "7bed0c5b08c503856e464c7284afe49ddfc6fc0d29c5f22d19f01568410a38c5"),
 }
+FACE_IMAGE = 0x10000
 u16 = lambda d, o: struct.unpack_from(">H", d, o)[0]
 u32 = lambda d, o: struct.unpack_from(">I", d, o)[0]
 
@@ -41,6 +43,58 @@ def messages(group):
     # Preserve GSchar/control streams. Native decoding is bounded and supplies
     # the live hero/partner names; no placeholder is flattened during export.
     return {key: group[off:min(ends[off], off + 8192)] for key, off in rows}
+
+
+def fsys_members(data, maximum=1 << 20):
+    """Every member of an FSYS archive by id (read_member keeps a 64-member
+    bound for the message archives; poke_face.fsys holds 418)."""
+    if len(data) < 0x44 or data[:4] != b"FSYS":
+        raise ValueError("Expected FSYS archive")
+    count, tables = u32(data, 0x0C), u32(data, 0x18)
+    entries = u32(data, tables)
+    if not 0 < count <= 1024 or entries + count * 4 > len(data):
+        raise ValueError("Invalid FSYS member table")
+    members = {}
+    for index in range(count):
+        entry = u32(data, entries + 4 * index)
+        if entry + 0x28 > len(data):
+            raise ValueError("Truncated FSYS member")
+        mid, offset, unpacked, flags, size = (u32(data, entry + v) for v in (0, 4, 8, 12, 0x14))
+        if mid in members or not 0 < unpacked <= maximum or size > maximum or offset + size > len(data):
+            raise ValueError("FSYS member exceeds bounds")
+        payload = data[offset:offset + size]
+        members[mid] = unpack_lzss(payload, unpacked, maximum) if flags & 0x80000000 else payload
+        if len(members[mid]) != unpacked:
+            raise ValueError("FSYS member size mismatch")
+    return members
+
+
+def faces(rel, archive):
+    """Menu faces (_menuFaceBiosGetPtr: common_rel data +0x44, 8-byte rows
+    {flags, member}; count at +0x14A65C). fn_8010B718 draws the 42x42 crop at
+    the texture's origin, one row down for a shiny row (flag bit 7); packed
+    at half size for the 320x240 party list."""
+    count = u32(rel, 0x184C + 0x14A65C)
+    if not 0x33D < count <= 1024:
+        raise ValueError("Face table count differs")
+    members, textures, out = fsys_members(archive), {}, {}
+    for key in range(count):
+        row = rel[0x184C + 0x44 + key * 8:0x184C + 0x4C + key * 8]
+        mid = u32(row, 4)
+        if not mid:
+            continue
+        if mid not in members:
+            raise ValueError("Face member missing: %08x" % mid)
+        if mid not in textures:
+            textures[mid] = decode_texture(members[mid])
+        w, h, _ = texture = textures[mid]
+        if w < 42 or h < 42:
+            raise ValueError("Face texture too small")
+        w, h, pixels = half_size(crop(texture, (0, 42 if row[0] & 0x80 and h > 42 else 0, 42, 42)))
+        out[FACE_IMAGE + key] = struct.pack("<II", w, h) + pixels
+    if FACE_IMAGE + 0x33D not in out:
+        raise ValueError("Egg face missing")
+    return out
 
 
 def encode(entries):
@@ -150,6 +204,10 @@ def prepare(main_dol, common_rel, files):
     entries[18, 1] = rel[0x184C + 0x1219FC:0x184C + 0x121A04]
     entries[18, 2] = dol.read(0x8035F988, 12 * 3)
     entries[19, 0] = dol.read(0x8036E0E0, 10 * 8)
+    # Unown's {normal, shiny} face keys by form (pokemonFaceKey, lbl_8035B478).
+    entries[18, 3] = dol.read(0x8035B478, 28 * 4)
+    for key, image in faces(rel, archives["poke_face.fsys"]).items():
+        entries[6, key] = image
     # Main P*DA frame, metallic header, memo console and unread/read envelopes.
     images = ((0, "pda_menu.fsys", 0x0B511200, (0, 0, 314, 240)),
               (1, "pda_menu.fsys", 0x0B4F1200, (0, 0, 640, 96)),

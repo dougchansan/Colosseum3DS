@@ -661,11 +661,21 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
         for(unsigned i=0;i<m->count;++i){uint8_t p[312];c3_game_state_pokemon(state,m->order[i],p);
             decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
             snprintf(label,sizeof label,"%s Lv.%u",name,p[0x60]);snprintf(value,sizeof value,"%u/%u HP",c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
-            int y=62+(int)i*25;c3_ui_row_value(ui,y,label,value,i==m->selection,0);
-            uint32_t progress,range;C3PdaHeart heart;if(c3_pda_experience(&m->assets,p,&progress,&range)){
-                c3_ui_text(ui,61,y+10,32,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,96,y+17,187,progress,range);
-            }else if(c3_pda_heart(state,p,&heart)){ /* menuSub's party bar: the heart gauge for a Shadow Pokemon */
-                c3_ui_text(ui,61,y+10,46,1,"HEART",heart.state==2?0xff6a6au:0xc98bffu);c3_ui_heart_gauge(ui,110,y+16,173,heart.progress,heart.range);
+            /* Each row leads with the Pokemon's original menu face (poke_face,
+             * fn_8010B718's 42x42 crop at half size) in place of the hand;
+             * the band and gold edge mark the selection. */
+            int y=62+(int)i*25;
+            if(i==m->selection){c3_ui_rect(ui,31,y,258,19,0x30494bu);c3_ui_rect(ui,31,y,2,19,C3_UI_GOLD);}
+            image(m,ui,C3_PDA_FACE_IMAGE+c3_pda_face_key(&m->assets,p),35,y-1,21,21);
+            int w=c3_ui_text_right(ui,283,y,120,value,C3_UI_WHITE);c3_ui_text(ui,60,y,283-60-(w?w+10:0),1,label,C3_UI_WHITE);
+            uint32_t progress,range;C3PdaHeart heart;
+            if(c3_pda_heart(state,p,&heart)){
+                /* menuSub's party bar: the heart gauge for a Shadow Pokemon,
+                 * and beside it the EXP it will have once purified. */
+                c3_ui_text(ui,60,y+10,42,1,"HEART",heart.state==2?0xff6a6au:0xc98bffu);c3_ui_heart_gauge(ui,103,y+16,78,heart.progress,heart.range);
+                if(c3_pda_shadow_experience(&m->assets,p,&progress,&range)){c3_ui_text(ui,187,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,212,y+17,71,progress,range);}
+            }else if(c3_pda_experience(&m->assets,p,&progress,&range)){
+                c3_ui_text(ui,60,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,88,y+17,195,progress,range);
             }
         }footer(ui,"A: summary   X: actions   B: back");break;
     case C3_GAME_ITEMS:{

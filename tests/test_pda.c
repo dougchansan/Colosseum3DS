@@ -206,6 +206,14 @@ int main(int argc,char **argv)
         CHECK(c3_pda_heart(&state,shadow,&heart)&&heart.range==3000&&heart.progress==2000&&heart.state==1&&heart.level==2);
         CHECK(c3_pda_shown_move(&state,shadow,0)==0x164&&c3_pda_shown_move(&state,shadow,1)==45&&c3_pda_shown_move(&state,shadow,2)==0x165&&c3_pda_shown_move(&state,shadow,3)==0x165);
         CHECK(!c3_pda_experience(&assets,shadow,&progress,&range));
+        /* Its EXP bar counts the EXP banked while Shadow (poolExp +0xE0):
+         * fixture growth is n^3, so level 5 spans 125..216. */
+        unsigned saved_level=shadow[0x60];uint32_t saved_exp=c3_pda_be32(shadow+0x5c);
+        shadow[0x60]=5;w32(shadow+0x5c,135);w32(shadow+0xe0,40);
+        CHECK(c3_pda_shadow_experience(&assets,shadow,&progress,&range)&&progress==50&&range==91);
+        w32(shadow+0xe0,0xfffffff0u);CHECK(c3_pda_shadow_experience(&assets,shadow,&progress,&range)&&progress==91&&range==91);
+        w32(shadow+0xe0,0);CHECK(c3_pda_shadow_experience(&assets,shadow,&progress,&range)&&progress==10);
+        shadow[0x60]=(uint8_t)saved_level;w32(shadow+0x5c,saved_exp);
         w16(shadow+0xe8,0x3e);CHECK(c3_pda_heart(&state,shadow,&heart)&&heart.state==2);w16(shadow+0xe8,0);
         if(c3_game_state_set_pokemon(&state,0,shadow)){
             static const C3IngamePage pages[]={C3_GAME_PARTY,C3_GAME_POKEMON,C3_GAME_POKEMON,C3_GAME_POKEMON};
@@ -214,6 +222,16 @@ int main(int argc,char **argv)
         }
         w32(shadow+0xdc,0xffffff9cu);   /* purified: -100 */
         CHECK(!c3_pda_heart(&state,shadow,&heart)&&c3_pda_shown_move(&state,shadow,0)==33&&c3_pda_shown_move(&state,shadow,2)==0);
+        CHECK(!c3_pda_shadow_experience(&assets,shadow,&progress,&range));
+    }
+    {   /* pokemonFaceKey: species face, shiny face, Unown by form, egg. */
+        uint8_t p[312]={0};size_t n;w16(p,197);w32(p+4,0x12345678u);w32(p+0x14,0);
+        CHECK(c3_pda_face_key(&assets,p)==5&&c3_pda_entry(&assets,6,C3_PDA_FACE_IMAGE+5,&n)&&n==8u+21u*21u*4u);
+        w32(p+0x14,0x12345678u);CHECK(c3_pda_face_key(&assets,p)==6);
+        w16(p,201);w32(p+4,0x01000003u);w32(p+0x14,0);CHECK(c3_pda_face_key(&assets,p)==7+2*(0x43%28));
+        p[0xcb]=1;CHECK(c3_pda_face_key(&assets,p)==0x33d);
+        p[0xcb]=0;w16(p,196);CHECK(c3_pda_face_key(&assets,p)==0);
+        w16(p,0);CHECK(c3_pda_face_key(&assets,p)==0);
     }
     snprintf(save_path,sizeof save_path,"%s/read.gci",directory);CHECK(c3_game_state_save(&state,save_path,error));CHECK(c3_game_state_load(&reload,save_path,pack_path,error));
     CHECK(c3_game_state_mail(&reload,0,&mail)&&mail.read);CHECK(c3_game_state_get_flag(&reload,1501,&value)&&value==3);CHECK(c3_game_state_mail_settings(&reload,&sort,&tone)&&sort==1&&tone==1);

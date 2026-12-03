@@ -3,7 +3,7 @@ from pathlib import Path
 import struct
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from prepare_pda import encode
+from prepare_pda import encode, FACE_IMAGE
 
 
 def fixture():
@@ -78,6 +78,15 @@ def fixture():
     entries[10, 44] = d
     entries[9, 0] = b"".join(struct.pack(">I", n**3) for _ in range(6) for n in range(101))
     entries[6, 127] = struct.pack("<II", 8, 8) + bytes((20, 100, 40, 255)) * 64
+    # Menu faces: UMBREON's species record names face 5 (shiny 6); Unown's
+    # form table starts at face 7 (shiny 8); each face is a 21x21 image.
+    d = bytearray(284)
+    struct.pack_into(">HH", d, 0x10E, 5, 0)
+    struct.pack_into(">H", d, 0x116, 6)
+    entries[15, 197] = d
+    entries[18, 3] = b"".join(struct.pack(">HH", 7 + 2 * i, 8 + 2 * i) for i in range(28))
+    for key in (5, 6, 0x33D):
+        entries[6, FACE_IMAGE + key] = struct.pack("<II", 21, 21) + bytes((key & 255, 60, 90, 255)) * 441
     return encode(entries)
 
 
