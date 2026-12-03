@@ -649,6 +649,24 @@ static uint32_t carried_auto_event[5];
 static C3FirstPerson first_person;
 /* Third-person orbit / free camera (orbit_camera.h); kept across floors. */
 static C3OrbitCamera orbit={.zoom=1.0f};
+/* The hero's walk input as c3_field_move takes it: the circle pad (Hold L:
+ * its direction at full reach, which is hard to hold by thumb), the held
+ * buttons without the D-pad zoom keys and the keys the view took, and the
+ * camera-relative move yaw. Free flight moves the camera, not the hero. */
+static void hero_walk_input(const C3N3dsInput *input,const C3FieldMap *map,const C3TitleCamera *camera,
+                            uint16_t view_buttons,int *walk_x,int *walk_y,uint16_t *walk_buttons,float *move_yaw)
+{
+    *move_yaw=first_person.enabled?c3_first_person_move_yaw(&first_person):
+              orbit.active?c3_orbit_move_yaw(camera):map->camera_yaw;
+    *walk_buttons=(uint16_t)(input->held&~(C3_PAD_UP|C3_PAD_DOWN));
+    *walk_x=orbit.free?0:input->stick_x;*walk_y=orbit.free?0:input->stick_y;
+    if((input->held&C3_PAD_L)&&!orbit.free){
+        float reach=hypotf((float)*walk_x,(float)*walk_y);
+        if(reach>15.0f){*walk_x=(int)lroundf((float)*walk_x*127.0f/reach);*walk_y=(int)lroundf((float)*walk_y*127.0f/reach);}
+    }
+    *walk_buttons&=(uint16_t)~view_buttons;
+    if(orbit.free)*walk_buttons=0;
+}
 #ifdef C3_CAMPAIGN
 /* Campaign build: an autopilot plays the story unattended. When the hero
  * has control it starts the next event of the floor that was not yet tried
@@ -1698,6 +1716,17 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
 
         if(page==PAUSE_CLOSED){
             c3_field_story_set_move_input(&story,input.held,input.stick_x,input.stick_y);
+            /* Native AA (fn_80186620) tests Wes's pad step before he takes
+             * it; the scripts run before c3_field_move below, so the story
+             * gets the step this frame's input proposes (first person keeps
+             * the D-pad for the view unless Z/R is held). */
+            {C3FieldPlayer probe=player;float step[3]={0,0,0},move_yaw;int walk_x,walk_y;uint16_t walk_buttons;
+             uint16_t view_buttons=first_person.enabled&&!(input.held&(C3_PAD_Z|C3_PAD_R))?
+                 (uint16_t)(input.held&(C3_PAD_UP|C3_PAD_DOWN|C3_PAD_LEFT|C3_PAD_RIGHT)):0;
+             hero_walk_input(&input,&map,&camera,view_buttons,&walk_x,&walk_y,&walk_buttons,&move_yaw);
+             if(c3_field_move(&map,&probe,walk_x,walk_y,walk_buttons,move_yaw,delta))
+                 for(unsigned i=0;i<3;++i)step[i]=probe.proposed[i]-player.position[i];
+             c3_field_story_set_hero_step(&story,step);}
             if(!c3_field_story_tick(&story,delta,phase==FIELD_CONTROL?input.pressed:0,story_error))goto story_failed;
             if(view->mail_received!=mail_seen){
                 mail_seen=view->mail_received;
@@ -1886,19 +1915,8 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                     else if(input.pressed&C3_PAD_A){if(!c3_field_story_interact(&story,story_error))goto story_failed;dirty=1;}
                     else{
                         float before[3];memcpy(before,player.position,sizeof before);
-                        float move_yaw=first_person.enabled?c3_first_person_move_yaw(&first_person):
-                                       orbit.active?c3_orbit_move_yaw(&camera):map.camera_yaw;
-                        /* D-pad Up/Down zoom the view; free flight moves the camera, not the hero. */
-                        uint16_t walk_buttons=(uint16_t)(input.held&~(C3_PAD_UP|C3_PAD_DOWN));
-                        int walk_x=orbit.free?0:input.stick_x,walk_y=orbit.free?0:input.stick_y;
-                        /* Hold L to run: the circle pad's direction at full reach,
-                         * which is hard to hold by thumb. */
-                        if((input.held&C3_PAD_L)&&!orbit.free){
-                            float reach=hypotf((float)walk_x,(float)walk_y);
-                            if(reach>15.0f){walk_x=(int)lroundf((float)walk_x*127.0f/reach);walk_y=(int)lroundf((float)walk_y*127.0f/reach);}
-                        }
-                        walk_buttons&=(uint16_t)~view_buttons;
-                        if(orbit.free)walk_buttons=0;
+                        float move_yaw;int walk_x,walk_y;uint16_t walk_buttons;
+                        hero_walk_input(&input,&map,&camera,view_buttons,&walk_x,&walk_y,&walk_buttons,&move_yaw);
                         if(!c3_field_move(&map,&player,walk_x,walk_y,walk_buttons,move_yaw,delta)){
                             snprintf(error,capacity,"Field movement failed.");result=-1;break;
                         }

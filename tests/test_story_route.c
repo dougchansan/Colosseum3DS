@@ -37,7 +37,10 @@
  *   touch <surface>           touch a surface (event kind 2)
  *   door <surface>            cross a surface (event kind 1); a floor change follows
  *   at <x> <z>                put the hero at a source position (main-loop boxes)
- *   run <frames>              tick with no input (a floor change is followed)
+ *   approach <x> <z>          walk toward a source position until a script stops
+ *                             the hero (an invisible gate such as native AA), then
+ *                             run until he has control; fails if nothing stops him
+ *   run <frames>             tick with no input (a floor change is followed)
  *   pad <mask>                hold these buttons for ten ticks (0x1-0x8 D-pad),
  *                             then run until the hero has control
  *   result <id>               result ID reported for the next battles (default 2, win;
@@ -628,26 +631,43 @@ static int step(char *line)
     }
     /* walk x z: the player walks straight there with the field's walls and
      * people (c3_field_move + c3_field_story_collide), as the scene does;
-     * fails when the hero stops short. No transition is taken. */
-    if (!strcmp(word, "walk")) {
+     * fails when the hero stops short. No transition is taken. The story
+     * gets the coming pad step before each tick (native AA), as the scene
+     * gives it. approach x z: the same walk, which a script must stop
+     * before the hero gets there; then run until he has control. */
+    if (!strcmp(word, "walk") || !strcmp(word, "approach")) {
         CHECK(sscanf(line, "%f %f", &x, &z) == 2);
-        float best = INFINITY; unsigned stalled = 0;
+        const int approach = !strcmp(word, "approach");
+        float best = INFINITY; unsigned stalled = 0; static const float still[3] = {0, 0, 0};
         for (unsigned frame = 0; frame < 3600; ++frame) {
             const C3FieldStoryView *v = c3_field_story_view(&scene->story);
             float dx = x * scene->map.scale - scene->hero.position[0], dz = z * scene->map.scale - scene->hero.position[2];
-            float distance = sqrtf(dx * dx + dz * dz) / scene->map.scale;
-            if (distance < 2.0f) return 1;
+            float distance = sqrtf(dx * dx + dz * dz) / scene->map.scale, yaw = atan2f(dx, dz) - 3.14159265f;
+            if (distance < 2.0f && !approach) { c3_field_story_set_hero_step(&scene->story, still); return 1; }
+            if (distance < 2.0f) break;
+            if (approach && frame && !v->control) {
+                c3_field_story_set_hero_step(&scene->story, still); /* the player lets go */
+                fprintf(report, "route_approach floor=%03lx stopped x=%.2f z=%.2f message=%05lx\n", (unsigned long)scene->floor,
+                        scene->hero.position[0] / scene->map.scale, scene->hero.position[2] / scene->map.scale,
+                        (unsigned long)v->message_id);
+                return run(30000, 1);
+            }
             if (distance < best - 0.05f) { best = distance; stalled = 0; } else if (++stalled > 120) break;
             if (v->control) {
                 float before[3]; memcpy(before, scene->hero.position, sizeof before);
-                if (!c3_field_move(&scene->map, &scene->hero, 0, 127, 0, atan2f(dx, dz) - 3.14159265f, 1.0f / 60.0f)) {
+                if (!c3_field_move(&scene->map, &scene->hero, 0, 127, 0, yaw, 1.0f / 60.0f)) {
                     snprintf(error, sizeof error, "field movement failed"); return 0;
                 }
                 c3_field_story_collide(&scene->story, before);
             }
+            C3FieldPlayer probe = scene->hero; float step[3] = {0, 0, 0};
+            if (c3_field_move(&scene->map, &probe, 0, 127, 0, yaw, 1.0f / 60.0f))
+                for (unsigned i = 0; i < 3; ++i) step[i] = probe.proposed[i] - scene->hero.position[i];
+            c3_field_story_set_hero_step(&scene->story, step);
             if (!c3_field_story_tick(&scene->story, 1.0f / 60.0f, 0, error)) return 0;
         }
-        snprintf(error, sizeof error, "walk to %.1f,%.1f stopped at %.1f,%.1f", x, z,
+        c3_field_story_set_hero_step(&scene->story, still);
+        snprintf(error, sizeof error, "%s to %.1f,%.1f stopped at %.1f,%.1f", word, x, z,
                  scene->hero.position[0] / scene->map.scale, scene->hero.position[2] / scene->map.scale);
         return 0;
     }

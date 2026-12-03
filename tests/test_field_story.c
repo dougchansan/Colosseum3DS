@@ -1405,9 +1405,96 @@ static void tv_regressions(void)
     free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!unlink(pack));CHECK(!rmdir(directory));
     puts("field-story television report regressions passed");
 }
+/* Native AA (fn_80186620) as floor 04C function 27 polls it: Mt. Battle's
+ * north door, segment x 7..-7 at z -1643.45 (here z -20, scale 1, radius
+ * 0.4). The loop is 1F (one frame, hero ready), AA, and on a touch an
+ * event (20, a marker hiding person 3, one frame, 21), as Rui's message
+ * is. `words` 7 is the retail seven-word call (no push word), 8 adds
+ * `push`. The scene supplies Wes's pad step before each tick and moves
+ * him after it only while he has control. */
+static void segment_program(Program *p,unsigned base,unsigned words,uint32_t push_word,int event)
+{
+    const unsigned loop=base+p->size;
+    native(p,0x1f,0,NULL,1);
+    uint32_t args[8]={0,100,bits(7),bits(-20),bits(-7),bits(-20),bits(.5f),push_word};
+    native(p,0xaa,words,args,0);unsigned skip=jump(p,7,0);
+    if(event)native(p,0x20,0,NULL,1);
+    uint32_t hide[2]={3,0};native(p,0x64,2,hide,1);
+    if(event){wait_frames(p,1);native(p,0x21,0,NULL,1);}
+    be32(p->data+skip,base+p->size);jump(p,6,loop);
+}
+static int segment_frame(Scene *s,float dz)
+{
+    C3StoryActor *marker=c3_field_story_actor(&s->story,3);marker->visible=1;
+    const float step[3]={0,0,dz};c3_field_story_set_hero_step(&s->story,step);
+    CHECK(c3_field_story_tick(&s->story,1.f/60,0,error));
+    if(c3_field_story_view(&s->story)->control)s->hero.position[2]+=dz;
+    return !marker->visible; /* touched this frame */
+}
+static void segment_regressions(void)
+{
+    char directory[]="/tmp/c3-field-story-segment-XXXXXX",file[1024];CHECK(mkdtemp(directory));path(file,directory,"unit.c3s");
+    C3GameState game={0};synthetic_game(&game);Scene *s=calloc(1,sizeof(*s));CHECK(s);
+    const float wall=-20,reach=.4f;
+    /* Walking north into the door: the touch fires on the step that would
+     * enter reach, the event stops Wes outside it, and standing there the
+     * loop never fires again (on hardware he had walked into reach and the
+     * message repeated forever). */
+    {Program code[8]={0};segment_program(code+3,program_base(code,3),7,0,1);
+     synthetic_load(s,&game,file,code,0,0,0x1000003);s->hero.position[2]=-18;
+     CHECK(c3_field_story_enter(&s->story,error));
+     unsigned touches=0,frame;
+     for(frame=0;frame<120&&!touches;++frame){touches+=(unsigned)segment_frame(s,-.05f);
+        CHECK(s->hero.position[2]-wall>=reach);}
+     CHECK(touches==1&&s->hero.position[2]-wall<reach+.05f);
+     const float stopped=s->hero.position[2];
+     for(frame=0;frame<180;++frame){CHECK(!segment_frame(s,0));CHECK(s->hero.position[2]==stopped);}
+     CHECK(c3_field_story_view(&s->story)->control);
+     /* Pushing toward the door again touches again, as in retail: heroMoveMain
+      * (native 1F) runs after 21 in the same frame, so a stick held as the
+      * message closes still takes its one step. */
+     for(frame=0,touches=0;frame<10;++frame)touches+=(unsigned)segment_frame(s,-.05f);
+     CHECK(touches>=4&&s->hero.position[2]>=stopped-.05f*(float)touches-1e-3f&&s->hero.position[2]>wall);
+     /* Walking away frees him, one step per touch while inside reach. */
+     unsigned quiet=0;
+     for(frame=0;frame<240&&quiet<20;++frame)quiet=segment_frame(s,.05f)?0:quiet+1;
+     CHECK(quiet==20&&s->hero.position[2]-wall>=reach);
+     for(frame=0;frame<60;++frame)CHECK(!segment_frame(s,0));
+     /* The seventh word is the unread float 0.5, not a push: standing
+      * inside reach touches without moving Wes. */
+     s->hero.position[2]=wall+.3f;segment_frame(s,0);segment_frame(s,0);
+     unsigned inside=0;for(frame=0;frame<6;++frame)inside+=(unsigned)segment_frame(s,0);
+     CHECK(inside>=2&&s->hero.position[2]==wall+.3f);
+     /* The wall is the segment alone (four triangles), not rounded ends:
+      * 0.3 beyond its end and 0.2 from its line does not touch, nor a
+      * step that stays outside reach. */
+     s->hero.position[0]=7.3f;s->hero.position[2]=wall+.2f;
+     for(frame=0;frame<6;++frame)CHECK(!segment_frame(s,0));
+     s->hero.position[0]=0;s->hero.position[2]=wall+1;
+     for(frame=0;frame<4;++frame)CHECK(!segment_frame(s,-.1f));
+     close_scene(s);}
+    /* The eight-word form with push 1 (floor 04C functions 55/62, floors
+     * 4E-5E functions 29/36): Wes is set radius + 0.0001 from the touched
+     * wall point and loses one frame of control (heroMoveSetLockFrame). */
+    {Program code[8]={0};segment_program(code+3,program_base(code,3),8,1,0);
+     synthetic_load(s,&game,file,code,0,0,0x1000003);s->hero.position[2]=wall+.1f;
+     CHECK(c3_field_story_enter(&s->story,error));
+     int touched=0;for(unsigned frame=0;frame<4&&!touched;++frame)touched=segment_frame(s,0);
+     CHECK(touched&&!c3_field_story_view(&s->story)->control);
+     CHECK(fabsf(s->hero.position[2]-(wall+reach+.0001f))<1e-4f&&s->hero.position[0]==0);
+     CHECK(!segment_frame(s,0)&&c3_field_story_view(&s->story)->control);
+     /* A push word of zero (floors 2C, 6B, 71-73) does not push. */
+     close_scene(s);memset(code,0,sizeof code);segment_program(code+3,program_base(code,3),8,0,0);
+     synthetic_load(s,&game,file,code,0,0,0x1000003);s->hero.position[2]=wall+.1f;
+     CHECK(c3_field_story_enter(&s->story,error));
+     touched=0;for(unsigned frame=0;frame<4&&!touched;++frame)touched=segment_frame(s,0);
+     CHECK(touched&&s->hero.position[2]==wall+.1f);close_scene(s);}
+    free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!rmdir(directory));
+}
 int main(int argc,char **argv)
 {
     synthetic_regressions();
+    segment_regressions();
     tv_regressions();
     dna_regressions();
     mail_regressions();

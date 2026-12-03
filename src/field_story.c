@@ -76,6 +76,8 @@ typedef struct {
     int setup_stage, preparing, entered, hero_ready, event_depth, departure_started;
     int event_depth_base; /* event_depth when the current talk/event script started */
     int hero_event; /* heroMoveInitEvent (native 20) until heroMoveTermEvent (21) */
+    int hero_lock_frames; /* heroMoveSetLockFrame: ticks the hero main step is skipped */
+    float hero_step[3]; /* this frame's pad step (fn_80186B5C), from the scene */
     int camera_mode, camera_playing;
     float fade_elapsed, fade_duration, fade_from, fade_to, camera_rate;
     float camera_from[3],camera_to[3],camera_direction[3],camera_move_time,camera_move_duration;
@@ -222,7 +224,7 @@ static int validate_native(const Impl *s,const C3StoryCall *c,char *error)
         {0x82,3,0},{0x83,3,0},{0x89,3,0},{0xa1,3,0},{0xa4,6,0x3c},{0xa5,5,0x10},
         {0x77,2,0},{0x84,2,0},{0x60,3,0},{0x73,4,0},{0x74,1,0},{0x75,2,0},{0x8d,5,0x1e},{0x9a,5,0},{0xa0,1,0},{0xb5,4,0},{0xa9,2,0},{0xb1,6,0x10},{0x6f,0,0},{0xf6,3,0},{0xb2,3,4},{0xb4,0,0},{0xd8,1,0},{0xda,1,0},{0xe8,2,0},
         /* Whole-game survey (tests/test_world_story.c), table lbl_802E1CF0. */
-        {0x97,3,0},{0xaa,7,0x3c},{0xab,1,0},{0xad,1,0},{0xe1,0,0},
+        {0x97,3,0},{0xaa,7,0x7c},{0xab,1,0},{0xad,1,0},{0xe1,0,0},
         {0xa2,0,0},{0xac,3,0},{0xcb,3,0},{0xd4,0,0},{0x61,5,0},{0xe2,0,0},{0x90,2,0},{0x7b,0,0},{0xc5,4,0},
         {0xe7,3,0},{0x22,5,0},
         {0x62,1,0}, /* fn_800FF730 menu floor (systems lane) */
@@ -1146,13 +1148,27 @@ static int run_native(Impl *s,RunTask *t,char *error)
      * windmill keeper (floor 017 init hides his shadow while he waits). */
     case 0x97:
         p=person(s,a[0],a[1]);if(p)note_presentation(s,0x97,"person_shadow_unrendered");break;
-    /* fn_80186620: does the person touch the vertical wall over segment
-     * (x0,z0)-(x1,z1) within its PeopleInfo radius? The script passes
-     * group, index, the segment, a float the original ignores and an
-     * optional push word (PowerPC passes ints and floats in separate
-     * registers, hence the source prototype's order). Pushed people are
-     * set back to just outside the radius. A person standing still has no
-     * step to sweep, so the test is the end point alone. */
+    /* fn_80186620 (people.c): will the person's movement this frame touch
+     * the wall standing on segment (x0,z0)-(x1,z1) within its PeopleInfo
+     * radius? Table row 0xAA types its words i,i,f,f,f,f,f,i and the
+     * prototype is (group, index, push, x0, z0, x1, z1): the fifth float
+     * (0.5 in every retail call) is never read and the push byte is the
+     * eighth word. A seven-word call leaves it zero in the dispatcher's
+     * register image (fn_800F10E8), so it never pushes: floor 04C function
+     * 27 (Rui's "we can't just leave this person here") is one.
+     * Wes is the pad mover (flag 0x40000000, hero_move.c): the step tested
+     * is the pad step (fn_80186B5C) from where he stands, before he takes
+     * it; the scene supplies it before each tick
+     * (c3_field_story_set_hero_step). So the test fires before he walks
+     * into reach and native 20 stops him outside it, and standing still
+     * afterwards does not fire again. Other people are tested where they
+     * stand. The step is swept in radius-sized slices; a slice touches
+     * (fn_801870E8, four triangles over the segment) when it is not behind
+     * the wall as seen from where the person stands, nearer to it than the
+     * radius and over the segment. On a push the person is set at radius
+     * plus 0.0001 from the touched wall point, walls keeping priority
+     * (fn_8010F320), and the hero main step is skipped for one frame
+     * (heroMoveSetLockFrame(1)). */
     case 0xaa:{
         p=person(s,a[0],a[1]);if(!p)break;
         C3FieldPlayer *q=pose(s,p);float sc=s->map->scale;
@@ -1160,13 +1176,23 @@ static int run_native(Impl *s,RunTask *t,char *error)
         float reach=p==&s->hero_actor?s->map->radius:p->source->radius;if(reach<=0)reach=4.0f*sc;
         float lx=x1-x0,lz=z1-z0,length=hypotf(lx,lz);if(length<0.0001f*sc)break;
         lx/=length;lz/=length;
+        const float none[3]={0,0,0},*step=p==&s->hero_actor?s->hero_step:none;
         float px=q->position[0],pz=q->position[2],along=(px-x0)*lx+(pz-z0)*lz;
-        float cx=x0+lx*along,cz=z0+lz*along; /* projection on the line */
-        float sx=along<0?x0:along>length?x1:cx,sz=along<0?z0:along>length?z1:cz;
-        if(hypotf(px-sx,pz-sz)>reach)break;
-        value=1;
-        if(c->argc>7&&a[7]){float dx=px-cx,dz=pz-cz,d=hypotf(dx,dz);
-            if(d>0){q->position[0]=cx+dx/d*(reach+0.0001f);q->position[2]=cz+dz/d*(reach+0.0001f);}}
+        float nx=px-(x0+lx*along),nz=pz-(z0+lz*along); /* from the wall to where the person stands */
+        float move=hypotf(step[0],step[2]),slice=move>0?fminf(1.0f,reach/move):1.0f;
+        for(float t=0;t<1.0f&&!value;t+=slice){
+            float next=fminf(1.0f,t+slice),tx=px+step[0]*next,tz=pz+step[2]*next;
+            float on=(tx-x0)*lx+(tz-z0)*lz,cx=x0+lx*on,cz=z0+lz*on; /* touched wall point */
+            if(nx*(tx-x0)+nz*(tz-z0)<0||on<0||on>length)continue;
+            float dx=tx-cx,dz=tz-cz,d=hypotf(dx,dz);if(d>=reach)continue;
+            value=1;
+            if(c->argc>7&&a[7]){
+                if(d>0){float before[3];memcpy(before,q->position,sizeof before);
+                    q->position[0]=cx+dx/d*(reach+0.0001f);q->position[2]=cz+dz/d*(reach+0.0001f);
+                    (void)c3_field_resolve_position(s->map,q,before);}
+                s->hero_lock_frames=1;
+            }
+        }
     }break;
     /* fn_80117AE4: select the floor's field-camera texture entry a[0]. */
     case 0xab:tv_select(s,a[0]);value=1;break;
@@ -3047,6 +3073,11 @@ void c3_field_story_set_move_input(C3FieldStory *story,uint16_t held,int stick_x
     Impl *s=story?story->impl:NULL;
     if(s)s->move_input=(held&PAD_DIRECTIONS)||stick_x>2||stick_x< -2||stick_y>2||stick_y< -2;
 }
+void c3_field_story_set_hero_step(C3FieldStory *story,const float step[3])
+{
+    Impl *s=story?story->impl:NULL;if(!s)return;
+    for(unsigned i=0;i<3;++i)s->hero_step[i]=step&&isfinite(step[i])?step[i]:0.0f;
+}
 
 int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char *error)
 {
@@ -3173,7 +3204,8 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
         if(!start(s,script,args,4,&s->event_key,error))return 0;
     }
     s->view.control=s->entered&&s->hero_ready&&!s->event_depth&&!s->hero_event&&!s->talk_key&&!s->event_key&&
-        !s->view.dialogue&&!s->pending_floor&&!s->view.blocked[0]&&!s->treasure_active;
+        !s->view.dialogue&&!s->pending_floor&&!s->view.blocked[0]&&!s->treasure_active&&!s->hero_lock_frames;
+    if(s->hero_lock_frames)--s->hero_lock_frames;
     /* hero_move.c fn_8013024C main step: once the hero is free, a script
      * queued by heroMoveAddAutoEvent (native 22) starts with its four
      * arguments before any touch event. The queue is hero work, not floor
