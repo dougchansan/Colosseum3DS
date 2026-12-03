@@ -53,6 +53,9 @@ int main(int argc,char **argv)
         }
     }
     ok=snapshot(&menu,&state,&assets,argv[4],"hub");
+    /* The field bottom screen: the idle hub, also while the top screen's
+     * talk window shows a message (render_bottom_ui_preview top-*). */
+    menu.idle=1;ok&=snapshot(&menu,&state,&assets,argv[4],"hub-idle");menu.idle=0;
     /* The field bottom screen while new mail arrives: idle hub with the
      * original envelope in its visible half-second. */
     menu.idle=1;menu.mail_alert=1;ok&=snapshot(&menu,&state,&assets,argv[4],"hub-mail-alert");menu.idle=0;menu.mail_alert=0;

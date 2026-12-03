@@ -87,11 +87,15 @@ exposing the borrowed bytes to drawing code.
 
 Field and story messages and the field Yes/No window now draw on the top
 screen over the 3D scene, as the original draws them. The bottom screen
-keeps the area header and a short hint ("A / B / tap: next"). During a
-choice it also shows the YES/NO box in the same place as before, so taps
-still land on the answers. A tap anywhere else advances the message like
-A. The port's own texts (save and leave prompts, an unplayable battle's
-reason, shop, PC, naming, P★DA, battle) stay on the bottom screen.
+does not change: it keeps the field's idle P★DA hub (header bar, WES /
+money / time, the eight buttons, "Tap an item  X / START: menu"), exactly
+as when no message is open. Its buttons stay shut while a message is
+open: a tap anywhere advances the message like A (and is dropped while
+the page still types), and X / START do nothing. During the Yes/No
+choice a tap does nothing; D-pad, A and B answer it on the top window.
+Once the message closes, the hub works as usual. The port's own texts
+(save and leave prompts, an unplayable battle's reason, shop, PC,
+naming, P★DA, battle) stay on the bottom screen.
 
 The window follows the original code:
 - **The box:** `winMsgDraw` (menu `0x40`, item `0x66` at 53,303 535×121)
@@ -129,7 +133,9 @@ Pack version 4 adds the three sprites. They are not in an archive:
 Preparation stores these three at half size (2×2 alpha-weighted average).
 The first eleven sprites and the font are unchanged. Version 1–3 packs still
 load: the window then uses the older arrow, panel and glove. Without any
-pack, field dialogue stays on the bottom screen.
+pack (or if the top layer cannot be set), field dialogue stays on the
+bottom screen with its area header, and taps on its YES/NO box pick the
+answer.
 
 Not ported yet:
 - the window's 2-frame fade-in and 5-frame fade-out;
@@ -143,8 +149,9 @@ Previews:
 ./build/render_bottom_ui_preview private/ui.c3ui private/top.ppm top-dialogue [backdrop-400x240.ppm]
 ```
 
-The previews are `top-dialogue`, `top-typing` and `top-choice`. Each one
-also writes the bottom hint to `<name>-bottom.ppm`.
+The previews are `top-dialogue`, `top-typing` and `top-choice`. The bottom
+screen that goes with them is the idle hub, written as `hub-idle.ppm` by
+`render_ingame_menu_preview`.
 
 ### Place names
 

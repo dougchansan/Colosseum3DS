@@ -1683,16 +1683,10 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             input.pressed=0;input.touch_pressed=false;
         }
         /* Stylus on the bottom screen: a tap advances the open message like
-         * A. On a YES/NO choice a tap on either answer selects and confirms
-         * it (the choice box is drawn at x 180..310, YES above y 189). */
-        if(input.touch_pressed&&page==PAUSE_CLOSED&&(view->dialogue||view->blocked[0])){
-            if(!view->choice)input.pressed|=C3_PAD_A;
-            else if(input.touch_x>=180&&input.touch_x<310&&input.touch_y>=165&&input.touch_y<215){
-                int want_no=input.touch_y>=189;
-                if(want_no!=view->choice_no)input.pressed|=C3_PAD_UP;
-                input.pressed|=C3_PAD_A;
-            }
-        }
+         * A, and picks a tapped answer of a bottom-screen YES/NO box. With
+         * the message on the top window the bottom screen keeps the P*DA
+         * hub (its buttons stay shut) and a tap on a choice does nothing. */
+        if(input.touch_pressed)input.pressed|=c3_field_dialogue_touch(page,view,top_shown,input.touch_x,input.touch_y);
         /* On the top screen, presses while a page still prints are dropped
          * as the original printer drops them (taps included). */
         if(top_shown&&c3_field_top_dialogue_active(phase,page,view))c3_top_dialogue_filter(&top_dialogue,&input.pressed);
@@ -2117,14 +2111,13 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             else if(relive_pick.open)relive_pick_draw(&relive_pick,bottom);
             else if(item_pick.open)item_pick_draw(&item_pick,bottom);
             else if(page==PAUSE_MAIN&&ingame->active)c3_ingame_draw_to(ingame,state,bottom);
-            else if(page==PAUSE_CLOSED&&(phase==FIELD_CONTROL||phase==FIELD_FADE_IN)&&!view->dialogue&&!view->blocked[0]&&
-                    hub_menu_ready(ingame,state)>=0){
+            else if(c3_field_bottom_hub(phase,page,view,top_active)&&hub_menu_ready(ingame,state)>=0){
                 /* The P*DA in-game menu hub is the field bottom screen, also
-                 * while an event runs without a message (taps open it only
-                 * when the hero has control). */
+                 * while an event runs without a message and while the top
+                 * screen's talk window shows one (taps open it only when the
+                 * hero has control, never during a message). */
                 ingame->idle=1;ingame->page=C3_GAME_HUB;c3_ingame_draw_to(ingame,state,bottom);
             }
-            else if(top_active)c3_field_ui_hint_to(bottom,&summary,view,&top_dialogue,&ui_pager);
             else c3_field_ui_draw_to(bottom,&summary,phase,page,selection,yes,message,view,&ui_pager);
             /* The new-mail envelope over the field's bottom views, as the
              * original draws it over the scene; not over a modal menu. */

@@ -82,6 +82,21 @@ void c3_field_ui_draw_to(C3BottomUi *ui,const C3GameSummary *summary,FieldPhase 
     }
 }
 
+int c3_field_bottom_hub(FieldPhase phase,PausePage page,const C3FieldStoryView *story,int top_window)
+{
+    return page==PAUSE_CLOSED&&story&&(phase==FIELD_CONTROL||phase==FIELD_FADE_IN)&&
+           (top_window||(!story->dialogue&&!story->blocked[0]));
+}
+
+uint16_t c3_field_dialogue_touch(PausePage page,const C3FieldStoryView *story,int top_window,int x,int y)
+{
+    if(page!=PAUSE_CLOSED||!story||(!story->dialogue&&!story->blocked[0]))return 0;
+    if(!story->choice)return C3_PAD_A;
+    /* c3_ui_choices' box: x 180..310, YES above y 189. */
+    if(top_window||x<180||x>=310||y<165||y>=215)return 0;
+    return (uint16_t)(C3_PAD_A|((y>=189)!=(story->choice_no!=0)?C3_PAD_UP:0));
+}
+
 int c3_field_top_dialogue_active(FieldPhase phase,PausePage page,const C3FieldStoryView *story)
 {
     /* Mirrors c3_field_ui_draw_to's story-message branch. */
@@ -189,19 +204,6 @@ int c3_top_dialogue_filter(const C3TopDialogue *d,uint16_t *pressed)
     if(!d||!pressed||d->complete||!(*pressed&keys))return 0;
     *pressed&=(uint16_t)~keys;
     return 1;
-}
-
-void c3_field_ui_hint_to(C3BottomUi *ui,const C3GameSummary *summary,const C3FieldStoryView *story,
-                         const C3TopDialogue *d,const C3UiPager *pager)
-{
-    char text[160];
-    snprintf(text,sizeof text,"%s   $%lu   %lu:%02lu",summary->name,(unsigned long)summary->money,
-        (unsigned long)(summary->play_seconds/3600u),(unsigned long)(summary->play_seconds/60u%60u));
-    c3_ui_header(ui,c3_floor_label(summary->floor)?c3_floor_label(summary->floor):"UNKNOWN AREA",text);
-    if(story&&d&&pager&&top_choice_open(d,story,pager)){
-        c3_ui_choices(ui,!story->choice_no);
-        c3_ui_footer(ui,"D-pad: choose   A: confirm   B: no");
-    }else c3_ui_footer(ui,story&&pager&&(pager->more||story->page_more)?"A / B / tap: next":"A / B / tap: continue");
 }
 
 void c3_battle_ui_draw_to(C3BottomUi *ui,const C3BattlePreview *b,const C3BattlePreviewTables *t,

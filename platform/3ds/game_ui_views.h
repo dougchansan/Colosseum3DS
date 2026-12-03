@@ -43,11 +43,15 @@ void c3_top_dialogue_draw(C3BottomUi *layer,C3TopDialogue *dialogue,const C3Fiel
  * printing, as winMsgButton's presses reach only KeyWait/KeyEnd. Returns 1
  * when it dropped some. */
 int c3_top_dialogue_filter(const C3TopDialogue *dialogue,uint16_t *pressed);
-/* The bottom screen while the top shows the dialogue: the area header, a
- * quiet hint, and the YES/NO answers to tap during a choice (the same box
- * c3_field_ui_draw_to uses, so the tap areas do not move). */
-void c3_field_ui_hint_to(C3BottomUi *ui,const C3GameSummary *summary,const C3FieldStoryView *story,
-                         const C3TopDialogue *dialogue,const C3UiPager *pager);
+/* 1 when the field bottom screen is the idle P*DA hub (c3_ingame_draw_to
+ * with idle set): the hero walks, an event runs without a message, or the
+ * top window (top_window) shows the message. Else c3_field_ui_draw_to. */
+int c3_field_bottom_hub(FieldPhase phase,PausePage page,const C3FieldStoryView *story,int top_window);
+/* Pad bits a bottom-screen tap at (x,y) stands for while a message is open:
+ * A to advance it; on a bottom-screen YES/NO box (no top window) UP as
+ * needed and A to pick the tapped answer. A tap during a top-window choice
+ * is nothing: D-pad, A and B answer it. 0 when no message is open. */
+uint16_t c3_field_dialogue_touch(PausePage page,const C3FieldStoryView *story,int top_window,int x,int y);
 
 void c3_battle_ui_draw_to(C3BottomUi *ui,const C3BattlePreview *battle,const C3BattlePreviewTables *tables,
     const C3BattlePreviewMenu *menu,const C3BattlePresentation *presentation,const char *error,C3UiPager *pager);
