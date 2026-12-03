@@ -8,6 +8,11 @@
 # <models> is a colon-separated list of directories holding the door models,
 # searched in order: tools/prepare_tour.py output first, then any floor whose
 # tour failed (prepare_floor.py output of that floor).
+# C3_FLOOR_MANIFESTS (optional) is a colon-separated list of prepare_floor.py
+# manifests whose object packs keep an elevator's cabin part (door type 2 rows,
+# e.g. f019 rows 138/139, f01b row 140, f02f row 141); those packs must come
+# first in <models>. Without them an elevator row records no part bone and
+# native C5 skips the walk-in, ride and step-out (story_lift_fallback).
 # prepare  prepare_story.py --doors-only --surveyed --door-models <each models dir>
 # compress tools/compress_packs.py --codec zstd --max-texture 512 (needs numpy and zstd;
 #          the gcc host container has neither, so run this step in WSL Ubuntu)
@@ -23,6 +28,7 @@ case $step in prepare|all)
   set --
   old_ifs=$IFS; IFS=:
   for dir in $models; do set -- "$@" --door-models "$dir"; done
+  for manifest in ${C3_FLOOR_MANIFESTS:-}; do set -- "$@" --floor-manifest "$manifest"; done
   IFS=$old_ifs
   python3 "$tools/prepare_story.py" --disc "$disc" --output "$output" --doors-only --surveyed "$@" \
     >"$output.prepare.json"

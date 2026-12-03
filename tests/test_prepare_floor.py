@@ -22,6 +22,20 @@ def joint(address, flags=0, child=None, next=None):
 
 
 class FloorProfileTests(unittest.TestCase):
+    def test_elevator_rows_name_the_cabin_part_their_object_pack_keeps(self):
+        # The Under (0x2F, a reviewed profile) row 141 rides model 7's part 1
+        # (fn_801C8E14 GSmodelGetPart): its pack must keep that part, as the
+        # surveyed Pyrite 1F rows 138/139 do. Door rows (type 1) keep none;
+        # Subway B2 rows 142/143 share model 2 with parts 1 and 0, and a pack
+        # keeps one elevator part, so that model keeps none.
+        def row(index, door_type, part):
+            return {"index": index, "door_type": door_type, "part_index": part}
+        self.assertEqual(UNDER_FLOORS["under_out"]["door_objects"][141], 7)
+        rows = [row(48, 1, 0), row(141, 2, 1), row(200, 2, 1)]
+        self.assertEqual(floor.elevator_parts(rows, UNDER_FLOORS["under_out"]["door_objects"]), {7: 1})
+        self.assertEqual(floor.elevator_parts([row(142, 2, 1), row(143, 2, 0)], {142: 2, 143: 2}), {})
+        self.assertEqual(floor.elevator_parts([row(138, 2, 1), row(139, 2, 1)], {138: 0, 139: 2}), {0: 1, 2: 1})
+
     def test_automatic_geometry_keeps_forced_map_objects_out_of_the_map_group(self):
         # Realgam dome 9 model 8 has one clip that the bank plays and stops
         # (natives 73/74/75): a map object, not part of the looping group.

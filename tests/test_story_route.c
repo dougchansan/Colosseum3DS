@@ -111,12 +111,14 @@ typedef struct Scene {
     C3FieldMap map;
     C3Area area;
     C3FieldPlayer hero;
-    C3Title wes, npc;
+    C3Title wes, npc, partner;
     C3Title *models[C3_AREA_MAX_ACTORS];
     C3Title scene_models[4];      /* event-scene models (aux3 C3SM), loaded for real */
     unsigned scene_model_count;
     C3AreaCamera camera;
-    C3AreaDoors doors;            /* <prefix>.c3d rows, bound without models */
+    C3AreaDoors doors;            /* <prefix>.c3d rows; only elevator cabins get models */
+    C3Title door_models[C3_AREA_MAX_DOORS];
+    C3Title *door_bound[C3_AREA_MAX_DOORS];
     uint32_t floor, entrance, previous;
     int loaded;
 } Scene;
@@ -135,6 +137,7 @@ static char clear_save[1024];
 static C3Story staffroll_story;
 static uint32_t last_floor;
 static uint32_t carried_auto_event[5];   /* native 22 across a floor link */
+static int with_partner;                 /* "partner": Rui is attached on every later floor */
 
 static void path(char out[1024], const char *dir, const char *name)
 { CHECK(snprintf(out, 1024, "%s/%s", dir, name) > 0 && strlen(out) < 1023); }
@@ -232,8 +235,10 @@ static void unload(void)
 {
     if (!scene->loaded) return;
     c3_field_story_close(&scene->story); c3_field_close(&scene->map); c3_area_close(&scene->area);
-    c3_title_close(&scene->wes); c3_title_close(&scene->npc); c3_area_camera_close(&scene->camera);
+    c3_title_close(&scene->wes); c3_title_close(&scene->npc); c3_title_close(&scene->partner);
+    c3_area_camera_close(&scene->camera);
     for (unsigned i = 0; i < scene->scene_model_count; ++i) c3_title_close(scene->scene_models + i);
+    for (unsigned i = 0; i < C3_AREA_MAX_DOORS; ++i) if (scene->door_bound[i]) c3_title_close(scene->door_bound[i]);
     memset(scene, 0, sizeof *scene);
 }
 
@@ -280,17 +285,40 @@ static int load(uint32_t floor, uint32_t entrance, uint32_t previous)
     if (!c3_field_story_load(&scene->story, file, &game, &scene->map, &scene->area, &scene->hero, &scene->wes,
                              scene->models, &scene->camera, trace, error)) return 0;
     scene->loaded = 1; last_floor = floor;
+    /* With a "partner" step, Rui follows as on the console (field_scene.c
+     * attaches her pack when the game state has her). */
+    if (with_partner) {
+        stand_in(&scene->partner);
+        if (!c3_field_story_attach_partner(&scene->story, &scene->partner, error)) return 0;
+    }
     /* The floor's door rows (prepare_story.py --doors-only), as the field
      * scene binds them: native 60 then sets their flags and switches their
      * collision, so a closed door (Duking's bookshelf, 0x14 row 28) gates
-     * the doorway behind it as on the console. */
+     * the doorway behind it as on the console. An elevator row whose cabin
+     * part is recorded (door type 2, part_bone_plus_one) gets its object
+     * pack when the boot directory holds it: native C5 walks the party onto
+     * that part, carries them with its travel clip and steps them out of it
+     * (src/field_story.c); without the pack the ride takes its fallback. */
     snprintf(name, sizeof name, "%s.c3d", prefix); path(file, root, name);
     FILE *door_file = fopen(file, "rb");
     if (door_file) {
         fclose(door_file);
-        static C3Title *const none[C3_AREA_MAX_DOORS];
-        if (!c3_area_doors_load(&scene->doors, file, error, sizeof error) ||
-            !c3_field_story_bind_doors(&scene->story, scene->doors.rows, scene->doors.count, none, error)) return 0;
+        if (!c3_area_doors_load(&scene->doors, file, error, sizeof error)) return 0;
+        for (uint32_t i = 0; i < scene->doors.count; ++i) {
+            const C3AreaDoor *row = scene->doors.rows + i;
+            if (row->door_type != 2 || !row->part_bone_plus_one || !row->file[0]) continue;
+            path(file, root, row->file);
+            FILE *model = fopen(file, "rb");
+            if (!model) continue;
+            fclose(model);
+            if (!c3_title_load(scene->door_models + i, file, error, sizeof error)) return 0;
+            scene->door_bound[i] = scene->door_models + i;
+            fprintf(report, "route_lift_model floor=%03lx row=%lu file=%s bones=%lu part_bone=%u\n", (unsigned long)floor,
+                    (unsigned long)row->index, row->file, (unsigned long)scene->door_models[i].bone_count,
+                    (unsigned)row->part_bone_plus_one - 1u);
+        }
+        if (!c3_field_story_bind_doors(&scene->story, scene->doors.rows, scene->doors.count, scene->door_bound, error))
+            return 0;
     }
     if (carried_auto_event[0]) {
         fprintf(report, "route_auto_event floor=%03lx script=%08lx\n", (unsigned long)floor, (unsigned long)carried_auto_event[0]);
@@ -599,6 +627,7 @@ static int step(char *line)
         snapshot();
         return load(summary.floor, summary.spawn, summary.previous_floor);
     }
+    if (!strcmp(word, "partner")) { with_partner = 1; return 1; }
     if (!strcmp(word, "floor")) {
         unsigned long previous = 0;
         int fields = sscanf(line, "%li %li %li", (long *)&a, (long *)&b, (long *)&previous);
@@ -625,6 +654,25 @@ static int step(char *line)
         if (dx * dx + dz * dz > r * r) {
             snprintf(error, sizeof error, "hero at %.1f,%.1f is not within %.1f of %.1f,%.1f",
                      scene->hero.position[0] / scene->map.scale, scene->hero.position[2] / scene->map.scale, r, x, z);
+            return 0;
+        }
+        return 1;
+    }
+    /* expect_partner_near x z r: Rui is shown within r of (x, z).
+     * expect_person_near <index> x z r: the floor's person is shown there,
+     * and expect_person_far <index> x z r: shown outside r of (x, z). */
+    if (!strcmp(word, "expect_partner_near") || !strcmp(word, "expect_person_near") || !strcmp(word, "expect_person_far")) {
+        float r; int partner = !strcmp(word, "expect_partner_near"), far = !strcmp(word, "expect_person_far");
+        if (partner) CHECK(sscanf(line, "%f %f %f", &x, &z, &r) == 3);
+        else CHECK(sscanf(line, "%li %f %f %f", (long *)&a, &x, &z, &r) == 4);
+        C3StoryActor *who = partner ? c3_field_story_person(&scene->story, 0, 101) : c3_field_story_actor(&scene->story, (uint32_t)a);
+        if (!who || !who->visible) { snprintf(error, sizeof error, "%s is not shown", partner ? "the partner" : "the person"); return 0; }
+        float px = who->pose.position[0] / scene->map.scale, pz = who->pose.position[2] / scene->map.scale;
+        fprintf(report, "route_person floor=%03lx person=%s%lu x=%.1f z=%.1f\n", (unsigned long)scene->floor,
+                partner ? "partner/" : "", partner ? 101ul : a, px, pz);
+        if (((px - x) * (px - x) + (pz - z) * (pz - z) > r * r) != far) {
+            snprintf(error, sizeof error, "%s at %.1f,%.1f is %s %.1f of %.1f,%.1f", partner ? "partner" : "person", px, pz,
+                     far ? "within" : "not within", r, x, z);
             return 0;
         }
         return 1;

@@ -129,6 +129,27 @@ packs of the same floors. Commands: `tools/prepare_story.py` (and
   entrance 0. 4F's stairs lead to 3F's elevator room (entrance 3, with the
   up-ramp), its elevator to 1F's elevator room, and 1F function 12 (door row
   164) lets Wes out into the hall. Route: `tests/routes/pyrite-elevator.route`.
+- The Cipher hideout freight elevator (1F row 139, surface 13 <-> The Under
+  0x2F row 141, surface 10) took the fallback on the console
+  (`story_lift_fallback row=141 step_out=spawn`, part_bone=0): the SD door
+  tables came from `tools/prepare_sd_doors.sh`, which passed no floor
+  manifests, and their door models from the warp tour, whose packs do not keep
+  the cabin part (f019_obj2 2 bones, f02f_obj7 2 bones). `prepare_floor.py`
+  also derived elevator parts only for surveyed floors, never for the reviewed
+  Under profile. It now keeps a reviewed floor's elevator part too, and
+  `C3_FLOOR_MANIFESTS` passes the manifests to `prepare_sd_doors.sh`. With
+  f019.c3d/f02f.c3d (part bone 2) and f019_obj2/f02f_obj7 the party walks in
+  to the part (146.8, -38.7), rides, and steps out on 0x2F at (194.5, -59.4),
+  Rui at (194.5, -69.4); back on 1F at (146.8, -8.7) / (146.8, -18.7).
+  The route harness now loads elevator cabin packs and can attach Rui
+  (`partner`). Kai (person 2, 143, -4, facing +z) guards it: his loop
+  (function 16) is a sight trainer (a9, then b1 walks him up to Wes), and
+  no original script moves, hides or turns him after his battle (function 6
+  only sets 0xB41; function 2 handles persons 0/1 and the lock). Spotted from
+  in front, he leaves his post; talked to from the side, he stays, and the
+  lock is then reached past his east side, as in the original (same cylinder,
+  radius 4, height 17; same lock reach). Route:
+  `tests/routes/pyrite-under-elevator.route`.
 - Surveyed floors have no reviewed `door_objects`, so their door tables named
   no model: every Pyrite door was invisible while its CCD object still
   blocked. In Duking's house the closed bookshelf was an invisible wall in

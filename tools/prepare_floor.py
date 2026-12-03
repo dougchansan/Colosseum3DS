@@ -488,6 +488,21 @@ def prepare_field_only(disc, output, parser, floor):
             "sha256": hashlib.sha256(field).hexdigest(), "scene_cameras": len(scene.cameras)}
 
 
+def elevator_parts(rows, objects):
+    """Object model -> part index of the floor's elevator rows (door type 2).
+
+    floorEventCtrlElevator / fn_801C8E14 move the party to
+    GSmodelGetPart(model, partIndex) of the row: that part is kept as the
+    object pack's last sampled bone and prepare_story.py --floor-manifest
+    records it in the C3D row. A model two elevator rows use with different
+    parts (Subway B2 rows 142/143) can keep only one, so it keeps none."""
+    lifts = {}
+    for row in rows:
+        if row["door_type"] == 2 and row["index"] in objects:
+            lifts.setdefault(objects[row["index"]], set()).add(row["part_index"])
+    return {model: next(iter(parts)) for model, parts in lifts.items() if len(parts) == 1}
+
+
 def prepare(disc, output, parser, floor="phenac"):
     from prepare_field_geometry import import_parser
     profile = FLOORS[floor]
@@ -500,18 +515,15 @@ def prepare(disc, output, parser, floor="phenac"):
     archive = admit_floor(disc, profile)
     commons = {name: admit_archive(disc / "files" / name)
                for name in ("field_common.fsys", "common.fsys")}
-    if profile.get("auto"):
-        # The models prepare_story.py names in the floor's door table.
+    if profile.get("auto") or profile.get("door_objects"):
+        # The models prepare_story.py names in the floor's door table: a
+        # surveyed floor's from the table, a reviewed floor's (the Under's
+        # f02f freight elevator, row 141) from its door_objects.
         from prepare_story import door_objects, extract_doors
         rel = member(commons["common.fsys"], common_rel(commons["common.fsys"]))
         rows = extract_doors(rel, {profile["floor"]})
         objects = door_objects(profile, rows)
-        # floorEventCtrlElevator moves the party to GSmodelGetPart(model,
-        # partIndex) of an elevator row (door type 2): that part is kept as
-        # the object pack's last sampled bone (prepare_story.py records it).
-        parts = {objects[row["index"]]: row["part_index"] for row in rows
-                 if row["door_type"] == 2 and row["index"] in objects}
-        profile = dict(profile, door_objects=objects, elevator_parts=parts)
+        profile = dict(profile, door_objects=objects, elevator_parts=elevator_parts(rows, objects))
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".floor-", dir=output.parent) as temporary:
         stage = Path(temporary) / "stage"

@@ -1,0 +1,48 @@
+# The Cipher hideout freight elevator (Pyrite Bldg 1F 0x19 row 139 <-> The
+# Under 0x2F row 141, native C5) for build/test_story_route, from a save in
+# the Pyrite police station before the jail (playtest test-save-police-39.gci,
+# 0xA76 set). The boot directory needs the door packs with the cabin part
+# (f019.c3d row 139 part bone 2, f02f.c3d row 141 part bone 2: prepare_story
+# --floor-manifest) and the cabin packs that keep it (prepare_floor
+# f019_obj2.c3t, f02f_obj7.c3t); without them the ride takes the entrance
+# fallback (story_lift_fallback) and the arrivals below fail. Rui rides too.
+partner
+# Jail (0x10): Reath gives the Elevator Key (item 0x1F5).
+floor 0x10 0 0x0f
+talk 6
+expect_item 0x1f5 1
+# Hideout 1F: Kai (person 2) guards the elevator at (143, -4) facing +z. His
+# own loop (function 16) is a sight trainer: peopleGazeHeroCheck (a9), then
+# he walks up to Wes (b1, 10 units) and battles (function 6, encounter 0x6B,
+# 0xB41). Nothing moves him back, so the way to the lock is open. Standing
+# in front of him (within 30, 15 degrees) is how the player meets him.
+floor 0x19 0 0x0f
+expect_person_near 2 143 -4 1
+at 147 20
+expect 0xb41 1
+expect_person_far 2 143 -4 10
+# The lock (inspect surface 10 on CCD object 12, function 17) is reached on
+# foot; the Elevator Key opens it (function 11: 0x437, door row 180 open,
+# object 12 off).
+walk 148 -9
+expect_near 148 -9 2.5
+use 0x1f5
+press 148 -9.5 180
+expect 0x437 1
+# Down: into the cabin (touch surface 13, common 05960006 row 139). C5 0x81
+# walks Wes to 5 behind the cabin part (146.8, -38.7) and Rui to 5 in front,
+# 0xA8 attaches them and plays the descent; 0x2F's arrival (05960007 row 141)
+# plays its travel clip with them attached, and 0x82 steps them out: Wes to
+# part z + 30, Rui to part z + 20 (part at 194.5, 26.1, -89.4).
+walk 147.5 -18
+touch 13
+expect_floor 0x2f
+expect_near 194.5 -59.4 1
+expect_partner_near 194.5 -69.4 1
+# Up again (touch surface 10, row 141 -> row 139): out 30 / 20 in front of
+# 1F's cabin part.
+walk 195 -72
+touch 10
+expect_floor 0x19
+expect_near 146.8 -8.7 1
+expect_partner_near 146.8 -18.7 1

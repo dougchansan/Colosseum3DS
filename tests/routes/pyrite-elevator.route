@@ -28,9 +28,12 @@ expect_near -22 -130 12
 walk -13 -130
 walk -10 -146
 # Down: the arrival must leave Wes in 1F's elevator room, not at entrance 0.
+# With the cabin pack that keeps part 1 (f019_obj0.c3t, row 138 bone 3) the
+# party rides it and Wes steps out 30 in front of the part (fn_801C8E14
+# mode 0x82: part z + 5, walked to + 25); without it he stands at entrance 1.
 touch 9
 expect_floor 0x19
-expect_near 3 -51 12
+expect_near 3.4 -34.8 2
 # Up again: 3F's elevator room, then the ramp to 4F.
 touch 4
 expect_floor 0x1b

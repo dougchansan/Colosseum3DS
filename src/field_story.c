@@ -696,6 +696,8 @@ static int lift_step(Impl *s,RunTask *t,float seconds,char *error)
          * behind its doors: the spline's own joint offset is not applied,
          * as in HSD) takes the entrance fallback below. */
         int part=lift_part(s,s->lift.pos,at);
+        if(part)log_line(s,"story_lift_part row=%lu x=%.2f y=%.2f z=%.2f",(unsigned long)row->index,
+                         (double)(at[0]/sc),(double)(at[1]/sc),(double)(at[2]/sc));
         if(part&&!(s->lift.cmd&1)){float out[3]={at[0],at[1],at[2]+30*sc},ground;part=c3_field_ground(s->map,out,&ground);}
         if(part){
             if(s->lift.cmd&1){
@@ -734,7 +736,9 @@ static int lift_step(Impl *s,RunTask *t,float seconds,char *error)
         lift_play(s,s->lift.pos,row->close_anim);s->lift.stage=5;continue;
     case 5:
         if(door->model&&door->playing)return 1;
-        log_line(s,"story_lift_done row=%lu cmd=%lx",(unsigned long)row->index,(unsigned long)s->lift.cmd);
+        log_line(s,"story_lift_done row=%lu cmd=%lx hero=%.1f,%.1f partner=%.1f,%.1f",(unsigned long)row->index,
+                 (unsigned long)s->lift.cmd,(double)(pose(s,hero)->position[0]/sc),(double)(pose(s,hero)->position[2]/sc),
+                 partner?(double)(pose(s,partner)->position[0]/sc):0.0,partner?(double)(pose(s,partner)->position[2]/sc):0.0);
         return resume(s,t,s->lift.value,error);
     default:return fail(error,"Invalid elevator step");
     }
