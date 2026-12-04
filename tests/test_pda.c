@@ -268,7 +268,12 @@ int main(int argc,char **argv)
              menu.move_cursor=0;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0x164);
              menu.move_cursor=1;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==45);
              menu.move_cursor=2;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);
-             menu.move_cursor=3;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);menu.move_cursor=0;}
+             menu.move_cursor=3;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);menu.move_cursor=0;
+             /* The attack clip a move without an effect sequence plays (the
+              * battle's choice): physical type and power 1, special type 2,
+              * no power 2, no row 2, no move 0. */
+             CHECK(c3_ingame_move_role(&menu,0x164)==1&&c3_ingame_move_role(&menu,52)==2&&c3_ingame_move_role(&menu,44)==2);
+             CHECK(c3_ingame_move_role(&menu,45)==2&&c3_ingame_move_role(&menu,0)==0&&c3_ingame_move_role(NULL,45)==2);}
         }
         w32(shadow+0xdc,0xffffff9cu);   /* purified: -100 */
         CHECK(!c3_pda_heart(&state,shadow,&heart)&&c3_pda_shown_move(&state,shadow,0)==33&&c3_pda_shown_move(&state,shadow,2)==0);

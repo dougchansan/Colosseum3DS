@@ -66,13 +66,14 @@ static void put(const char *dir, const char *name, const void *data, size_t n)
     FILE *f = fopen(path, "wb"); CHECK(f && fwrite(data, 1, n, f) == n); fclose(f);
 }
 
-/* tests/test_title.c's C3T1 fixture: three vertices, one 3-frame looping
- * clip at 2 fps (the frames move one vertex up 4 units). */
-enum { VERTEX_OFFSET = 128, BATCH_OFFSET = 248, TEXTURE_OFFSET = 360, CLIP_OFFSET = 384, LIGHT_OFFSET = 400,
-       FRAME_OFFSET = 464, FRAME_BYTES = 144, PIXEL_OFFSET = 896, FILE_BYTES = 1152 };
+/* tests/test_title.c's C3T1 fixture with its 3 frames at 2 fps split into
+ * two clips: idle (frames 0-1, looping; frame 1 moves one vertex up 4
+ * units) and attack (frame 2, once: 0.5 s). */
+enum { VERTEX_OFFSET = 128, BATCH_OFFSET = 248, TEXTURE_OFFSET = 360, CLIP_OFFSET = 384, LIGHT_OFFSET = 416,
+       FRAME_OFFSET = 480, FRAME_BYTES = 144, PIXEL_OFFSET = 912, FILE_BYTES = 1168 };
 static void model(uint8_t *p)
 {
-    const uint32_t counts[] = {1, 3, 1, 1, 1, 3, 1};
+    const uint32_t counts[] = {1, 3, 1, 1, 2, 3, 1};
     const uint32_t offsets[] = {VERTEX_OFFSET, BATCH_OFFSET, TEXTURE_OFFSET, CLIP_OFFSET, LIGHT_OFFSET, FRAME_OFFSET, PIXEL_OFFSET};
     memset(p, 0, FILE_BYTES);
     memcpy(p, "C3T1", 4); w32(p + 4, 1); w32(p + 8, FILE_BYTES);
@@ -90,7 +91,8 @@ static void model(uint8_t *p)
     w32(p + BATCH_OFFSET + 88, 7); w32(p + BATCH_OFFSET + 92, 7); w32(p + BATCH_OFFSET + 100, 3);
     w32(p + TEXTURE_OFFSET, 8); w32(p + TEXTURE_OFFSET + 4, 8); w32(p + TEXTURE_OFFSET + 8, PIXEL_OFFSET);
     w32(p + TEXTURE_OFFSET + 12, 256); w32(p + TEXTURE_OFFSET + 20, 1);
-    w32(p + CLIP_OFFSET + 4, 3); w32(p + CLIP_OFFSET + 8, 1);
+    w32(p + CLIP_OFFSET + 4, 2); w32(p + CLIP_OFFSET + 8, 1);
+    w32(p + CLIP_OFFSET + 16, 2); w32(p + CLIP_OFFSET + 20, 1);
     w32(p + LIGHT_OFFSET, 4);
     for (unsigned i = 0; i < 3; ++i) wf(p + LIGHT_OFFSET + 8 + i * 4u, 1);
     wf(p + LIGHT_OFFSET + 48, 1); wf(p + LIGHT_OFFSET + 52, 1);
@@ -105,8 +107,8 @@ static void model(uint8_t *p)
     memset(p + PIXEL_OFFSET, 255, 256);
 }
 
-/* C3BN v1: species 1 -> pkx001.c3t (entries 0 idle, 1 and 2 attacks on its
- * only clip), species 2 has no model; one empty trainer and floor row. */
+/* C3BN v1: species 1 -> pkx001.c3t (entry 0 idle on clip 0, entries 1 and 2
+ * attacks on clip 1), species 2 has no model; one empty trainer and floor row. */
 static void index_file(const char *dir)
 {
     enum { SPECIES = 3, TRAINERS = 1, FLOORS = 1, MODELS = 1 };
@@ -118,7 +120,7 @@ static void index_file(const char *dir)
     w16(b + tr, 0xFFFF); w16(b + sp + 2, 0);
     memcpy(b + md, "pkx001.c3t", 10);
     for (unsigned e = 0; e < 17; ++e) w32(b + md + 48 + 4 * e, 0xFFFFFFFFu);
-    w32(b + md + 48, 0); w32(b + md + 48 + 4, 0); w32(b + md + 48 + 8, 0);
+    w32(b + md + 48, 0); w32(b + md + 48 + 4, 1); w32(b + md + 48 + 8, 1);
     w32(b + md + 116, 0); wf(b + md + 120, 1.f);
     put(dir, "index.c3n", b, sizeof b);
 }
@@ -186,7 +188,7 @@ static void synthetic(void)
 
     /* A move with an attack root plays, with its effect model loaded. */
     int before = inits;
-    CHECK(c3_battle_general_stage_viewer_move(s, 33, dir, error, sizeof error) == 1);
+    CHECK(c3_battle_general_stage_viewer_move(s, 33, 1, dir, error, sizeof error) == 1);
     CHECK(inits == before + 1 && live && s->count == 2 && last_count == 2 && s->viewer_kind == 1 && !strcmp(s->viewer_name, "wx_a.c3w"));
     CHECK(c3_battle_general_stage_viewer_playing(s) && s->viewer_loops == 1);
     CHECK(step_ms(s, 300) && c3_battle_general_stage_viewer_playing(s));
@@ -197,20 +199,31 @@ static void synthetic(void)
     CHECK(s->transforms[0][0] < 0);
 
     /* Another move: the first one's model and sequence go, its special root plays. */
-    CHECK(c3_battle_general_stage_viewer_move(s, 45, dir, error, sizeof error) == 1);
+    CHECK(c3_battle_general_stage_viewer_move(s, 45, 2, dir, error, sizeof error) == 1);
     CHECK(s->count == 1 && last_count == 1 && sequences(s) == 1 && s->viewer_kind == 3 && s->viewer_loops == 1);
     CHECK(step_ms(s, 2000) && s->viewer_loops >= 2);
 
-    /* No sequence for the move, and no move: idle, nothing loaded, no replay. */
-    CHECK(c3_battle_general_stage_viewer_move(s, 10, dir, error, sizeof error) == 0);
+    /* No sequence for the move: the battle plays only its attack clip
+     * (Shadow Rush before its rows were indexed), so the viewer loops that. */
+    CHECK(c3_battle_general_stage_viewer_move(s, 10, 1, dir, error, sizeof error) == 1);
+    CHECK(s->viewer_move == 10 && !s->viewer_name[0] && s->count == 1 && sequences(s) == 0 && s->viewer_loops == 1);
+    CHECK(s->clips[0] == s->roles[0][1] && s->clips[0] != s->roles[0][0] && c3_battle_general_stage_viewer_playing(s));
+    CHECK(step_ms(s, 300) && c3_battle_general_stage_viewer_playing(s));
+    CHECK(step_ms(s, 300) && !c3_battle_general_stage_viewer_playing(s) && s->clips[0] == s->roles[0][0]); /* 1 frame at 2 fps */
+    CHECK(step_ms(s, 1100) && s->viewer_loops == 2 && s->clips[0] == s->roles[0][1]);
+    /* Without a role (or without a sequence and a clip), and with no move: idle, no replay. */
+    CHECK(c3_battle_general_stage_viewer_move(s, 10, 0, dir, error, sizeof error) == 0);
     CHECK(!s->viewer_move && s->count == 1 && sequences(s) == 0 && !c3_battle_general_stage_viewer_playing(s));
     CHECK(step_ms(s, 3000) && s->viewer_loops == 0 && s->clips[0] == s->roles[0][0]);
-    CHECK(c3_battle_general_stage_viewer_move(s, 0, dir, error, sizeof error) == 0 && !s->viewer_move);
-    CHECK(c3_battle_general_stage_viewer_move(s, 33, dir, error, sizeof error) == 1 && s->count == 2);
+    CHECK(c3_battle_general_stage_viewer_move(s, 0, 1, dir, error, sizeof error) == 0 && !s->viewer_move && s->clips[0] == s->roles[0][0]);
+    CHECK(c3_battle_general_stage_viewer_move(s, 33, 1, dir, error, sizeof error) == 1 && s->count == 2);
+    /* A clip move after a sequence move: the sequence's model goes too. */
+    CHECK(c3_battle_general_stage_viewer_move(s, 10, 2, dir, error, sizeof error) == 1 && s->count == 1 && s->clips[0] == s->roles[0][2]);
+    CHECK(c3_battle_general_stage_viewer_move(s, 33, 1, dir, error, sizeof error) == 1 && s->count == 2);
 
     /* GPU busy: the move change and the close both wait. */
     busy = 1;
-    CHECK(c3_battle_general_stage_viewer_move(s, 45, dir, error, sizeof error) == -1 && live);
+    CHECK(c3_battle_general_stage_viewer_move(s, 45, 2, dir, error, sizeof error) == -1 && live);
     CHECK(!c3_battle_general_stage_free_viewer(&s) && s);
     busy = 0;
     CHECK(c3_battle_general_stage_free_viewer(&s) && !s && !live && inits == shutdowns);
@@ -218,9 +231,11 @@ static void synthetic(void)
 
     /* A species without a battle pack: nothing opens. */
     CHECK(!c3_battle_general_stage_open_viewer(&s, dir, 2, NULL, error, sizeof error) && !s && !live && error[0]);
-    /* Without wzx.c3n the viewer only idles. */
+    /* Without wzx.c3n every move plays its attack clip, as the battle does;
+     * with no role it idles. */
     CHECK(c3_battle_general_stage_open_viewer(&s, bare, 1, NULL, error, sizeof error) && s && !s->wzx);
-    CHECK(c3_battle_general_stage_viewer_move(s, 33, bare, error, sizeof error) == 0 && !s->viewer_move && step_ms(s, 500));
+    CHECK(c3_battle_general_stage_viewer_move(s, 33, 1, bare, error, sizeof error) == 1 && s->viewer_move == 33 && step_ms(s, 500));
+    CHECK(c3_battle_general_stage_viewer_move(s, 33, 0, bare, error, sizeof error) == 0 && !s->viewer_move && step_ms(s, 500));
     CHECK(c3_battle_general_stage_free_viewer(&s) && !live && inits == shutdowns);
 
     char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", base); CHECK(system(cmd) == 0);
@@ -228,23 +243,31 @@ static void synthetic(void)
 }
 
 /* PRIVATE: a real species and real moves (argv: battle3d dir, species,
- * moves...). Defaults: Espeon (196) with Confusion, Psychic, Quick Attack. */
+ * moves...; a move written role:move picks the clip role, default 1).
+ * Defaults: Espeon (196) with Confusion, Psychic, Quick Attack. */
 static void prepared(int argc, char **argv)
 {
     unsigned species = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 196;
-    unsigned moves[8] = {93, 94, 98}, count = 3;
-    if (argc > 3) { count = 0; for (int i = 3; i < argc && count < 8; ++i) moves[count++] = (unsigned)strtoul(argv[i], NULL, 0); }
+    unsigned moves[8] = {93, 94, 98}, roles[8] = {2, 2, 1}, count = 3;
+    if (argc > 3) {
+        count = 0;
+        for (int i = 3; i < argc && count < 8; ++i) {
+            const char *a = argv[i], *colon = strchr(a, ':');
+            roles[count] = colon ? (unsigned)strtoul(a, NULL, 0) : 1;
+            moves[count++] = (unsigned)strtoul(colon ? colon + 1 : a, NULL, 0);
+        }
+    }
     FILE *trace = getenv("C3_VIEWER_TRACE") ? stderr : NULL;
     C3BattleGeneralStage *s = NULL;
     CHECK(c3_battle_general_stage_open_viewer(&s, argv[1], (uint16_t)species, trace, error, sizeof error));
     for (unsigned i = 0; i < count; ++i) {
-        int played = c3_battle_general_stage_viewer_move(s, (uint16_t)moves[i], argv[1], error, sizeof error);
+        int played = c3_battle_general_stage_viewer_move(s, (uint16_t)moves[i], roles[i], argv[1], error, sizeof error);
         CHECK(played >= 0);
         unsigned ms = 0, peak = s->count;
         while (played && c3_battle_general_stage_viewer_playing(s) && ms < 20000) { CHECK(step_ms(s, 50)); ms += 50; if (s->count > peak) peak = s->count; }
         unsigned long started, skipped; unsigned banks; c3_battle_general_stage_wzx_stats(s, NULL, &banks, &started, &skipped);
         printf("battle-viewer: species %u move %u played=%d %s kind=%u ms=%u models=%u banks=%u started=%lu skipped=%lu\n", species, moves[i], played,
-               played ? s->viewer_name : "-", s->viewer_kind, ms, peak, banks, started, skipped);
+               !played ? "-" : s->viewer_name[0] ? s->viewer_name : "attack-clip", s->viewer_kind, ms, peak, banks, started, skipped);
         CHECK(!played || ms < 20000);
     }
     CHECK(c3_battle_general_stage_free_viewer(&s) && !live && inits == shutdowns);

@@ -76,6 +76,14 @@ def fixture():
     d[1] = 25
     struct.pack_into(">I", d, 32, 130)
     entries[10, 44] = d
+    # Move rows type +2, power +22 (the move viewer's attack clip choice):
+    # Shadow Rush (0x164) type 0 power 90 as the original; a type-10 move.
+    for key, kind, power in ((0x164, 0, 90), (52, 10, 40)):
+        d = bytearray(56)
+        d[1], d[2] = 5, kind
+        struct.pack_into(">h", d, 22, power)
+        struct.pack_into(">I", d, 32, 130)
+        entries[10, key] = d
     entries[9, 0] = b"".join(struct.pack(">I", n**3) for _ in range(6) for n in range(101))
     entries[6, 127] = struct.pack("<II", 8, 8) + bytes((20, 100, 40, 255)) * 64
     # Menu faces: UMBREON's species record names face 5 (shiny 6); Unown's

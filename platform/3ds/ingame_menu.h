@@ -109,4 +109,8 @@ int c3_ingame_model_wanted(const C3IngameMenu *menu,const C3GameState *state,
  * move (c3_pda_shown_move), or 0 for an empty row or a Shadow Pokemon's
  * hidden "????" move: the model stays idle. */
 int c3_ingame_move_preview(const C3IngameMenu *menu,const C3GameState *state,uint16_t *move);
+/* The battle's attack clip for a move with no effect sequence
+ * (c3_general_view_move_role, from the P*DA move row): 1 physical,
+ * 2 special or status, 2 without a row, 0 for move 0. */
+unsigned c3_ingame_move_role(const C3IngameMenu *menu,uint16_t move);
 #endif

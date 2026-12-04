@@ -214,6 +214,16 @@ int c3_ingame_move_preview(const C3IngameMenu *m,const C3GameState *state,uint16
     *move=id==C3_SHADOW_HIDDEN_MOVE?0:id;
     return 1;
 }
+unsigned c3_ingame_move_role(const C3IngameMenu *m,uint16_t move)
+{
+    /* The move row (P*DA entry 10, the battle pack's move rows): type +2,
+     * power BE16 +22; c3_general_view_move_role's choice. */
+    size_t n=0;const uint8_t *d=m&&move?c3_pda_entry(&m->assets,10,move,&n):NULL;
+    if(!move)return 0;
+    if(!d||n<24)return 2;
+    int16_t power=(int16_t)c3_pda_be16(d+22);
+    return power<=0?2u:d[2]<9?1u:2u;
+}
 /* A key item's USE runs its field function fn_80021A9C: the item must be
  * in the list the field registered (native 11) when the menu opened; then
  * the menu closes and the field runs its script. Otherwise the original

@@ -85,7 +85,7 @@ typedef struct {
     /* Move viewer (WazaViewer, wazaViewer.c): one Pokemon at its attacker
      * seat, no arena or trainers, playing one move's effect sequence on a
      * loop; viewer_move 0 leaves it idle. */
-    uint8_t viewer, viewer_kind;
+    uint8_t viewer, viewer_kind, viewer_role; /* role: the attack clip of a move with no sequence */
     uint16_t viewer_move;
     char viewer_name[48];
     uint32_t viewer_gap_ms, viewer_loops;
@@ -144,12 +144,14 @@ int c3_battle_general_stage_open_viewer(C3BattleGeneralStage **out, const char *
 bool c3_battle_general_stage_free_viewer(C3BattleGeneralStage **);
 /* Play `move` (its attack sequence for this Pokemon's PKX, else its
  * special root, as the battle chooses) and replay it after a pause until
- * another move is set. The previous move's sequences, effect models and
- * particle banks are released first; the renderer restarts over the rest.
- * The caller drains the GPU first. 1 playing, 0 idle (move 0, no sequence
- * for it, or no WZX layer), -1 error. */
-int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *, uint16_t move, const char *root, char *, size_t);
-/* Whether a move's sequence is running now (not between loops). */
+ * another move is set. A move with no sequence plays its attack clip
+ * instead, as the battle does: `role` 1 physical (PKX entry 2), 2 special
+ * (entry 1), 0 none (c3_general_view_move_role). The previous move's
+ * sequences, effect models and particle banks are released first; the
+ * renderer restarts over the rest. The caller drains the GPU first.
+ * 1 playing, 0 idle (move 0, or neither a sequence nor a clip), -1 error. */
+int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *, uint16_t move, unsigned role, const char *root, char *, size_t);
+/* Whether a move is playing now (its sequence or clip, not between loops). */
 int c3_battle_general_stage_viewer_playing(const C3BattleGeneralStage *);
 /* The WZX layer's loaded sequences and particle banks, and the nodes its
  * finished runs started and skipped (all 0 without the layer). */

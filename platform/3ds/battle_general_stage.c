@@ -482,6 +482,16 @@ static void viewer_seat(C3BattleGeneralStage *s)
 static int viewer_begin(C3BattleGeneralStage *s)
 {
     viewer_seat(s);s->viewer_gap_ms=0;
+    if(!s->viewer_name[0]){
+        /* No effect sequence: the battle plays only the attack clip
+         * (the MOVE event's start_clip, role by the move). */
+        int m=model_for_slot(s,0);
+        if(m<0||s->viewer_role<1||s->viewer_role>2||s->roles[m][s->viewer_role]==C3_BATTLE3D_NO_CLIP)return 0;
+        s->clips[m]=s->roles[m][s->viewer_role];s->clocks[m]=0;s->hold[m]=0;
+        ++s->viewer_loops;
+        if(s->trace){fprintf(s->trace,"viewer_move_begin move=%u clip_role=%u loop=%lu\n",s->viewer_move,s->viewer_role,(unsigned long)s->viewer_loops);fflush(s->trace);}
+        return 1;
+    }
     WzxRun *r=wzx_begin_id(s,s->viewer_name,s->viewer_kind,0,2,s->viewer_move);
     if(!r)return 0;
     ++s->viewer_loops;
@@ -582,14 +592,14 @@ bool c3_battle_general_stage_free_viewer(C3BattleGeneralStage **out)
     if(!c3_battle_general_stage_close(*out))return false;
     free(*out);*out=NULL;return true;
 }
-int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,const char *root,char *error,size_t cap)
+int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,unsigned role,const char *root,char *error,size_t cap)
 {
     if(!s||!s->viewer||!root){fail(error,cap,"Invalid move viewer.");return -1;}
     if(s->initialized){if(!c3_stage_renderer_try_shutdown()){fail(error,cap,"Renderer busy during move change.");return -1;}s->initialized=0;}
     wzx_release_batch(s);
     if(s->wzx){c3_wzx_camera_end(&s->wzx->camera);s->wzx->sequence_camera=0;s->wzx->camera.idle_disabled=1;s->camera=s->wzx->home;}
     viewer_seat(s);
-    s->viewer_move=0;s->viewer_name[0]=0;s->viewer_kind=0;s->viewer_gap_ms=0;s->viewer_loops=0;
+    s->viewer_move=0;s->viewer_name[0]=0;s->viewer_kind=0;s->viewer_role=0;s->viewer_gap_ms=0;s->viewer_loops=0;
     const char *name=NULL;unsigned kind=1;WzxSequence *q=NULL;
     if(move&&s->wzx){
         uint16_t pkx=(uint16_t)slot_pkx(s,0);
@@ -600,7 +610,16 @@ int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,co
     for(uint32_t i=0;i<s->count;++i)s->sampled[i]=0;
     if(!renderer_start(s,error,cap))return -1;
     if(!q){
-        if(s->trace){fprintf(s->trace,"viewer_move_idle move=%u reason=%s\n",move,!move?"none":!s->wzx?"no_wzx":!name?"no_sequence":"pack");fflush(s->trace);}
+        const char *why=!move?"none":!s->wzx?"no_wzx":!name?"no_sequence":"pack";
+        if(move&&role>=1&&role<=2){
+            s->viewer_move=move;s->viewer_role=(uint8_t)role;
+            if(viewer_begin(s)){
+                if(s->trace){fprintf(s->trace,"viewer_move_clip move=%u role=%u reason=%s\n",move,role,why);fflush(s->trace);}
+                return 1;
+            }
+            s->viewer_move=0;s->viewer_role=0;
+        }
+        if(s->trace){fprintf(s->trace,"viewer_move_idle move=%u reason=%s\n",move,why);fflush(s->trace);}
         return 0;
     }
     snprintf(s->viewer_name,sizeof s->viewer_name,"%s",q->name);s->viewer_kind=(uint8_t)kind;s->viewer_move=move;
@@ -609,7 +628,10 @@ int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,co
 }
 int c3_battle_general_stage_viewer_playing(const C3BattleGeneralStage *s)
 {
-    return s&&s->viewer&&s->viewer_move&&wzx_running(s,0);
+    if(!s||!s->viewer||!s->viewer_move)return 0;
+    if(s->viewer_name[0])return wzx_running(s,0);
+    int m=model_for_slot(s,0);
+    return m>=0&&s->clips[m]!=s->roles[m][0];
 }
 void c3_battle_general_stage_wzx_stats(const C3BattleGeneralStage *s,unsigned *sequences,unsigned *banks,
                                        unsigned long *started,unsigned long *skipped)

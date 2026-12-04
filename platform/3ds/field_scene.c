@@ -2009,7 +2009,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                     if(move_stage&&move_shown!=shown_move){
                         char preview_error[192];
                         if(c3_render_recover(trace,"pda-move-change",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
-                        int played=c3_battle_general_stage_viewer_move(move_stage,shown_move,C3_BATTLE3D_ROOT,preview_error,sizeof preview_error);
+                        int played=c3_battle_general_stage_viewer_move(move_stage,shown_move,c3_ingame_move_role(ingame,shown_move),C3_BATTLE3D_ROOT,preview_error,sizeof preview_error);
                         if(played<0){
                             if(!c3_battle_general_stage_free_viewer(&move_stage)){snprintf(error,capacity,"Move viewer renderer still owns its model.");result=-1;break;}
                             ingame->preview=0;move_species=0;need_field=1;
