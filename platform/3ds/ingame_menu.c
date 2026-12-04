@@ -668,15 +668,13 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             if(i==m->selection){c3_ui_rect(ui,31,y,258,19,0x30494bu);c3_ui_rect(ui,31,y,2,19,C3_UI_GOLD);}
             image(m,ui,C3_PDA_FACE_IMAGE+c3_pda_face_key(&m->assets,p),35,y-1,21,21);
             int w=c3_ui_text_right(ui,283,y,120,value,C3_UI_WHITE);c3_ui_text(ui,60,y,283-60-(w?w+10:0),1,label,C3_UI_WHITE);
+            /* Every row shows an HP bar and an EXP bar. A Shadow Pokemon
+             * (where menuSub has its heart gauge) shows the EXP it will
+             * have once purified. */
             uint32_t progress,range;C3PdaHeart heart;
-            if(c3_pda_heart(state,p,&heart)){
-                /* A Shadow Pokemon shows an HP bar where menuSub has its heart
-                 * gauge, and beside it the EXP it will have once purified. */
-                c3_ui_text(ui,60,y+10,42,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,103,y+16,78,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
-                if(c3_pda_shadow_experience(&m->assets,p,&progress,&range)){c3_ui_text(ui,187,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,212,y+17,71,progress,range);}
-            }else if(c3_pda_experience(&m->assets,p,&progress,&range)){
-                c3_ui_text(ui,60,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,88,y+17,195,progress,range);
-            }
+            int exp=c3_pda_heart(state,p,&heart)?c3_pda_shadow_experience(&m->assets,p,&progress,&range):c3_pda_experience(&m->assets,p,&progress,&range);
+            c3_ui_text(ui,60,y+10,42,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,103,y+16,78,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
+            if(exp){c3_ui_text(ui,187,y+10,24,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,212,y+17,71,progress,range);}
         }footer(ui,"A: summary   X: actions   B: back");break;
     case C3_GAME_ITEMS:{
         header(m,ui,pockets[m->pocket],"L / R: change pocket");unsigned first=m->selection/6u*6u;
@@ -707,11 +705,9 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             C3PdaHeart heart;int shadow=c3_pda_heart(state,p,&heart);
             if(shadow)strncat(m->text,heart.state==2?"\nSHADOW POKEMON  (HYPER MODE)":"\nSHADOW POKEMON",sizeof m->text-strlen(m->text)-1u);
             body(m,ui,m->text);
-            uint32_t progress,range;if(c3_pda_experience(&m->assets,p,&progress,&range)){
-                c3_ui_text(ui,36,185,32,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,71,192,212,progress,range);
-            }else if(shadow){
-                c3_ui_text(ui,36,184,46,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,85,190,198,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
-            }
+            uint32_t progress,range;int exp=shadow?c3_pda_shadow_experience(&m->assets,p,&progress,&range):c3_pda_experience(&m->assets,p,&progress,&range);
+            c3_ui_text(ui,36,184,24,1,"HP",C3_UI_WHITE);c3_ui_hp_bar(ui,62,190,98,c3_pda_be16(p+0x8a),c3_pda_be16(p+0x8c));
+            if(exp){c3_ui_text(ui,168,184,32,1,"EXP",C3_UI_GOLD);c3_ui_experience(ui,201,191,82,progress,range);}
         }else if(m->tab==1){
             const char *labels[]={"HP","ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED"};
             for(unsigned i=0;i<6;++i){snprintf(value,sizeof value,"%u",c3_pda_be16(p+0x8c+i*2));c3_ui_row_value(ui,63+(int)i*24,labels[i],value,0,0);}
