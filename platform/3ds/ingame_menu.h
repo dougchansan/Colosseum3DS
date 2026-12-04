@@ -28,6 +28,9 @@ typedef struct {
      * one after Y (model_request, cleared by any page change). preview is
      * set by the owner of the model while one is drawn. */
     unsigned model_request,model_hidden;
+    /* MOVES tab cursor (0..3): the row whose battle animation the top
+     * screen plays (WazaViewer-style move preview). */
+    unsigned move_cursor;
     unsigned idle; /* hub shown as the field bottom screen: no cursor */
     unsigned mail_alert; /* new-mail envelope visible this frame (mail_alert.h), drawn on the hub */
     unsigned filter_types[2],filter_color,saved_filters[3];
@@ -101,4 +104,9 @@ int c3_ingame_preview_identity(const C3IngameMenu *menu,const C3GameState *state
  * model (a party summary unless hidden, a Memo/Snag entry after Y). */
 int c3_ingame_model_wanted(const C3IngameMenu *menu,const C3GameState *state,
                            uint16_t *species,uint32_t *personality,uint32_t *trainer);
+/* 1 when the wanted model is a party summary on its MOVES tab: the top
+ * screen then plays the move under the cursor. *move is that row's shown
+ * move (c3_pda_shown_move), or 0 for an empty row or a Shadow Pokemon's
+ * hidden "????" move: the model stays idle. */
+int c3_ingame_move_preview(const C3IngameMenu *menu,const C3GameState *state,uint16_t *move);
 #endif

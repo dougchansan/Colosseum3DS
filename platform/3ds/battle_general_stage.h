@@ -82,6 +82,13 @@ typedef struct {
     float cutin_timing[C3_BATTLE3D_ENTRIES][4];
     uint32_t cutin_entry_clip[C3_BATTLE3D_ENTRIES];
     C3BattlePreviewEvent cutin_event; /* its appearance event: the aura follows */
+    /* Move viewer (WazaViewer, wazaViewer.c): one Pokemon at its attacker
+     * seat, no arena or trainers, playing one move's effect sequence on a
+     * loop; viewer_move 0 leaves it idle. */
+    uint8_t viewer, viewer_kind;
+    uint16_t viewer_move;
+    char viewer_name[48];
+    uint32_t viewer_gap_ms, viewer_loops;
     char error[192];
     FILE *trace;
 } C3BattleGeneralStage;
@@ -118,4 +125,34 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *, uint32_t ms, char *, si
 int c3_battle_general_stage_draw(C3BattleGeneralStage *, C3TitleRenderStats *, char *, size_t);
 /* Poll until true before releasing storage (GPU work may be in flight). */
 int c3_battle_general_stage_close(C3BattleGeneralStage *);
+
+/* The move viewer (WazaViewer, wazaViewer.c fn_801D624C): `species` at the
+ * attacker's seat (-grid distance, turned +90 degrees), no arena, no
+ * trainers, no target, under the viewer's reset camera (mode 5 on the
+ * attacker: rotation 0, height 30 : distance 70, the default 30-degree
+ * lens; the distance here fits the model's idle loop, as the summary's
+ * own model is fitted). The WZX layer (wzx.c3n) is optional: without it
+ * the viewer only idles. Caller drains and closes its renderer first. */
+int c3_battle_general_stage_load_viewer(C3BattleGeneralStage *, const C3Battle3dIndex *, uint16_t species,
+                                        const char *root, FILE *, char *, size_t);
+/* Calloc + root/index.c3n + load_viewer. On failure *out stays NULL,
+ * unless the renderer could not be released: then *out is set and the
+ * caller retries c3_battle_general_stage_free_viewer. */
+int c3_battle_general_stage_open_viewer(C3BattleGeneralStage **out, const char *root, uint16_t species,
+                                        FILE *, char *, size_t);
+/* Close and free; false while the GPU still owns the models (retry). */
+bool c3_battle_general_stage_free_viewer(C3BattleGeneralStage **);
+/* Play `move` (its attack sequence for this Pokemon's PKX, else its
+ * special root, as the battle chooses) and replay it after a pause until
+ * another move is set. The previous move's sequences, effect models and
+ * particle banks are released first; the renderer restarts over the rest.
+ * The caller drains the GPU first. 1 playing, 0 idle (move 0, no sequence
+ * for it, or no WZX layer), -1 error. */
+int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *, uint16_t move, const char *root, char *, size_t);
+/* Whether a move's sequence is running now (not between loops). */
+int c3_battle_general_stage_viewer_playing(const C3BattleGeneralStage *);
+/* The WZX layer's loaded sequences and particle banks, and the nodes its
+ * finished runs started and skipped (all 0 without the layer). */
+void c3_battle_general_stage_wzx_stats(const C3BattleGeneralStage *, unsigned *sequences, unsigned *banks,
+                                       unsigned long *started, unsigned long *skipped);
 #endif

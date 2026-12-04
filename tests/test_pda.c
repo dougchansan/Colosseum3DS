@@ -62,7 +62,50 @@ static void runtime_events(const char *pack_path,const C3PdaAssets *assets)
     }
     tap(&menu,&state,C3_PAD_DOWN);CHECK(menu.selection==party-1u);
     tap(&menu,&state,C3_PAD_UP);CHECK(menu.selection==(party>1?party-2u:0u)&&menu.detail==menu.order[menu.selection]&&menu.tab==1);
+    {   /* MOVES tab (the WazaViewer preview): Up/Down move a cursor over the
+         * four rows, wrapping, and leave the party row alone; the top screen
+         * plays the shown move under it, an empty row idles (move 0). Other
+         * tabs, a hidden model and the party list want no move preview. */
+        unsigned at=menu.selection,detail=menu.detail;uint16_t move=99;uint8_t p[312];
+        CHECK(c3_game_state_pokemon(&state,detail,p));
+        CHECK(!c3_ingame_move_preview(&menu,&state,&move)&&move==0);
+        tap(&menu,&state,C3_PAD_R);CHECK(menu.tab==2&&menu.move_cursor==0);
+        CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==c3_pda_shown_move(&state,p,0));
+        for(unsigned i=1;i<=4;++i){menu.sound=0;tap(&menu,&state,C3_PAD_DOWN);
+            CHECK(menu.move_cursor==i%4u&&menu.selection==at&&menu.detail==detail&&menu.sound==C3_INGAME_SOUND_CURSOR);
+            CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==c3_pda_shown_move(&state,p,i%4u));}
+        tap(&menu,&state,C3_PAD_UP);CHECK(menu.move_cursor==3&&menu.selection==at);
+        /* An empty slot: the preview is still wanted, idle. */
+        uint8_t saved[312];memcpy(saved,p,sizeof saved);w16(p+0x78+3*4,0);
+        if(c3_game_state_set_pokemon(&state,detail,p)){
+            CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);
+            CHECK(c3_game_state_set_pokemon(&state,detail,saved));memcpy(p,saved,sizeof p);
+        }
+        /* The stylus picks a row (press chooses it, release does nothing more). */
+        CHECK(c3_ingame_hit(&menu,100,70+32+4)==1&&c3_ingame_hit(&menu,100,70+3*32+4)==3);
+        C3N3dsInput touch={0};touch.touch_pressed=touch.touch_held=1;touch.touch_x=100;touch.touch_y=70+2*32+4;
+        CHECK(c3_ingame_touch(&menu,&touch)==0&&menu.move_cursor==2&&menu.selection==at&&menu.page==C3_GAME_POKEMON);
+        touch.touch_pressed=touch.touch_held=0;touch.touch_released=1;
+        CHECK(c3_ingame_touch(&menu,&touch)==0&&menu.move_cursor==2&&menu.tab==2);
+        CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==c3_pda_shown_move(&state,p,2));
+        /* The bottom screen draws the MOVES page with the cursor row. */
+        {   static uint8_t moves_pixels[320u*240u*3u];C3BottomUi moves_ui;
+            c3_ui_begin(&moves_ui,moves_pixels,0,NULL,NULL);c3_ingame_draw_to(&menu,&state,&moves_ui);}
+        /* Hidden model: no preview; shown again: the same row. */
+        menu.preview=1;tap(&menu,&state,C3_PAD_Y);CHECK(menu.model_hidden&&!c3_ingame_move_preview(&menu,&state,&move)&&move==0);
+        menu.preview=0;tap(&menu,&state,C3_PAD_Y);CHECK(!menu.model_hidden&&c3_ingame_move_preview(&menu,&state,&move));
+        /* Another tab keeps the cursor but wants the plain model. */
+        tap(&menu,&state,C3_PAD_L);CHECK(menu.tab==1&&menu.move_cursor==2&&!c3_ingame_move_preview(&menu,&state,&move));
+        CHECK(c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+        tap(&menu,&state,C3_PAD_R);CHECK(menu.tab==2&&c3_ingame_move_preview(&menu,&state,&move));
+        CHECK(!c3_ingame_move_preview(NULL,&state,&move)&&!c3_ingame_move_preview(&menu,&state,NULL));
+        tap(&menu,&state,C3_PAD_L);
+    }
     tap(&menu,&state,C3_PAD_B);CHECK(menu.page==C3_GAME_PARTY&&!c3_ingame_model_wanted(&menu,&state,&species,&pid,&trainer));
+    {uint16_t move=99;CHECK(!c3_ingame_move_preview(&menu,&state,&move)&&move==0);}
+    /* Opening a summary from the list starts the cursor on the first move. */
+    menu.move_cursor=3;tap(&menu,&state,C3_PAD_A);CHECK(menu.page==C3_GAME_POKEMON&&menu.move_cursor==0);
+    tap(&menu,&state,C3_PAD_B);CHECK(menu.page==C3_GAME_PARTY);
     menu.page=C3_GAME_MAIL;
     C3IngameEvent event=tap(&menu,&state,C3_PAD_Y);CHECK(menu.page==C3_GAME_TONES&&event.kind==C3_INGAME_PLAY_TONE&&event.tone==0);
     event=tap(&menu,&state,C3_PAD_DOWN);CHECK(event.kind==C3_INGAME_PLAY_TONE&&event.tone==1);
@@ -219,6 +262,13 @@ int main(int argc,char **argv)
             static const C3IngamePage pages[]={C3_GAME_PARTY,C3_GAME_POKEMON,C3_GAME_POKEMON,C3_GAME_POKEMON};
             for(unsigned k=0;k<4;++k){menu.page=pages[k];menu.tab=k?k-1u:0;menu.selection=0;menu.detail=0;menu.count=1;menu.order[0]=0;
                 c3_ui_begin(&ui,pixels,0,NULL,NULL);c3_ingame_draw_to(&menu,&state,&ui);for(unsigned i=0;i<32;++i)CHECK(pixels[320u*240u*3u+i]==0xa5);}
+            /* Its MOVES rows under the cursor: Shadow Rush plays, a hidden
+             * "????" row idles like an empty one. */
+            {uint16_t move=0;menu.page=C3_GAME_POKEMON;menu.tab=2;menu.detail=0;menu.model_hidden=0;menu.active=1;
+             menu.move_cursor=0;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0x164);
+             menu.move_cursor=1;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==45);
+             menu.move_cursor=2;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);
+             menu.move_cursor=3;CHECK(c3_ingame_move_preview(&menu,&state,&move)&&move==0);menu.move_cursor=0;}
         }
         w32(shadow+0xdc,0xffffff9cu);   /* purified: -100 */
         CHECK(!c3_pda_heart(&state,shadow,&heart)&&c3_pda_shown_move(&state,shadow,0)==33&&c3_pda_shown_move(&state,shadow,2)==0);

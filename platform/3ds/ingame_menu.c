@@ -203,6 +203,17 @@ int c3_ingame_model_wanted(const C3IngameMenu *m,const C3GameState *state,
                (m->page==C3_GAME_MEMO_ENTRY||m->page==C3_GAME_SNAG_ENTRY)&&m->model_request;
     return wanted&&c3_ingame_preview_identity(m,state,species,pid,trainer);
 }
+int c3_ingame_move_preview(const C3IngameMenu *m,const C3GameState *state,uint16_t *move)
+{
+    uint16_t species;uint32_t pid,trainer;uint8_t p[312];
+    if(!move)return 0;
+    *move=0;
+    if(!m||m->page!=C3_GAME_POKEMON||m->tab!=2||!c3_ingame_model_wanted(m,state,&species,&pid,&trainer)||
+       !c3_game_state_pokemon(state,m->detail,p))return 0;
+    uint16_t id=c3_pda_shown_move(state,p,m->move_cursor<4?m->move_cursor:0);
+    *move=id==C3_SHADOW_HIDDEN_MOVE?0:id;
+    return 1;
+}
 /* A key item's USE runs its field function fn_80021A9C: the item must be
  * in the list the field registered (native 11) when the menu opened; then
  * the menu closes and the field runs its script. Otherwise the original
@@ -270,7 +281,7 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
             page(m,C3_GAME_MEMO_FILTER,0);
         }
         else if(accept&&m->count){
-            m->detail=m->order[m->selection];m->tab=0;
+            m->detail=m->order[m->selection];m->tab=0;m->move_cursor=0;
             if(m->page==C3_GAME_MAIL)return letter(m,state,m->selection);
             page(m,m->page==C3_GAME_PARTY?C3_GAME_POKEMON:m->page==C3_GAME_ITEMS?C3_GAME_ITEM:m->page==C3_GAME_MEMO?C3_GAME_MEMO_ENTRY:C3_GAME_SNAG_ENTRY,m->selection);
         }
@@ -308,6 +319,10 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
         if(back)open_list(m,state,C3_GAME_PARTY,m->selection);
         else if(pressed&(C3_PAD_L|C3_PAD_R)){m->tab=(m->tab+((pressed&C3_PAD_L)?2u:1u))%3u;m->pager=(C3UiPager){0};}
         else if(pressed&C3_PAD_X)inventory_start(m,1);
+        /* On the MOVES tab Up/Down move the cursor over the four rows
+         * (wrapping); the top screen plays the move under it. */
+        else if(m->tab==2&&(keys&(C3_PAD_UP|C3_PAD_DOWN))){
+            m->move_cursor=((m->move_cursor<4?m->move_cursor:0)+((keys&C3_PAD_UP)?3u:1u))%4u;m->sound=C3_INGAME_SOUND_CURSOR;}
         /* Up/Down step through the party on the same page, as the
          * original summary does; the top-screen model follows. */
         else if((keys&(C3_PAD_UP|C3_PAD_DOWN))&&m->count){unsigned before=m->selection;move(m,keys,m->count,1);
@@ -456,6 +471,9 @@ int c3_ingame_hit(const C3IngameMenu *m,int x,int y)
     case C3_GAME_TONES:return row_hit(x,y,65,24,first6,6,10);
     case C3_GAME_MEMO_FILTER:return row_hit(x,y,65,29,0,5,5);
     case C3_GAME_OPTIONS:return row_hit(x,y,72,37,0,3,3);
+    /* MOVES rows: 32 px pitch from 3 px above each row's text. */
+    case C3_GAME_POKEMON:if(m->tab==2&&!m->pager.more){int row=row_hit(x,y,70,32,0,4,4);if(row>=0)return row;}
+        return x>=16&&x<304&&y>=48&&y<219?C3_INGAME_HIT_PANEL:C3_INGAME_HIT_NONE;
     default:
         /* Detail pages: the message panel / picture, between header and footer. */
         return x>=16&&x<304&&y>=48&&y<219?C3_INGAME_HIT_PANEL:C3_INGAME_HIT_NONE;
@@ -470,6 +488,7 @@ static uint16_t touch_action(C3IngameMenu *m,int hit)
     if(hit==C3_INGAME_HIT_BACK)return C3_PAD_B;
     if(hit==C3_INGAME_HIT_PANEL)return m->page==C3_GAME_POKEMON&&!m->pager.more?C3_PAD_R:C3_PAD_A;
     if(hit<0)return 0;
+    if(m->page==C3_GAME_POKEMON)return 0; /* a MOVES row: the press already chose it */
     if((m->page==C3_GAME_OPTIONS&&hit<2)||(m->page==C3_GAME_MEMO_FILTER&&hit<3)){m->touch_keys|=C3_PAD_RIGHT;return 0;}
     if(m->page==C3_GAME_TONES&&!m->touch_was_selected)return C3_PAD_Y;
     return C3_PAD_A;
@@ -481,7 +500,10 @@ uint16_t c3_ingame_touch(C3IngameMenu *m,const C3N3dsInput *in)
     if(in->touch_pressed){
         int hit=c3_ingame_hit(m,in->touch_x,in->touch_y);
         m->touch_item=hit;m->touch_active=hit!=C3_INGAME_HIT_NONE;m->touch_was_selected=hit>=0&&(unsigned)hit==m->selection;
-        if(hit>=0&&(unsigned)hit!=m->selection){
+        /* A MOVES row moves the move cursor; m->selection stays the party row. */
+        if(m->page==C3_GAME_POKEMON&&hit>=0){
+            if((unsigned)hit!=m->move_cursor){m->move_cursor=(unsigned)hit;m->sound=C3_INGAME_SOUND_CURSOR;}
+        }else if(hit>=0&&(unsigned)hit!=m->selection){
             m->selection=(unsigned)hit;
             if(m->page==C3_GAME_HUB)m->hub_selection=m->selection;
             if(m->page==C3_GAME_PDA)m->pda_selection=m->selection;
@@ -720,8 +742,9 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             unsigned ups=p[0x7b+i*4];if(ups>3)ups=3;
             if(id!=own)snprintf(value,sizeof value,"-- PP");
             else snprintf(value,sizeof value,"%u/%u PP",p[0x7a+i*4],d?(unsigned)d[1]*(5u+ups)/5u:0);
-            c3_ui_row_value(ui,70+(int)i*32,label,id?value:"",0,id==C3_SHADOW_HIDDEN_MOVE);
+            c3_ui_row_value(ui,70+(int)i*32,label,id?value:"",i==m->move_cursor,id==C3_SHADOW_HIDDEN_MOVE);
         }footer(ui,m->pager.more?(m->preview?"A: more   Y: hide model   B: party":"A: more   Y: model   B: party"):
+                 m->tab==2?(m->preview?"Up/Down: move  L/R: pages  Y: hide":"Up/Down: move  L/R: pages  Y: model"):
                  m->preview?"L/R: pages  X: actions  Y: hide":"L/R: pages  X: actions  Y: model");break;
     }
     case C3_GAME_TRAINER:{

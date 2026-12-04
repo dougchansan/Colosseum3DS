@@ -544,6 +544,8 @@ static void camera_step(C3BattleGeneralStage *s, uint32_t ms)
     int running = 0;
     for (unsigned i = 0; i < WZX_PLAYERS; ++i) running |= w->runs[i].active;
     if (w->sequence_camera && !running) { c3_wzx_camera_end(&w->camera); w->sequence_camera = 0; c3_wzx_camera_idle_reset(&w->camera, w->command_phase); }
+    /* The move viewer has no idle cuts: between loops its reset camera holds. */
+    if (s->viewer) w->camera.idle_disabled = 1;
     camera_scene(s);
     if (!c3_wzx_camera_step(&w->camera, &w->scene, ms, error, sizeof error)) {
         if (s->trace) { fprintf(s->trace, "wzx_camera_failed reason=%s\n", error); fflush(s->trace); }
