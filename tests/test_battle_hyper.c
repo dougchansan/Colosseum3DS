@@ -86,6 +86,20 @@ int main(void)
     hero(0, 3000);
     CHECK(c3_general_battle_begin(&b, &pack, 0, party, 1, error));
     CHECK(b.party[0][0].dp_max == 3000 && b.party[0][0].dp == 2900 && b.party[0][0].gauge_dropped);
+    /* With the nature rate rows (synthetic: the nature's reliveFightout row 0
+     * is 3/2) the drop is -1 x 3/2; a row with waru 0 changes nothing. */
+    {   static const uint8_t rates[4] = {3, 2, 1, 0};
+        CHECK(c3_battle_pack_set_nature_rates(&pack, rates, sizeof rates) && pack.nature_rate_count == 2);
+        hero(0, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 1, error));
+        CHECK(b.party[0][0].dp == 2850 && b.party[0][0].gauge_dropped);
+        static const uint8_t none[2] = {1, 0};
+        CHECK(c3_battle_pack_set_nature_rates(&pack, none, sizeof none));
+        hero(0, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 1, error));
+        CHECK(b.party[0][0].dp == 3000 && b.party[0][0].gauge_dropped);
+        CHECK(!c3_battle_pack_set_nature_rates(&pack, rates, 3));
+        pack.nature_rate_count = 0; /* back to 1/1 for the rest */
+        hero(0, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 1, error));
+    }
     for (unsigned i = 0; i < b.party_count[1]; ++i) b.party[1][i].hp = b.party[1][i].max_hp = 999;  /* nobody faints */
     CHECK(b.party[0][0].moves[0] == SHADOW_RUSH && b.party[0][0].moves[1] == 0x165 && b.party[0][0].own_moves[0] == 1);
     /* The Fire hit never enters; Shadow Rush does (nature 0: 100 at every level). */

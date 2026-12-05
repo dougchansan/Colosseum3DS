@@ -17,16 +17,20 @@ static unsigned max_pp(const C3PdaAssets *a,uint8_t *m){size_t n;const uint8_t *
 static int is_shadow(const uint8_t *p){return r16(p+0xd8)&&(int32_t)c3_pda_be32(p+0xdc)>=0;}
 static int valid_move(unsigned id){return id&&id!=0x163&&id!=0x164&&id!=0x165;}
 static void w32(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
-static int recalculate(uint8_t *p,const C3PdaAssets *a,unsigned level){
+int c3_inventory_recalculate_rows(uint8_t *p,const uint8_t *d,const uint8_t *nature,const uint8_t *rates,unsigned level){
  static const unsigned map[]={0,1,2,4,5,3};static const unsigned nature_offset[]={0,5,6,9,7,8};
- size_t n,nn,rn;const uint8_t *d=c3_pda_entry(a,15,r16(p),&n),*nature=c3_pda_entry(a,17,c3_pda_be32(p+4)%25,&nn),*rates=c3_pda_entry(a,18,0,&rn);
- if(!d||n!=284||!nature||nn!=40||!rates||rn!=16)return 0;
+ if(!p||!d||!nature||!rates||!level||level>100)return 0;
  C3Pokemon pk={0};pk.species_id=r16(p);pk.current_hp=r16(p+0x8a);c3_pokemon_neutral_nature(&pk);
  for(unsigned i=0;i<6;++i){unsigned k=map[i];pk.base_stats[k]=r16(d+0x84+i*2);pk.iv[k]=(uint8_t)r16(p+0xa4+i*2);pk.ev[k]=r16(p+0x98+i*2);pk.stats[k]=r16(p+0x8c+i*2);}
  for(unsigned i=1;i<6;++i){unsigned rate=nature[nature_offset[i]];if(rate>=8)return 0;pk.nature[i].numerator=rates[rate*2];pk.nature[i].denominator=rates[rate*2+1];}
  if(c3_pokemon_recalculate(&pk,(uint8_t)level)!=C3_POKEMON_OK)return 0;
  for(unsigned i=0;i<6;++i)w16(p+0x8c+i*2,pk.stats[map[i]]);
  p[0x60]=(uint8_t)level;w16(p+0x8a,pk.current_hp);return 1;
+}
+static int recalculate(uint8_t *p,const C3PdaAssets *a,unsigned level){
+ size_t n,nn,rn;const uint8_t *d=c3_pda_entry(a,15,r16(p),&n),*nature=c3_pda_entry(a,17,c3_pda_be32(p+4)%25,&nn),*rates=c3_pda_entry(a,18,0,&rn);
+ if(!d||n!=284||!nature||nn!=40||!rates||rn!=16)return 0;
+ return c3_inventory_recalculate_rows(p,d,nature,rates,level);
 }
 static C3InventoryCode learn(uint8_t *p,const C3PdaAssets *a,unsigned move,const C3InventoryRequest *q,C3InventoryResult *r){
  int empty=-1;for(unsigned i=0;i<4;++i){unsigned known=r16(p+0x78+i*4);if(known==move)return C3_INVENTORY_NO_EFFECT;if(!known&&empty<0)empty=(int)i;}

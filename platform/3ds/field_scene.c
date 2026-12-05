@@ -25,6 +25,7 @@
 #include "colosseum3ds/first_person.h"
 #include "colosseum3ds/orbit_camera.h"
 #include "colosseum3ds/floor_profile.h"
+#include "colosseum3ds/heart_step.h"
 #include "colosseum3ds/inventory.h"
 #include "colosseum3ds/name_entry.h"
 #include "colosseum3ds/pc_menu.h"
@@ -259,6 +260,43 @@ static int gift_pokemon(void *context,uint32_t kind,uint16_t *species,unsigned *
     int got=c3_battle_story_gift(context,&pack,data?&assets:NULL,kind,species,where);
     free(data);c3_battle_pack_free(&pack);
     return got;
+}
+/* fn_801ED3B8 (src/heart_step.c): the field step callback that lowers the
+ * party's (and the Day Care's) heart gauges as the hero walks. proc1Step's
+ * accumulator outlives the area, as heroMove's state does. The P*DA tables
+ * are read once (not per area); they are read again only when the Day Care
+ * holds a species they have no rows for. */
+static C3HeartTables heart_tables;static C3HeartWalk heart_walk;
+static int heart_loaded; /* 0 not yet, 1 loaded, -1 the P*DA pack lacks the tables */
+static uint16_t heart_daycare_tried;
+static void heart_tables_load(const C3GameState *state,FILE *trace)
+{
+    C3PdaAssets pda={0};uint8_t *data=open_pda(&pda);
+    heart_loaded=data&&c3_heart_tables_from_pda(&heart_tables,&pda,state)?1:-1;free(data);
+    if(trace){fprintf(trace,"heart_step_tables status=%d daycare_species=%u\n",heart_loaded,(unsigned)heart_tables.daycare_species);fflush(trace);}
+}
+static void heart_steps(C3GameState *state,const C3FieldMap *map,const float before[3],const float after[3],FILE *trace)
+{
+    uint32_t blocked=0;
+    if(c3_game_state_get_flag(state,0x8AE,&blocked)&&blocked)return; /* heroMoveMain skips proc1Step */
+    float dx=after[0]-before[0],dy=after[1]-before[1],dz=after[2]-before[2];
+    unsigned steps=c3_heart_walk(&heart_walk,sqrtf(dx*dx+dy*dy+dz*dz)/map->scale);
+    if(!steps)return;
+    if(!heart_loaded)heart_tables_load(state,trace);
+    if(heart_loaded>0&&c3_game_state_daycare_occupied(state)){uint8_t r[C3_GB_POKEMON_SIZE];
+        if(c3_game_state_daycare_pokemon(state,r)){uint16_t species=c3_pda_be16(r);
+            if(species&&species!=heart_tables.daycare_species&&species!=heart_daycare_tried){heart_daycare_tried=species;heart_tables_load(state,trace);}}}
+    if(heart_loaded<0)return;
+    for(unsigned i=0;i<steps;++i){C3HeartStepReport report;
+        if(!c3_heart_step(state,&heart_tables,&report)){
+            if(trace){fprintf(trace,"heart_step status=failed\n");fflush(trace);}
+            return;
+        }
+        for(unsigned slot=0;trace&&slot<6;++slot)if(report.dropped&(1u<<slot)){uint8_t r[C3_GB_POKEMON_SIZE];
+            if(c3_game_state_pokemon(state,slot,r)){fprintf(trace,"heart_step drop slot=%u species=%u shadow=%u dp=%ld\n",slot,
+                (unsigned)c3_pda_be16(r),(unsigned)c3_pda_be16(r+0xd8),(long)(int32_t)c3_pda_be32(r+0xdc));fflush(trace);}}
+        if(trace&&(report.daycare&~1u)){fprintf(trace,"heart_step daycare=%u move=%u\n",(unsigned)report.daycare,(unsigned)report.daycare_move);fflush(trace);}
+    }
 }
 /* Native C2 (preReliveMain -> reliveCeremonyAll): purify party `slot` with
  * the original rules (src/relive_purify.c) in the game state; the next save
@@ -543,6 +581,12 @@ static int play_story_battle(C3FieldStory *story,C3GameState *state,uint32_t enc
         snprintf(error,capacity,"%s",c3_battle_pack_reason(info.reason));
         c3_battle_pack_free(&pack);return 0;
     }
+    /* The heart gauge drops (send-out, Call) use the nature's rate rows,
+     * which the story-battle pack does not carry: the P*DA's, as cached
+     * for the step callback. */
+    if(!heart_loaded)heart_tables_load(state,trace);
+    if(heart_loaded>0)c3_battle_pack_set_nature_rates(&pack,heart_tables.rates,sizeof heart_tables.rates);
+    if(trace){fprintf(trace,"field_battle_nature_rates rows=%lu\n",(unsigned long)pack.nature_rate_count);fflush(trace);}
     if(trace){
         /* Which pack the console runs: a version-1 pack has no Shadow table
          * (nothing can be snagged) and no trainer AI rows. */
@@ -1939,6 +1983,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                             snprintf(error,capacity,"Field movement failed.");result=-1;break;
                         }
                         c3_field_story_collide(&story,before);
+                        heart_steps(state,&map,before,player.position,trace);
                         float from[3]={before[0],before[1]+8.5f*map.scale,before[2]};
                         float to[3]={player.position[0],player.position[1]+8.5f*map.scale,player.position[2]};
                         /* Touched surfaces (kind 2) run before crossed ones

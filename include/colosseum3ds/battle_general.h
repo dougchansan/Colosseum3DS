@@ -37,6 +37,12 @@ typedef struct C3BattlePack {
     uint32_t ai_at, ai_count, ai_value_at, ai_value_count;
     /* version 3: nature rows (40 bytes) and heart gauge filter values (s8). */
     uint32_t nature_at, nature_count, dp_filter_at, dp_filter_count;
+    /* PokemonSeikakuRateData {kake, waru} rows (common REL 0x13E430), which
+     * the pack does not carry: the caller supplies them from the P*DA pack
+     * (entry 18/0) with c3_battle_pack_set_nature_rates after loading. With
+     * none the heart gauge drops use 1/1. */
+    uint8_t nature_rates[16];
+    uint32_t nature_rate_count;
 } C3BattlePack;
 
 typedef struct C3BattleEncounterInfo {
@@ -270,6 +276,8 @@ typedef struct C3GeneralRewards {
 int c3_battle_pack_decode(C3BattlePack *pack, const void *bytes, size_t size, char *error);
 int c3_battle_pack_load(C3BattlePack *pack, const char *path, char *error);
 void c3_battle_pack_free(C3BattlePack *pack);
+/* The nature rate rows ({kake, waru} pairs, at most 8); 0 for a bad size. */
+int c3_battle_pack_set_nature_rates(C3BattlePack *pack, const uint8_t *rates, size_t bytes);
 int c3_battle_pack_info(const C3BattlePack *pack, uint32_t encounter, C3BattleEncounterInfo *info);
 const char *c3_battle_pack_reason(unsigned reason);
 int c3_battle_pack_move_name(const C3BattlePack *pack, uint16_t move, char name[C3_GB_NAME]);
