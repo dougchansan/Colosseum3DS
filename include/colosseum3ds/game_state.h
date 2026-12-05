@@ -121,6 +121,17 @@ int c3_game_state_memo_mark_seen(C3GameState *state);
 int c3_game_state_memo_add(C3GameState *state,const uint8_t record[0x138]);
 /* Day Care occupancy (save status 0xB byte 0, body 0x8168; fn_801ED218). */
 int c3_game_state_daycare_occupied(const C3GameState *state);
+/* The Day Care record (status 0xB +8, body 0x8170) and the halfword at +2
+ * that the step callback fn_801ED3B8 stores. Memory only. */
+int c3_game_state_daycare_pokemon(const C3GameState *state,uint8_t record[0x138]);
+int c3_game_state_set_daycare_pokemon(C3GameState *state,const uint8_t record[0x138]);
+int c3_game_state_set_daycare_steps(C3GameState *state,uint16_t steps);
+/* fn_801EE470 / fn_801EE4DC: a Shadow data ID's purification step counter,
+ * save status 0xF (body 0x1B014) row runtimeSlot*0xC + 6, the runtime slot
+ * being the Shadow table's +0xA (equal to the ID for every retail row).
+ * IDs 1..0x60; any other reads 0 and is not written, as there. */
+int c3_game_state_shadow_steps(const C3GameState *state,unsigned id,uint16_t *steps);
+int c3_game_state_set_shadow_steps(C3GameState *state,unsigned id,uint16_t steps);
 int c3_game_state_mail_preferences(C3GameState *state,int sort,int tone);
 int c3_game_state_mail_settings(const C3GameState *state,unsigned *sort,unsigned *tone);
 /* Inventory-only optimistic transaction. Region-wise conflicts reject stale

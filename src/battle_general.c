@@ -1,4 +1,5 @@
 #include "colosseum3ds/battle_general.h"
+#include "colosseum3ds/heart_gauge.h"
 #include "colosseum3ds/shadow_moves.h"
 #include "save_codec.h"
 #include <stdarg.h>
@@ -107,6 +108,11 @@ int c3_battle_pack_load(C3BattlePack *out,const char *path,char *e)
     free(b);return ok;
 }
 void c3_battle_pack_free(C3BattlePack *p){if(p){free(p->bytes);memset(p,0,sizeof *p);}}
+int c3_battle_pack_set_nature_rates(C3BattlePack *p,const uint8_t *rates,size_t bytes)
+{
+    if(!p||!rates||!bytes||bytes%2u||bytes>sizeof p->nature_rates)return 0;
+    memcpy(p->nature_rates,rates,bytes);p->nature_rate_count=(uint32_t)(bytes/2u);return 1;
+}
 const char *c3_battle_pack_reason(unsigned r)
 {
     static const char *const text[]={"admitted","player side is not the hero alone","more than one opponent trainer",
@@ -681,11 +687,13 @@ static int targets_of(C3GeneralBattle *b,unsigned a,unsigned range,unsigned chos
  *    out (0x7707: also wakes it, heart gauge filter 2); a failure (0x7708)
  *    wakes a sleeper on a second draw % 100 under half that chance; out of
  *    Hyper Mode Call wakes a sleeper (0x7706) or does nothing (0x771D/0x7709).
- * Heart gauge (pokemonAddDpFormPokemonDpFilterId): filter 0 once per battle
- * when the Pokemon is sent out, filter 2 on a successful Call, each the
- * filter's DP (pack) x100 into +0xDC, never below 0. The nature's rate row
- * (kake/waru) is not located in the pinned data: the drop uses 1/1. Hyper
- * Mode itself is not written back to the record. */
+ * Heart gauge (pokemonAddDpFormPokemonDpFilterId, colosseum3ds/heart_gauge.h):
+ * filter 0 once per battle when the Pokemon is sent out, filter 2 on a
+ * successful Call, each the filter's DP (pack) times the nature's
+ * reliveFightout / reliveCall rate row (PokemonSeikakuRateData, common REL
+ * 0x13E430, supplied with c3_battle_pack_set_nature_rates; 1/1 when the
+ * caller gave none), x100 into +0xDC, never below 0. Hyper Mode itself is
+ * not written back to the record. */
 static const uint8_t *nature_row(const C3BattlePack *p,const C3GeneralMon *m)
 {return p->nature_count&&m->nature<p->nature_count?p->bytes+p->nature_at+m->nature*NATURE_ROW:NULL;}
 unsigned c3_general_dark_level(const C3GeneralMon *m)
@@ -705,8 +713,9 @@ static int hyper_capable(const C3GeneralBattle *b,const C3BattlePack *p,unsigned
 static void gauge_filter(const C3BattlePack *p,C3GeneralMon *m,unsigned filter)
 {
     if(filter>=p->dp_filter_count)return;
-    int32_t v=(int8_t)p->bytes[p->dp_filter_at+filter]*100;
-    m->dp=m->dp+v<0?0:m->dp+v;
+    unsigned kake=1,waru=1;
+    if(p->nature_rate_count&&!c3_heart_rate(nature_row(p,m),p->nature_rates,p->nature_rate_count,filter,&kake,&waru))return;
+    m->dp=c3_heart_dp_apply(m->dp,(float)(int8_t)p->bytes[p->dp_filter_at+filter],kake,waru);
     c3_general_shadow_moves(m); /* a move the drop opens shows at once */
 }
 /* fn_8022E6F0: the send-out drop, once per battle (flag 0xD1). */

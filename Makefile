@@ -424,6 +424,15 @@ inventory-check: build/test_inventory
 	./build/test_inventory
 test: inventory-check
 
+HEART_STEP_SOURCES = src/heart_step.c src/relive.c src/inventory.c src/pda.c src/game_state.c src/save.c src/decomp_pokemon.c build/save_codec.c src/pc_menu.c src/bottom_ui.c
+build/test_heart_step: tests/test_heart_step.c tests/test_game_state.c $(HEART_STEP_SOURCES) $(HEADERS)
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) tests/test_heart_step.c $(HEART_STEP_SOURCES) $(LDFLAGS) -lm -o $@
+all: build/test_heart_step
+.PHONY: heart-step-check
+heart-step-check: build/test_heart_step
+	./build/test_heart_step
+test: heart-step-check
+
 build/test_shop: tests/test_shop.c tests/test_game_state.c src/shop.c src/inventory.c src/pda.c src/bottom_ui.c src/game_state.c src/save.c src/decomp_pokemon.c build/save_codec.c include/colosseum3ds/shop.h src/pc_menu.c $(HEADERS)
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) tests/test_shop.c src/shop.c src/inventory.c src/pda.c src/bottom_ui.c src/game_state.c src/save.c src/decomp_pokemon.c build/save_codec.c src/pc_menu.c $(LDFLAGS) -lm -o $@
 all: build/test_shop

@@ -833,6 +833,32 @@ int c3_game_state_daycare_occupied(const C3GameState *state)
 {
     const GameStateImpl *s=state?state->impl:NULL;return s?s->body[0x8168]!=0:0;
 }
+int c3_game_state_daycare_pokemon(const C3GameState *state,uint8_t record[0x138])
+{
+    const GameStateImpl *s=state?state->impl:NULL;if(!s||!record)return 0;
+    memcpy(record,s->body+0x8170,POKEMON_SIZE);return 1;
+}
+int c3_game_state_set_daycare_pokemon(C3GameState *state,const uint8_t record[0x138])
+{
+    GameStateImpl *s=state?state->impl:NULL;if(!s||!record||!s->body[0x8168])return 0;
+    if(be16(record)!=be16(s->body+0x8170)||!record[0x60]||record[0x60]>100||be16(record+0x8a)>be16(record+0x8c))return 0;
+    memcpy(s->body+0x8170,record,POKEMON_SIZE);return 1;
+}
+int c3_game_state_set_daycare_steps(C3GameState *state,uint16_t steps)
+{
+    GameStateImpl *s=state?state->impl:NULL;if(!s)return 0;put16(s->body+0x816a,steps);return 1;
+}
+int c3_game_state_shadow_steps(const C3GameState *state,unsigned id,uint16_t *steps)
+{
+    const GameStateImpl *s=state?state->impl:NULL;if(!s||!steps)return 0;
+    *steps=id>=1u&&id<=0x60u?be16(s->body+0x1b014+id*12u+6u):0u;return 1;
+}
+int c3_game_state_set_shadow_steps(C3GameState *state,unsigned id,uint16_t steps)
+{
+    GameStateImpl *s=state?state->impl:NULL;if(!s)return 0;
+    if(id>=1u&&id<=0x60u)put16(s->body+0x1b014+id*12u+6u,steps);
+    return 1;
+}
 int c3_game_state_mail_preferences(C3GameState *state,int sort,int tone)
 {
     GameStateImpl *s=state?state->impl:NULL;if(!s||sort < -1||sort>3||tone < -1||tone>9)return 0;

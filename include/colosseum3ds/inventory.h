@@ -44,5 +44,10 @@ int c3_inventory_restore_party(C3GameState *state,const C3PdaAssets *assets);
  * healthy."); no listed effect gives 0x4261. *x receives the chosen
  * effect's value (control 0x2F, the HP restored for 0x420D). */
 uint32_t c3_inventory_use_message(const C3InventoryResult *result,int *x);
+/* pokemonSetLevelBasisStatus on a 0x138-byte record: stats from the
+ * species row (P*DA 15, 284 bytes), the nature row (17, 40 bytes) and the
+ * nature rates (18/0, 16 bytes) at `level`, which is stored at +0x60; the
+ * current HP follows the maximum's change. 0 for a bad level or row. */
+int c3_inventory_recalculate_rows(uint8_t *record,const uint8_t *species_row,const uint8_t *nature_row,const uint8_t *rates,unsigned level);
 C3InventoryCode c3_inventory_apply(C3GameState *state,const C3PdaAssets *assets,const C3InventoryRequest *request,C3InventoryResult *result);
 #endif
