@@ -465,6 +465,184 @@ int c3_battle_general_stage_idle(const C3BattleGeneralStage *s)
     return s&&s->presentation.cursor>=s->presentation.count;
 }
 
+/* The move viewer (wazaViewer.c). */
+#define VIEWER_GAP_MS 1000u /* idle between replays (the viewer replays on command) */
+/* The attacker back at its seat, idle and shown (a sequence may have hidden
+ * or carried it: Fly, Dig, a ball's drive). */
+static void viewer_seat(C3BattleGeneralStage *s)
+{
+    int m=model_for_slot(s,0);
+    if(m<0)return;
+    float scale=s->transforms[m][4];
+    slot_position(0,1,s->transforms[m]);s->transforms[m][4]=scale;
+    s->clips[m]=s->roles[m][0];s->clocks[m]=0;s->hold[m]=0;s->appear[m]=1;
+    s->presentation.visible[0]=1;
+    if(s->wzx){s->wzx->owner_tint[0]=0;s->wzx->floor_tint=0;}
+}
+static int viewer_begin(C3BattleGeneralStage *s)
+{
+    viewer_seat(s);s->viewer_gap_ms=0;
+    if(!s->viewer_name[0]){
+        /* No effect sequence: the battle plays only the attack clip
+         * (the MOVE event's start_clip, role by the move). */
+        int m=model_for_slot(s,0);
+        if(m<0||s->viewer_role<1||s->viewer_role>2||s->roles[m][s->viewer_role]==C3_BATTLE3D_NO_CLIP)return 0;
+        s->clips[m]=s->roles[m][s->viewer_role];s->clocks[m]=0;s->hold[m]=0;
+        ++s->viewer_loops;
+        if(s->trace){fprintf(s->trace,"viewer_move_begin move=%u clip_role=%u loop=%lu\n",s->viewer_move,s->viewer_role,(unsigned long)s->viewer_loops);fflush(s->trace);}
+        return 1;
+    }
+    WzxRun *r=wzx_begin_id(s,s->viewer_name,s->viewer_kind,0,2,s->viewer_move);
+    if(!r)return 0;
+    ++s->viewer_loops;
+    if(s->trace){fprintf(s->trace,"viewer_move_begin move=%u name=%s kind=%u loop=%lu\n",s->viewer_move,s->viewer_name,s->viewer_kind,(unsigned long)s->viewer_loops);fflush(s->trace);}
+    return 1;
+}
+static void viewer_loop(C3BattleGeneralStage *s,uint32_t ms)
+{
+    if(!s->viewer_move||wzx_running(s,0))return;
+    int m=model_for_slot(s,0);
+    /* The attack clip runs past its sequence on some moves: replay from idle. */
+    if(m>=0&&s->clips[m]!=s->roles[m][0])return;
+    s->viewer_gap_ms+=ms;
+    if(s->viewer_gap_ms<VIEWER_GAP_MS)return;
+    if(!viewer_begin(s)){s->viewer_move=0;s->viewer_name[0]=0;}
+}
+/* The WazaViewer reset camera (fn_801D624C: cameraSetTarget(attacker),
+ * GSscene_SetMode(5), cameraSetDistance 70 (lbl_8047E310), cameraSetHeight
+ * 30 (lbl_8047E314), cameraSetRotY 0 (lbl_8047E2E4); camera.c's default
+ * fov 30 (lbl_8047D720)): the eye on the +Z side of the attacker, which
+ * faces +X, looking at it from that height and distance. The 3DS distance
+ * fits the idle loop's bounds on the top screen (the summary model's rule)
+ * rather than the debug tool's fixed 7 units with pad zoom. */
+#define VIEWER_HEIGHT 30.f
+#define VIEWER_DISTANCE 70.f
+#define VIEWER_FOV 30.f
+#define VIEWER_ASPECT (400.f/240.f)
+static int viewer_frame(C3BattleGeneralStage *s,char *e,size_t n)
+{
+    int m=model_for_slot(s,0);
+    if(m<0)return fail(e,n,"Viewer has no attacker.");
+    C3Title *t=&s->models[m];const C3TitleClip *c=&t->clips[s->roles[m][0]];
+    float loop=t->fps>0&&c->frame_count?(float)c->frame_count/t->fps:0;
+    float lo[3]={INFINITY,INFINITY,INFINITY},hi[3]={-INFINITY,-INFINITY,-INFINITY};
+    t->retained=1;
+    for(unsigned sample=0;sample<16;++sample){
+        if(!c3_title_animate(t,s->roles[m][0],loop*(float)sample/16.f))return fail(e,n,"Viewer idle sampling failed.");
+        for(uint32_t i=0;i<t->vertex_count;++i)for(unsigned k=0;k<3;++k){float v=t->draw_vertices[i].pos[k];
+            if(!isfinite(v))return fail(e,n,"Invalid viewer model pose.");
+            lo[k]=fminf(lo[k],v);hi[k]=fmaxf(hi[k],v);}
+        if(!(loop>0))break;
+    }
+    float local[3],diagonal=0;
+    for(unsigned k=0;k<3;++k){if(!(hi[k]>=lo[k]))return fail(e,n,"Invalid viewer model bounds.");
+        local[k]=(lo[k]+hi[k])*.5f;diagonal+=(hi[k]-lo[k])*(hi[k]-lo[k]);}
+    const float *x=s->transforms[m];
+    float co=cosf(x[3]),si=sinf(x[3]),radius=sqrtf(diagonal)*.5f*x[4];
+    if(!isfinite(radius)||radius<=0)return fail(e,n,"Invalid viewer model bounds.");
+    float centre[3]={x[0]+x[4]*(co*local[0]+si*local[2]),x[1]+x[4]*local[1],x[2]+x[4]*(-si*local[0]+co*local[2])};
+    float length=sqrtf(VIEWER_HEIGHT*VIEWER_HEIGHT+VIEWER_DISTANCE*VIEWER_DISTANCE);
+    float distance=radius/sinf(VIEWER_FOV*.5f*.01745329252f)*1.05f;
+    memset(&s->camera,0,sizeof s->camera);
+    memcpy(s->camera.target,centre,sizeof centre);
+    s->camera.eye[0]=centre[0];
+    s->camera.eye[1]=centre[1]+distance*VIEWER_HEIGHT/length;
+    s->camera.eye[2]=centre[2]+distance*VIEWER_DISTANCE/length;
+    s->camera.fov_y_degrees=VIEWER_FOV;s->camera.aspect=VIEWER_ASPECT;
+    s->camera.near_plane=.1f;s->camera.far_plane=fmaxf(200.f,distance*10.f);
+    return 1;
+}
+int c3_battle_general_stage_load_viewer(C3BattleGeneralStage *s,const C3Battle3dIndex *x,uint16_t species,
+                                        const char *root,FILE *trace,char *error,size_t cap)
+{
+    C3Battle3dModel model;
+    if(!s||!x||!root)return fail(error,cap,"Invalid move viewer arguments.");
+    memset(s,0,sizeof *s);s->trace=trace;s->message_ms=1100;s->cutin_model=s->cutin_parked=-1;s->sound_owner=-1;
+    s->viewer=1;s->cast.species[0]=species;s->cast.active_per_side=1;
+    if(!species||!c3_battle3d_species(x,species,&model))return fail(error,cap,"No prepared 3D model for this species.");
+    if(!load_actor(s,root,&model,0,error,cap))goto bad;
+    {const uint16_t hp[4]={1,0,0,0};c3_battle_presentation_init(&s->presentation,hp);}
+    if(!viewer_frame(s,error,cap))goto bad;
+    {C3TitleCamera reset=s->camera;
+     if(wzx_open(s,root)){s->wzx->home_ok=0;s->wzx->home=reset;s->wzx->camera.idle_disabled=1;}
+     s->camera=reset;}
+    if(!renderer_start(s,error,cap)){if(!s->initialized)goto bad;return 0;}
+    if(trace){fprintf(trace,"viewer_loaded species=%u file=%s wzx=%d camera=%d\n",species,s->files[model_for_slot(s,0)],s->wzx!=NULL,
+        s->wzx?s->wzx->camera_ok:0);fflush(trace);}
+    return 1;
+bad:release(s);return 0;
+}
+int c3_battle_general_stage_open_viewer(C3BattleGeneralStage **out,const char *root,uint16_t species,FILE *trace,char *error,size_t cap)
+{
+    char path[512];C3Battle3dIndex index={0};
+    if(!out||*out||!root)return fail(error,cap,"Invalid move viewer ownership.");
+    if(snprintf(path,sizeof path,"%s/index.c3n",root)>=(int)sizeof path)return fail(error,cap,"Battle model path too long.");
+    if(!c3_battle3d_index_load(&index,path,error,cap))return 0;
+    C3BattleGeneralStage *s=calloc(1,sizeof *s);
+    if(!s){c3_battle3d_index_free(&index);return fail(error,cap,"Move viewer allocation failed.");}
+    int ok=c3_battle_general_stage_load_viewer(s,&index,species,root,trace,error,cap);
+    c3_battle3d_index_free(&index);
+    if(ok){*out=s;return 1;}
+    if(s->initialized&&!c3_battle_general_stage_close(s)){*out=s;return 0;}
+    release(s);free(s);return 0;
+}
+bool c3_battle_general_stage_free_viewer(C3BattleGeneralStage **out)
+{
+    if(!out||!*out)return true;
+    if(!c3_battle_general_stage_close(*out))return false;
+    free(*out);*out=NULL;return true;
+}
+int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,unsigned role,const char *root,char *error,size_t cap)
+{
+    if(!s||!s->viewer||!root){fail(error,cap,"Invalid move viewer.");return -1;}
+    if(s->initialized){if(!c3_stage_renderer_try_shutdown()){fail(error,cap,"Renderer busy during move change.");return -1;}s->initialized=0;}
+    wzx_release_batch(s);
+    if(s->wzx){c3_wzx_camera_end(&s->wzx->camera);s->wzx->sequence_camera=0;s->wzx->camera.idle_disabled=1;s->camera=s->wzx->home;}
+    viewer_seat(s);
+    s->viewer_move=0;s->viewer_name[0]=0;s->viewer_kind=0;s->viewer_role=0;s->viewer_gap_ms=0;s->viewer_loops=0;
+    const char *name=NULL;unsigned kind=1;WzxSequence *q=NULL;
+    if(move&&s->wzx){
+        uint16_t pkx=(uint16_t)slot_pkx(s,0);
+        name=c3_wzx_index_move(&s->wzx->index,move,1,pkx,0);
+        if(!name){name=c3_wzx_index_move(&s->wzx->index,move,3,pkx,0);kind=3;}
+        if(name)q=wzx_sequence(s,root,name);
+    }
+    for(uint32_t i=0;i<s->count;++i)s->sampled[i]=0;
+    if(!renderer_start(s,error,cap))return -1;
+    if(!q){
+        const char *why=!move?"none":!s->wzx?"no_wzx":!name?"no_sequence":"pack";
+        if(move&&role>=1&&role<=2){
+            s->viewer_move=move;s->viewer_role=(uint8_t)role;
+            if(viewer_begin(s)){
+                if(s->trace){fprintf(s->trace,"viewer_move_clip move=%u role=%u reason=%s\n",move,role,why);fflush(s->trace);}
+                return 1;
+            }
+            s->viewer_move=0;s->viewer_role=0;
+        }
+        if(s->trace){fprintf(s->trace,"viewer_move_idle move=%u reason=%s\n",move,why);fflush(s->trace);}
+        return 0;
+    }
+    snprintf(s->viewer_name,sizeof s->viewer_name,"%s",q->name);s->viewer_kind=(uint8_t)kind;s->viewer_move=move;
+    if(!viewer_begin(s)){s->viewer_move=0;s->viewer_name[0]=0;return 0;}
+    return 1;
+}
+int c3_battle_general_stage_viewer_playing(const C3BattleGeneralStage *s)
+{
+    if(!s||!s->viewer||!s->viewer_move)return 0;
+    if(s->viewer_name[0])return wzx_running(s,0);
+    int m=model_for_slot(s,0);
+    return m>=0&&s->clips[m]!=s->roles[m][0];
+}
+void c3_battle_general_stage_wzx_stats(const C3BattleGeneralStage *s,unsigned *sequences,unsigned *banks,
+                                       unsigned long *started,unsigned long *skipped)
+{
+    const struct C3BattleWzxLayer *w=s?s->wzx:NULL;
+    if(sequences)*sequences=w?w->sequence_count:0;
+    if(banks)*banks=w?w->bank_count:0;
+    if(started)*started=w?(unsigned long)w->started:0;
+    if(skipped)*skipped=w?(unsigned long)w->skipped:0;
+}
+
 static int damage_step(C3BattleGeneralStage *s,uint32_t ms,char *e,size_t n)
 {
     if(!s->damage.active)return 1;
@@ -509,6 +687,7 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
     }
     if(!damage_step(s,ms,error,cap))return 0;
     wzx_step(s,ms);
+    if(s->viewer)viewer_loop(s,ms);
     if(s->cutin_active&&!wzx_running(s,4)){cutin_swap(s,0);status_special(s,&s->cutin_event);}
     if(s->wzx_attack_wait&&!wzx_running(s,1)&&!wzx_running(s,3)&&!wzx_running(s,4))s->wzx_attack_wait=0;
     if(s->wzx_hp_wait){

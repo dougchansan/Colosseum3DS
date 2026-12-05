@@ -12,6 +12,7 @@
 #include "battle_general_3d.h"
 #include "colosseum3ds/battle_story.h"
 #include "pda_preview.h"
+#include "battle_general_stage.h"
 #include "pda_audio.h"
 #include "pda_sound.h"
 #include "movie_player.h"
@@ -958,6 +959,12 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     /* The saved identity the open model shows, and the last one that failed
      * to load (not retried until the page wants another, or Y asks again). */
     uint16_t pda_species=0,pda_failed_species=0;uint32_t pda_pid=0,pda_trainer=0,pda_failed_pid=0,pda_failed_trainer=0;int pda_failed=0;
+    /* The summary's MOVES tab: the battle stage's move viewer (WazaViewer)
+     * plays the move under the cursor with the Pokemon's battle model; the
+     * identity it shows, the move set (0xFFFF: none yet) and the identity it
+     * last failed for (the PDA model then stands in, idle). */
+    C3BattleGeneralStage *move_stage=NULL;
+    uint16_t move_species=0,move_shown=0,move_failed_species=0;uint32_t move_pid=0,move_trainer=0,move_failed_pid=0,move_failed_trainer=0;int move_failed=0;
     int pda_audio_ready=0;
     /* New-mail alert (mailMainStartSe / fn_801D2404) for native AD deliveries. */
     C3MailAlert mail_alert={0};uint32_t mail_seen=0;float mail_frames=0;
@@ -1964,12 +1971,61 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                  * renderer is drained while a model owns the GPU and comes
                  * back when no model is wanted or one fails to load. */
                 {
-                    uint16_t species=0;uint32_t pid=0,trainer=0;
+                    uint16_t species=0,shown_move=0;uint32_t pid=0,trainer=0;
                     int want=c3_ingame_model_wanted(ingame,state,&species,&pid,&trainer);
+                    int closed=0,need_field=0;
+                    /* MOVES tab: the move viewer owns the top screen while it
+                     * loads; a species without a battle pack keeps the PDA model. */
+                    int moves=want&&c3_ingame_move_preview(ingame,state,&shown_move);
+                    int move_same=move_stage&&species==move_species&&pid==move_pid&&trainer==move_trainer;
+                    int move_bad=moves&&move_failed&&species==move_failed_species&&pid==move_failed_pid&&trainer==move_failed_trainer;
+                    if(!moves)move_failed=move_bad=0;
+                    int use_stage=moves&&!move_bad;
+                    if(move_stage&&(!use_stage||!move_same)){
+                        if(c3_render_recover(trace,"pda-move-close",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                        if(!c3_battle_general_stage_free_viewer(&move_stage)){snprintf(error,capacity,"Move viewer renderer still owns its model.");result=-1;break;}
+                        ingame->preview=0;ingame->dirty=1;dirty=1;move_species=0;closed=need_field=1;
+                        if(trace){fprintf(trace,"pda_move_preview_close\n");fflush(trace);}
+                    }
+                    if(use_stage&&!move_stage){
+                        char preview_error[192];
+                        if(pda_preview){
+                            if(c3_render_recover(trace,"pda-to-move",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                            if(!c3_pda_preview_close(&pda_preview)){snprintf(error,capacity,"PDA renderer still owns its model.");result=-1;break;}
+                            pda_species=0;ingame->preview=0;
+                            if(trace){fprintf(trace,"pda_preview_close\n");fflush(trace);}
+                        }else if(!closed&&c3_render_recover(trace,"field-to-move",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                        if(c3_battle_general_stage_open_viewer(&move_stage,C3_BATTLE3D_ROOT,species,trace,preview_error,sizeof preview_error)){
+                            move_species=species;move_pid=pid;move_trainer=trainer;move_shown=0xFFFFu;
+                            ingame->preview=1;ingame->dirty=1;need_field=0;
+                            if(trace){fprintf(trace,"pda_move_preview species=%u pid=%08lx trainer=%08lx vm_preserved=1\n",species,(unsigned long)pid,(unsigned long)trainer);fflush(trace);}
+                        }else{
+                            if(move_stage&&!c3_battle_general_stage_free_viewer(&move_stage)){snprintf(error,capacity,"Move viewer renderer still owns its model.");result=-1;break;}
+                            move_failed=1;move_failed_species=species;move_failed_pid=pid;move_failed_trainer=trainer;need_field=1;
+                            if(trace){fprintf(trace,"pda_move_preview_failed species=%u error=%s\n",species,preview_error);fflush(trace);}
+                        }
+                        dirty=1;closed=1;
+                    }
+                    if(move_stage&&move_shown!=shown_move){
+                        char preview_error[192];
+                        if(c3_render_recover(trace,"pda-move-change",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
+                        int played=c3_battle_general_stage_viewer_move(move_stage,shown_move,c3_ingame_move_role(ingame,shown_move),C3_BATTLE3D_ROOT,preview_error,sizeof preview_error);
+                        if(played<0){
+                            if(!c3_battle_general_stage_free_viewer(&move_stage)){snprintf(error,capacity,"Move viewer renderer still owns its model.");result=-1;break;}
+                            ingame->preview=0;move_species=0;need_field=1;
+                            move_failed=1;move_failed_species=species;move_failed_pid=pid;move_failed_trainer=trainer;
+                            if(trace){fprintf(trace,"pda_move_preview_failed species=%u move=%u error=%s\n",species,shown_move,preview_error);fflush(trace);}
+                        }else{
+                            move_shown=shown_move;
+                            if(trace){fprintf(trace,"pda_move_preview_move species=%u move=%u slot=%u playing=%d\n",species,shown_move,ingame->move_cursor,played);fflush(trace);}
+                        }
+                        dirty=1;closed=1;
+                    }
+                    /* The PDA model: every other page, or MOVES without the viewer. */
+                    if(move_stage)want=0;
                     int same=pda_preview&&want&&species==pda_species&&pid==pda_pid&&trainer==pda_trainer;
                     int failed=want&&pda_failed&&species==pda_failed_species&&pid==pda_failed_pid&&trainer==pda_failed_trainer;
                     if(!want||(model_toggled&&failed))pda_failed=failed=0;
-                    int closed=0,need_field=0;
                     if(pda_preview&&!same){
                         if(c3_render_recover(trace,"pda-close",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
                         if(!c3_pda_preview_close(&pda_preview)){snprintf(error,capacity,"PDA renderer still owns its model.");result=-1;break;}
@@ -1978,6 +2034,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                     }
                     if(want&&!pda_preview&&!failed){
                         char preview_error[192];
+                        if(move_stage){snprintf(error,capacity,"Move viewer still owns the top screen.");result=-1;break;}
                         if(!closed&&c3_render_recover(trace,"field-to-pda",frames,C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT){result=1;break;}
                         if(c3_pda_preview_open_any(&pda_preview,"sdmc:/3ds/Colosseum3DS/pda/models",C3_BATTLE3D_ROOT,
                                                    species,pid,trainer,preview_error,sizeof preview_error)){
@@ -1997,7 +2054,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                         }
                         dirty=1;closed=1;
                     }
-                    if(need_field&&(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
+                    if(need_field&&!move_stage&&!pda_preview&&(field_renderer_init(storage,models,count,skin_actors,error,capacity)||
                        (tv_index!=UINT32_MAX&&!field_tv_bind(view->tv_enabled,error,capacity)))){result=-1;break;}
                     if(closed)previous=c3_n3ds_active_time_us();
                 }
@@ -2059,7 +2116,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
         }
         if(tv_index!=UINT32_MAX){
             sampled&=field_tv_sample(storage,elapsed,trace);
-            if(!pda_preview&&!field_tv_bind(view->tv_enabled,error,capacity)){result=-1;break;}
+            if(!pda_preview&&!move_stage&&!field_tv_bind(view->tv_enabled,error,capacity)){result=-1;break;}
         }
         /* The tail slots belong to the asynchronous people loader. Until
          * attach completes they are zeroed or being written by that thread;
@@ -2161,7 +2218,11 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             c3_pda_preview_control(pda_preview,abs(input.cstick_x)>20?input.cstick_x/128.f:0,
                                    abs(input.cstick_y)>20?input.cstick_y/128.f:0,delta);
         }
-        if(!pda_preview&&c3_debug_overlay_enabled()){
+        if(move_stage){
+            float ms=delta*1000.f+.5f;
+            if(!c3_battle_general_stage_step(move_stage,ms>0&&ms<1000.f?(uint32_t)ms:0u,error,capacity)){result=-1;break;}
+        }
+        if(!pda_preview&&!move_stage&&c3_debug_overlay_enabled()){
             char l1[64],l2[64];
             snprintf(l1,sizeof l1,"floor %03lx xyz %.1f %.1f %.1f",(unsigned long)map.floor,
                      (double)player.position[0],(double)player.position[1],(double)player.position[2]);
@@ -2172,7 +2233,8 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             else snprintf(l2,sizeof l2,"orbit zoom %.2f yaw %.2f pitch %.2f",(double)orbit.zoom,(double)orbit.yaw,(double)orbit.pitch);
             c3_debug_overlay_frame("field",&camera,0,&stats,l1,l2,NULL);
         }
-        int draw_result=pda_preview?c3_pda_preview_draw(pda_preview,pda_seconds,&stats,error,capacity):
+        int draw_result=move_stage?c3_battle_general_stage_draw(move_stage,&stats,error,capacity):
+            pda_preview?c3_pda_preview_draw(pda_preview,pda_seconds,&stats,error,capacity):
             c3_stage_renderer_draw(models,npc.attached?count:npc.first,&camera,fade,&stats,error,capacity);
         if(draw_result==C3_RENDER_BUSY){
             C3RenderRecoveryResult recovery=c3_render_recover(trace,"field",frames,C3_RECOVER_WAIT);
@@ -2371,6 +2433,7 @@ done:
     if(c3_render_recover(trace,"field",frames,result==1?C3_RECOVER_EXIT:C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT)result=1;
     c3_stage_renderer_set_ui_layer(NULL,0,0,0,0,0,0,NULL,0);free(top_layer);
     c3_pda_preview_close(&pda_preview);
+    c3_battle_general_stage_free_viewer(&move_stage);
     field_tv.view=NULL;
     c3_field_story_close(&story);
     for(uint32_t i=0;i<opened;++i)c3_title_close(storage+i);

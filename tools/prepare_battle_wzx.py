@@ -40,7 +40,7 @@ OVERRIDE_TABLE, OVERRIDE_ROWS = 0x80373750, 5872 // 16
 # fn_801DDEE4 search bands of lbl_80373750 (first, last exclusive) by type.
 OVERRIDE_BANDS = {1: (1, 0x11C), 2: (0x11E, 0x12A), 3: (0x12C, 0x15E), 4: (0x160, 0x160)}
 OVERRIDE_VARIANT_BAND = (0x162, 0x16E)
-MOVE_ROWS, MOVE_STRIDE, MOVE_COUNT, MOVE_WZX = 0x11C7C4, 56, 356, 0x30  # common REL section 125
+MOVE_ROWS, MOVE_STRIDE, MOVE_COUNT, MOVE_WZX = 0x11C7C4, 56, 358, 0x30  # common REL section 125: rows 0..0x165 (0x164 Shadow Rush)
 GLOBAL_ARCHIVE = "waza_sequence_global.fsys"
 
 # Status codes in the node record (+124). 0 = converted / payload ready.

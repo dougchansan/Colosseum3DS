@@ -470,6 +470,18 @@ test: pda-battle-preview-check
 pda-battle-preview-check: build/test_pda_battle_preview
 	./build/test_pda_battle_preview
 
+# The summary MOVES tab's move viewer (battle stage, WazaViewer): lifecycle on
+# a synthetic battle3d folder; pass a prepared boot/battle3d folder, a species
+# and moves to play real sequences.
+VIEWER_SOURCES = platform/3ds/battle_general_stage.c src/title.c src/battle3d_index.c src/battle_presentation.c src/particle.c src/particle_pack.c build/save_codec.c $(wildcard src/wzx_*.c)
+build/test_battle_viewer: tests/test_battle_viewer.c $(VIEWER_SOURCES) platform/3ds/battle_general_wzx.inc platform/3ds/battle_wzx_effects.inc platform/3ds/battle_general_stage.h $(HEADERS) | build
+	$(CC) $(CPPFLAGS) -Iplatform/3ds -Isrc -DC3_NO_GPU_SKIN -D_DEFAULT_SOURCE $(CFLAGS) tests/test_battle_viewer.c $(VIEWER_SOURCES) $(LDFLAGS) -lm -o $@
+all: build/test_battle_viewer
+test: battle-viewer-check
+.PHONY: battle-viewer-check
+battle-viewer-check: build/test_battle_viewer
+	./build/test_battle_viewer
+
 build/test_bottom_screen: tests/test_bottom_screen.c tests/bottom_screen_stubs/3ds.h platform/3ds/bottom_screen.c platform/3ds/bottom_screen.h src/bottom_ui.c include/colosseum3ds/bottom_ui.h | build
 	$(CC) $(CPPFLAGS) -Itests/bottom_screen_stubs -Iplatform/3ds $(CFLAGS) tests/test_bottom_screen.c platform/3ds/bottom_screen.c src/bottom_ui.c $(LDFLAGS) -o $@
 all: build/test_bottom_screen
