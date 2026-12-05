@@ -102,6 +102,26 @@ void c3_general_ui_set_bag_label(unsigned entry, const char *text)
     if (entry < C3_GUI_BAG_LABELS && text && text[0]) snprintf(bag_labels[entry], sizeof bag_labels[entry], "%s", text);
 }
 const char *c3_general_ui_bag_label(unsigned entry) { return entry < C3_GUI_BAG_LABELS ? bag_labels[entry] : ""; }
+/* Each party member's menu face, copied out of the P*DA pack before the
+ * battle (the pack itself is released before the stage loads). */
+#define FACE_MAX 24u
+static struct { uint8_t rgba[FACE_MAX * FACE_MAX * 4u]; uint8_t width, height; } faces[2][C3_GB_PARTY];
+void c3_general_ui_clear_faces(void) { memset(faces, 0, sizeof faces); }
+int c3_general_ui_set_face(unsigned side, unsigned index, const uint8_t *rgba, unsigned width, unsigned height)
+{
+    if (side >= 2 || index >= C3_GB_PARTY) return 0;
+    faces[side][index].width = faces[side][index].height = 0;
+    if (!rgba || !width || !height || width > FACE_MAX || height > FACE_MAX) return 0;
+    memcpy(faces[side][index].rgba, rgba, (size_t)width * height * 4u);
+    faces[side][index].width = (uint8_t)width; faces[side][index].height = (uint8_t)height;
+    return 1;
+}
+const uint8_t *c3_general_ui_face(unsigned side, unsigned index, unsigned *width, unsigned *height)
+{
+    if (side >= 2 || index >= C3_GB_PARTY || !faces[side][index].width) return NULL;
+    *width = faces[side][index].width; *height = faces[side][index].height;
+    return faces[side][index].rgba;
+}
 /* The open pocket's entries: bag entries (Items, Berries) or ball ids. */
 static unsigned pocket_list(const C3GeneralBattle *b, unsigned pocket, unsigned out[C3_GB_BAG])
 {
@@ -225,7 +245,9 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         const C3GeneralMon *mon = m != 255 ? &b->party[side][m] : NULL;
         snprintf(text, sizeof text, "%s Lv%u", mon ? mon->name : "-", mon ? mon->level : 0);
         int width = b->active_count == 2 ? 151 : 310;
-        c3_ui_hp(s, 5 + (int)slot * 159, side ? 2 : 47, width, text, hp, max ? max : 1);
+        unsigned face_width = 0, face_height = 0;
+        const uint8_t *face = mon ? c3_general_ui_face(side, m, &face_width, &face_height) : NULL;
+        c3_ui_hp_face(s, 5 + (int)slot * 159, side ? 2 : 47, width, text, hp, max ? max : 1, face, face_width, face_height);
     }
     c3_ui_panel(s, 5, 94, 310, 50);
     const char *message = e ? c3_general_ui_event_text(b, e) : ui->error[0] ? ui->error : "";

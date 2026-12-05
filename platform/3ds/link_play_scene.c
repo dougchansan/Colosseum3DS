@@ -13,6 +13,7 @@
 #include "n3ds_platform.h"
 #include "colosseum3ds/link_battle.h"
 #include "colosseum3ds/game_state.h"
+#include "colosseum3ds/pda.h"
 #include <3ds.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,27 @@ static int hook_turn_ready(void *ctx, C3GeneralBattle *view)
     return 1;
 }
 
+/* The HP boxes' menu faces, by species, from the P*DA pack (released again
+ * at once). The view's party order is fixed for the battle. */
+static unsigned load_faces(const C3GeneralBattle *view)
+{
+    unsigned set = 0;
+    c3_general_ui_clear_faces();
+    FILE *f = fopen("sdmc:/3ds/Colosseum3DS/boot/pda.c3pd", "rb");
+    long n = 0; uint8_t *data = NULL; C3PdaAssets pda = {0};
+    if (f && !fseek(f, 0, SEEK_END) && (n = ftell(f)) >= 64 && n <= 8 * 1024 * 1024 && !fseek(f, 0, SEEK_SET) &&
+        (data = malloc((size_t)n)) && fread(data, 1, (size_t)n, f) == (size_t)n && c3_pda_assets_open(&pda, data, (size_t)n))
+        for (unsigned side = 0; side < 2; ++side)
+            for (unsigned k = 0; k < view->party_count[side] && k < C3_GB_PARTY; ++k) {
+                unsigned w = 0, h = 0;
+                const uint8_t *face = c3_pda_face(&pda, c3_pda_species_face_key(&pda, view->party[side][k].species), &w, &h);
+                set += (unsigned)c3_general_ui_set_face(side, k, face, w, h);
+            }
+    if (f) fclose(f);
+    free(data);
+    return set;
+}
+
 int c3_link_play_battle(C3LinkSession *s, C3LinkMode mode, C3LinkBattleType type, unsigned rule, uint32_t seed,
                         const uint8_t party[6][C3_GB_POKEMON_SIZE], int autoplay, FILE *log, char *message, size_t capacity)
 {
@@ -142,6 +164,7 @@ int c3_link_play_battle(C3LinkSession *s, C3LinkMode mode, C3LinkBattleType type
     lb.new_turn = 0;
     log_turn(&ctx);
     make_view(&ctx, &view);
+    c3_link_play_log(log, "link_faces set=%u", load_faces(&view));
     C3BattleLinkHooks hooks = {0};
     hooks.ctx = &ctx; hooks.autoplay = autoplay; hooks.pump = hook_pump; hooks.submit = hook_submit; hooks.turn_ready = hook_turn_ready;
     hooks.control_mask = (c3_link_battle_local_positions(&lb) >> (ctx.viewer * 2)) & 3u;

@@ -53,6 +53,14 @@ enum { C3_GUI_BAG_ITEMS, C3_GUI_BAG_BALLS, C3_GUI_BAG_BERRIES, C3_GUI_BAG_USE, C
 uint32_t c3_general_ui_bag_message(unsigned entry);
 void c3_general_ui_set_bag_label(unsigned entry, const char *text);
 const char *c3_general_ui_bag_label(unsigned entry);
+/* The HP boxes show each Pokemon's menu face (pokemonFaceKey's poke_face
+ * crop, from the P*DA pack: include/colosseum3ds/pda.h c3_pda_face) in the
+ * top-right corner. The battle's caller sets them per side and party index
+ * (b->party[side][index]) before the scene runs; RGBA8, at most 24x24,
+ * copied. A Pokemon with none set shows the plain box. */
+void c3_general_ui_clear_faces(void);
+int c3_general_ui_set_face(unsigned side, unsigned index, const uint8_t *rgba, unsigned width, unsigned height);
+const uint8_t *c3_general_ui_face(unsigned side, unsigned index, unsigned *width, unsigned *height);
 typedef struct {
     C3GeneralUiPage page;
     unsigned cursor, position, target_cursor;

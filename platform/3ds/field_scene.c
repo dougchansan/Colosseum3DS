@@ -577,6 +577,17 @@ static int play_story_battle(C3FieldStory *story,C3GameState *state,uint32_t enc
              for(unsigned k=0;pda_data&&k<C3_GUI_BAG_LABELS;++k){char label[24];
                  if(c3_pda_text(&pda,c3_general_ui_bag_message(k),"","",label,sizeof label))c3_general_ui_set_bag_label(k,label);}
              if(trace){fprintf(trace,"field_battle_bag entries=%u pda=%d\n",(unsigned)battle->bag_count,pda_data!=NULL);fflush(trace);}
+             /* The HP boxes' menu faces: the hero's from their records
+              * (shiny, Unown form), the opponent's by species. */
+             unsigned faced=0;c3_general_ui_clear_faces();
+             for(unsigned side=0;pda_data&&side<2;++side)for(unsigned k=0;k<battle->party_count[side]&&k<C3_GB_PARTY;++k){
+                 const C3GeneralMon *mon=&battle->party[side][k];uint8_t r[C3_GB_POKEMON_SIZE];unsigned key=0,w=0,h=0;
+                 if(!side&&c3_game_state_pokemon(state,mon->party_slot,r)&&c3_pda_be16(r)==mon->species)key=c3_pda_face_key(&pda,r);
+                 if(!key)key=c3_pda_species_face_key(&pda,mon->species);
+                 const uint8_t *face=c3_pda_face(&pda,key,&w,&h);
+                 faced+=(unsigned)c3_general_ui_set_face(side,k,face,w,h);
+             }
+             if(trace){fprintf(trace,"field_battle_faces set=%u\n",faced);fflush(trace);}
              free(pda_data);}
 #ifdef C3_ROUNDTRIP_PROBE
             {char prefix[32];snprintf(prefix,sizeof prefix,"probe/battle_%lu",(unsigned long)encounter);
