@@ -679,3 +679,16 @@ test: launch-log-check
 .PHONY: launch-log-check
 launch-log-check: build/test_launch_log
 	./build/test_launch_log
+
+# Prepared-pack audit against the stage renderer's validate_asset rules
+# (the field load refuses a model these reject). Opt-in pack list:
+#   ./build/title_pack_check boot/f07b_*.c3t
+build/title_validate.inc: platform/3ds/title_renderer.c | build
+	python3 -c 'from pathlib import Path; s=Path("$<").read_text(); i=s.index("static bool valid_batch("); j=s.index("\n}\n",i)+3; k=s.index("static int validate_asset("); l=s.index("\n}\n",k)+3; Path("$@").write_text(s[i:j]+"\n"+s[k:l], newline="\n")'
+build/title_pack_check: tests/title_pack_check.c src/title.c build/title_validate.inc $(HEADERS) | build
+	$(CC) $(CPPFLAGS) -Ibuild $(CFLAGS) tests/title_pack_check.c src/title.c $(LDFLAGS) -lm -o $@
+all: build/title_pack_check
+.PHONY: title-pack-check
+title-pack-check: build/title_pack_check
+	python3 -m unittest discover -s tests -p 'test_title_pack_check.py' -v
+test: title-pack-check

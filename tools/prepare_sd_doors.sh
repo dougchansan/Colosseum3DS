@@ -17,10 +17,12 @@
 # compress tools/compress_packs.py --codec zstd --max-texture 512 (needs numpy and zstd;
 #          the gcc host container has neither, so run this step in WSL Ubuntu)
 # check    tools/check_door_packs.py: fails when a floor with door rows has no door
-#          table, or a table, treasure table or door model is missing from <output>
+#          table, or a table, treasure table or door model is missing from <output>;
+#          then build/title_pack_check (make build/title_pack_check): fails when the
+#          3DS renderer would refuse a door model (stale tour packs, defect #99)
 # all      the three in order (default)
 set -eu
-[ $# -ge 3 ] || { sed -n '2,18p' "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,20p' "$0" >&2; exit 2; }
 disc=$1 models=$2 output=$3 step=${4:-all}
 tools=$(dirname "$0")
 case $step in prepare|all)
@@ -38,5 +40,13 @@ case $step in compress|all)
   python3 "$tools/compress_packs.py" "$output" --codec zstd --max-texture 512 ;;
 esac
 case $step in check|compress|all)
-  python3 "$tools/check_door_packs.py" --doors "$output" --boot "$output" ;;
+  python3 "$tools/check_door_packs.py" --doors "$output" --boot "$output"
+  check="$tools/../build/title_pack_check"
+  [ -x "$check" ] || { echo "$check is missing: run make build/title_pack_check" >&2; exit 2; }
+  if ls "$output"/*.c3t >/dev/null 2>&1; then
+    status=0
+    "$check" "$output"/*.c3t >"$output.renderer.txt" || status=$?
+    grep -v ': ok ' "$output.renderer.txt" || true
+    [ "$status" -eq 0 ] || { echo "renderer would refuse packs above; see $output.renderer.txt" >&2; exit 1; }
+  fi ;;
 esac
