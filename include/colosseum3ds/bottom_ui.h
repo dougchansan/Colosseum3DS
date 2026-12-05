@@ -94,6 +94,12 @@ void c3_ui_row_value(C3BottomUi *ui,int y,const char *label,const char *value,in
 void c3_ui_footer(C3BottomUi *ui,const char *text);
 void c3_ui_choices(C3BottomUi *ui,int yes);
 void c3_ui_hp(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned maximum);
+/* c3_ui_hp with the Pokemon's menu face (RGBA8, the P*DA's 21x21 poke_face
+ * crop) in the box's top-right corner; the name and bar make room for it.
+ * A NULL face draws the plain box. */
+#define C3_UI_HP_FACE_SIZE 21
+void c3_ui_hp_face(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned maximum,
+    const uint8_t *face,unsigned face_width,unsigned face_height);
 /* c3_ui_hp's 5-pixel bar alone, in its green/yellow/red. */
 void c3_ui_hp_bar(C3BottomUi *ui,int x,int y,int width,unsigned hp,unsigned maximum);
 void c3_ui_experience(C3BottomUi *ui,int x,int y,int width,uint32_t progress,uint32_t range);

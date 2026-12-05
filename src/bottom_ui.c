@@ -749,12 +749,20 @@ void c3_ui_hp_bar(C3BottomUi *ui,int x,int y,int width,unsigned hp,unsigned max)
 }
 
 void c3_ui_hp(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned max)
+{c3_ui_hp_face(ui,x,y,width,name,hp,max,NULL,0,0);}
+
+void c3_ui_hp_face(C3BottomUi *ui,int x,int y,int width,const char *name,unsigned hp,unsigned max,
+    const uint8_t *face,unsigned face_width,unsigned face_height)
 {
     char value[48];
     if(width<80||width>310)return;
+    /* The face sits in the box's top-right corner, over the name and bar
+     * rows; both stop short of it, the HP numbers stay full width below. */
+    int room=face&&face_width&&face_height?C3_UI_HP_FACE_SIZE+5:0;
     panel(ui,C3_UI_HP_FRAME,x,y,width,43);
-    c3_ui_text(ui,x+8,y+4,width-16,1,name,C3_UI_WHITE);
-    c3_ui_hp_bar(ui,x+9,y+21,width-18,hp,max);
+    c3_ui_text(ui,x+8,y+4,width-16-room,1,name,C3_UI_WHITE);
+    c3_ui_hp_bar(ui,x+9,y+21,width-18-room,hp,max);
+    if(room)c3_ui_rgba(ui,face,face_width,face_height,x+width-8-C3_UI_HP_FACE_SIZE,y+3,C3_UI_HP_FACE_SIZE,C3_UI_HP_FACE_SIZE);
     c3_ui_text(ui,x+9,y+26,32,1,"HP",C3_UI_WHITE);
     snprintf(value,sizeof value,"%u / %u",hp,max);
     c3_ui_text_right(ui,x+width-10,y+26,width-44,value,C3_UI_WHITE);

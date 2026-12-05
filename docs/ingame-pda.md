@@ -59,7 +59,9 @@ The converter verifies the exact pinned DOL and common REL hashes and the
 reviewed sizes/SHA256 hashes of `common.fsys`, `pda_menu.fsys`,
 `pocket_menu.fsys`, `mail000.fsys`, `mail001.fsys`, `mail002.fsys` and
 `poke_face.fsys` (the menu faces the party list shows: each face table row's
-42x42 crop, the shiny row for flag bit 7, halved to 21x21). It refuses
+42x42 crop, the shiny row for flag bit 7, halved to 21x21; the battle's
+bottom-screen HP boxes show the same faces in their top-right corner, the
+hero's by record, the opponent's and a link partner's by species). It refuses
 existing outputs and writes a provenance manifest beside the pack. The current
 complete pack is **2,495,879 bytes / 6,389 entries**, including original item
 effect parameters, full learning/evolution data, nature rates and machine IDs.

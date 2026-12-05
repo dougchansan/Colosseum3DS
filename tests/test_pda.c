@@ -287,6 +287,12 @@ int main(int argc,char **argv)
         p[0xcb]=1;CHECK(c3_pda_face_key(&assets,p)==0x33d);
         p[0xcb]=0;w16(p,196);CHECK(c3_pda_face_key(&assets,p)==0);
         w16(p,0);CHECK(c3_pda_face_key(&assets,p)==0);
+        /* By species alone (the battle's opponents): plain face, Unown A. */
+        CHECK(c3_pda_species_face_key(&assets,197)==5&&c3_pda_species_face_key(&assets,201)==7);
+        CHECK(c3_pda_species_face_key(&assets,196)==0&&c3_pda_species_face_key(&assets,0)==0&&c3_pda_species_face_key(&assets,413)==0);
+        unsigned fw=0,fh=0;const uint8_t *face=c3_pda_face(&assets,5,&fw,&fh);
+        CHECK(face&&fw==21&&fh==21&&face==c3_pda_entry(&assets,6,C3_PDA_FACE_IMAGE+5,&n)+8);
+        CHECK(!c3_pda_face(&assets,0,&fw,&fh)&&!c3_pda_face(&assets,0x7fff,&fw,&fh));
     }
     snprintf(save_path,sizeof save_path,"%s/read.gci",directory);CHECK(c3_game_state_save(&state,save_path,error));CHECK(c3_game_state_load(&reload,save_path,pack_path,error));
     CHECK(c3_game_state_mail(&reload,0,&mail)&&mail.read);CHECK(c3_game_state_get_flag(&reload,1501,&value)&&value==3);CHECK(c3_game_state_mail_settings(&reload,&sort,&tone)&&sort==1&&tone==1);

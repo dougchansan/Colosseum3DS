@@ -358,6 +358,21 @@ int main(void)
     c3_ui_hp(&ui,0,0,150,"UMBREON",0,0);c3_ui_hp(&ui,170,180,150,"ESPEON",UINT_MAX,UINT_MAX);
     /* Both letters of the left label must fit beside the numeric field. */
     assert(ui.pixels[((26u*320u)+17u)*3u]==(C3_UI_WHITE>>16));
+    {   /* The menu face sits in the top-right corner; the bar stops short of it. */
+        uint8_t face[21u*21u*4u];
+        for(unsigned i=0;i<21u*21u;++i){face[i*4u]=0x12;face[i*4u+1u]=0x34;face[i*4u+2u]=0x56;face[i*4u+3u]=255;}
+        c3_ui_rect(&ui,0,0,320,240,0);
+        c3_ui_hp_face(&ui,5,47,151,"SUDOWOODO Lv35",94,94,face,21,21);
+        const unsigned char *corner=ui.pixels+((50u*320u)+(5u+151u-8u-21u))*3u,*last=ui.pixels+((70u*320u)+(5u+151u-9u))*3u;
+        assert(corner[0]==0x12&&corner[1]==0x34&&corner[2]==0x56&&last[0]==0x12&&last[2]==0x56);
+        /* Bar row (y+22): green up to x+width-37, nothing green after it. */
+        const unsigned char *bar_end=ui.pixels+((69u*320u)+(5u+151u-37u))*3u,*past=ui.pixels+((69u*320u)+(5u+151u-31u))*3u;
+        assert(bar_end[1]==0xc6&&!(past[0]==0x50&&past[1]==0xc6));
+        /* No face: the plain box, bar full width. */
+        c3_ui_rect(&ui,0,0,320,240,0);
+        c3_ui_hp_face(&ui,5,47,151,"SUDOWOODO Lv35",94,94,NULL,21,21);
+        assert(ui.pixels[((69u*320u)+(5u+151u-11u))*3u+1u]==0xc6);
+    }
     C3GameSummary summary={.name="WES",.floor=1,.money=1000};
     summary.party[0].species=197;summary.party[0].hp=summary.party[0].max_hp=89;
     summary.party[1].species=196;summary.party[1].hp=summary.party[1].max_hp=74;

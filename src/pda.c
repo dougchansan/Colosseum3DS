@@ -164,6 +164,25 @@ unsigned c3_pda_face_key(const C3PdaAssets *a,const uint8_t p[312])
     const uint8_t *d=c3_pda_entry(a,15,species,&n);
     return d?c3_pda_be16(d+0x10eu+rare*8u):0;
 }
+unsigned c3_pda_species_face_key(const C3PdaAssets *a,unsigned species)
+{
+    size_t n;
+    if(!species||species>=413)return 0;
+    if(species==201){const uint8_t *forms=c3_pda_entry(a,18,3,&n);return forms?c3_pda_be16(forms):0;}
+    const uint8_t *d=c3_pda_entry(a,15,species,&n);
+    return d?c3_pda_be16(d+0x10eu):0;
+}
+const uint8_t *c3_pda_face(const C3PdaAssets *a,unsigned key,unsigned *width,unsigned *height)
+{
+    size_t n;const uint8_t *d=key?c3_pda_entry(a,6,C3_PDA_FACE_IMAGE+key,&n):NULL;
+    if(!d||n<8)return NULL;
+    uint32_t w=(uint32_t)d[0]|(uint32_t)d[1]<<8|(uint32_t)d[2]<<16|(uint32_t)d[3]<<24;
+    uint32_t h=(uint32_t)d[4]|(uint32_t)d[5]<<8|(uint32_t)d[6]<<16|(uint32_t)d[7]<<24;
+    if(!w||!h||w>64||h>64||n!=8u+(size_t)w*h*4u)return NULL;
+    if(width)*width=w;
+    if(height)*height=h;
+    return d+8;
+}
 static uint32_t heart_initial(const C3GameState *state,const uint8_t p[312])
 {
     size_t n=0;const uint8_t *body=c3_game_state_body(state,&n);unsigned id=c3_pda_be16(p+0xd8);

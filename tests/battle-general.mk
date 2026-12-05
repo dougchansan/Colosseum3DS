@@ -32,6 +32,11 @@ all: build/test_shadow_moves
 build/test_battle_command_input: tests/test_battle_command_input.c platform/3ds/battle_general_scene.c platform/3ds/battle_general_scene.h src/bottom_ui.c $(BATTLE_GENERAL_SOURCES) include/colosseum3ds/press_gate.h include/colosseum3ds/battle_general.h build/battle_rng_source.h $(HEADERS) $(UPSTREAM)
 	$(CC) $(CPPFLAGS) -Iplatform/3ds -Ibuild -Isrc $(CFLAGS) tests/test_battle_command_input.c platform/3ds/battle_general_scene.c src/bottom_ui.c $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -lm -o $@
 all: build/test_battle_command_input
+# Host render of the battle's bottom screen with the HP boxes' menu faces
+# (private ui.c3ui and pda.c3pd by path): build/render_battle_hud_preview ui pda out.ppm [page].
+build/render_battle_hud_preview: tools/render_battle_hud_preview.c platform/3ds/battle_general_scene.c platform/3ds/battle_general_scene.h src/bottom_ui.c src/pda.c $(BATTLE_GENERAL_SOURCES) include/colosseum3ds/battle_general.h build/battle_rng_source.h $(HEADERS) $(UPSTREAM)
+	$(CC) $(CPPFLAGS) -Iplatform/3ds -Ibuild -Isrc $(CFLAGS) tools/render_battle_hud_preview.c platform/3ds/battle_general_scene.c src/bottom_ui.c src/pda.c $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -lm -o $@
+all: build/render_battle_hud_preview
 .PHONY: battle-general-check
 battle-general-check: build/test_battle_general build/test_battle_turn_rules build/test_battle_trainer_ai build/test_move_forget build/test_battle_hyper build/test_shadow_moves build/test_battle3d_index build/test_wzx_player build/test_battle_command_input
 	./build/test_battle_general

@@ -44,6 +44,12 @@ int c3_pda_shadow_experience(const C3PdaAssets *assets,const uint8_t pokemon[312
  * C3_PDA_FACE_IMAGE + key. */
 #define C3_PDA_FACE_IMAGE 0x10000u
 unsigned c3_pda_face_key(const C3PdaAssets *assets,const uint8_t pokemon[312]);
+/* pokemonFaceKey for a Pokemon known only by species (an opponent's or a
+ * link partner's): the plain face, Unown's form A. 0 when there is none. */
+unsigned c3_pda_species_face_key(const C3PdaAssets *assets,unsigned species);
+/* The packed face for a face key: RGBA8 rows of *width x *height (21x21),
+ * NULL when the pack has none. */
+const uint8_t *c3_pda_face(const C3PdaAssets *assets,unsigned key,unsigned *width,unsigned *height);
 /* A Shadow Pokemon's heart gauge as the summary bar draws it
  * (pokemonToMenuPokemonStatusSubBar / pokemonToMenuPokemonStatus): range is
  * the full gauge (fn_801EEEB8: the save's Shadow runtime table, row
