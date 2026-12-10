@@ -179,6 +179,34 @@ int main(int argc,char **argv)
     write_file(packpath,pack,PACK_SIZE);
     CHECK(c3_game_state_new(&state,NULL,0x12345678,packpath,error));
     CHECK(c3_game_state_summary(&state,&summary) && !strcmp(summary.name,"WES"));
+    {   /* Poke Coupons (hero +0xA88) and the lifetime total (hero +0xA8C):
+         * scriptAddPokecoupon adds to both, takes from the coupons alone;
+         * the setters clamp to 0..9,999,999; the save carries both. */
+        C3GameState coupons={0},reload={0};uint32_t total=1,now=0;size_t size;const unsigned char *body;
+        char couponpath[1024];snprintf(couponpath,sizeof couponpath,"%s/coupons.gci",directory);
+        CHECK(c3_game_state_coupons(NULL,&total)==0&&total==0);
+        CHECK(!c3_game_state_add_coupons(NULL,1,NULL)&&!c3_game_state_set_coupons(NULL,1));
+        CHECK(c3_game_state_new(&coupons,NULL,0x12345678,packpath,error));
+        CHECK(c3_game_state_coupons(&coupons,&total)==0&&total==0);
+        CHECK(c3_game_state_add_coupons(&coupons,100,&now)&&now==100);
+        CHECK(c3_game_state_coupons(&coupons,&total)==100&&total==100);
+        CHECK(c3_game_state_add_coupons(&coupons,-30,&now)&&now==70);
+        CHECK(c3_game_state_coupons(&coupons,&total)==70&&total==100);
+        CHECK(c3_game_state_add_coupons(&coupons,-500,&now)&&now==0);     /* floor 0 */
+        CHECK(c3_game_state_coupons(&coupons,&total)==0&&total==100);
+        CHECK(c3_game_state_set_coupons(&coupons,9999990)&&c3_game_state_add_coupons(&coupons,50,&now)&&now==9999999);
+        CHECK(c3_game_state_coupons(&coupons,&total)==9999999&&total==150);
+        CHECK(c3_game_state_set_coupons(&coupons,-4)&&c3_game_state_coupons(&coupons,NULL)==0);
+        CHECK(c3_game_state_set_coupons(&coupons,12345678)&&c3_game_state_coupons(&coupons,NULL)==9999999);
+        CHECK(c3_game_state_set_coupons(&coupons,4321)&&c3_game_state_add_coupons(&coupons,0x7fffffff,&now)&&now==0); /* s32 wrap, as the original */
+        CHECK(c3_game_state_set_coupons(&coupons,4321));
+        body=c3_game_state_body(&coupons,&size);CHECK(size==C3_SAVE_BODY_SIZE);
+        CHECK(r32(body+0x70+0xa88)==4321&&r32(body+0x70+0xa8c)==0); /* the total wrapped too */
+        CHECK(c3_game_state_save(&coupons,couponpath,error));
+        CHECK(c3_game_state_load(&reload,couponpath,packpath,error));
+        CHECK(c3_game_state_coupons(&reload,&total)==4321&&total==0);
+        c3_game_state_free(&coupons);c3_game_state_free(&reload);CHECK(unlink(couponpath)==0);
+    }
     {   /* mailAddMailbox: append once, unread; reject IDs past the box. */
         C3GameState mailbox={0};unsigned count=0,before_count;C3GameMail mail;
         CHECK(c3_game_state_new(&mailbox,NULL,0x12345678,packpath,error));
