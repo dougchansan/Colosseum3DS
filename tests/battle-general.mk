@@ -24,8 +24,13 @@ all: build/test_move_forget
 build/test_battle_hyper: tests/test_battle_hyper.c $(BATTLE_GENERAL_SOURCES) include/colosseum3ds/battle_general.h build/battle_rng_source.h $(HEADERS) $(UPSTREAM)
 	$(CC) $(CPPFLAGS) -Ibuild -Isrc $(CFLAGS) tests/test_battle_hyper.c $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -lm -o $@
 all: build/test_battle_hyper
+# Ball send-out growth and timing (synthetic; a battle3d dir as argument checks every ball's open/out packs).
+build/test_battle_send_out: tests/test_battle_send_out.c src/wzx_player.c src/wzx_index.c include/colosseum3ds/battle_send_out.h include/colosseum3ds/wzx_player.h include/colosseum3ds/wzx_index.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_battle_send_out.c src/wzx_player.c src/wzx_index.c $(LDFLAGS) -lm -o $@
+all: build/test_battle_send_out
+
 .PHONY: battle-general-check
-battle-general-check: build/test_battle_general build/test_battle_turn_rules build/test_battle_trainer_ai build/test_move_forget build/test_battle_hyper build/test_battle3d_index build/test_wzx_player
+battle-general-check: build/test_battle_general build/test_battle_turn_rules build/test_battle_trainer_ai build/test_move_forget build/test_battle_hyper build/test_battle3d_index build/test_wzx_player build/test_battle_send_out
 	./build/test_battle_general
 	./build/test_battle_turn_rules
 	./build/test_battle_trainer_ai
@@ -33,6 +38,7 @@ battle-general-check: build/test_battle_general build/test_battle_turn_rules bui
 	./build/test_battle_hyper
 	./build/test_battle3d_index
 	./build/test_wzx_player
+	./build/test_battle_send_out
 
 test: battle-general-check
 

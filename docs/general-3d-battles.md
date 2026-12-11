@@ -32,7 +32,9 @@ Converters need the HSD parser as an LF export of the pinned commit
   and the floor's environment sound; the field's music returns afterwards.
 - Intro: the battle floor's appear sequence, else the trainer intro (0x5F).
 - Send-out: the Poke Ball's open then out sequences with the cry; recall the
-  in sequence; faint the faint clip and the downin sequence.
+  in sequence; faint the faint clip and the downin sequence. The Pokemon is
+  hidden through the open sequence and grows out of the ball when the out
+  sequence starts (`include/colosseum3ds/battle_send_out.h`).
 - Moves: the attacker's own WZX sequence (PKX override for its species
   first) run to completion, then the defender's damage sequence; the HP drop
   waits for that sequence's damage mark. Each owner plays the PKX entry its
@@ -62,6 +64,11 @@ Converters need the HSD parser as an LF export of the pinned commit
   animation; lightning is untextured.
 - Models that carry the Pokemon (Dig, Fly, Dive): the owner follows the
   effect joint's position, not its rotation or scale.
+- Ball out sequences: their carrier joint (scale 0 to 1 over 11 frames) is
+  singular at frame 0, so the converter does not keep it; the stage applies
+  that joint's curve (sampled from all twelve balls' DATs) to the owner when
+  the carrier starts. The trainer's own throw special (item field 0x11,
+  fightTrainerBallThrowEffect) is not played yet.
 - Particles draw unlit, POINT as quads; 1536 particles per launch; AppSRT
   scale/rotation is identity.
 - Models: approximations per pack in the reports (merged skin tracks,

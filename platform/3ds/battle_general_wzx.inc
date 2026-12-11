@@ -33,6 +33,7 @@ typedef struct {
      * the owner follows that joint's motion from where it started. */
     int32_t drive_node;
     float drive_base[3], drive_ref[3];
+    uint16_t special;         /* battle special id (kind 4 runs), else 0 */
     uint8_t active, kind;
 } WzxRun;
 struct C3BattleWzxLayer {
@@ -333,6 +334,13 @@ static int be_start(void *user, uint32_t i, const C3WzxNode *n)
         s->transforms[m][3] = om >= 0 ? s->transforms[om][3] : 0;
         s->transforms[m][4] = om >= 0 ? s->transforms[om][4] : 1;
         s->clocks[m] = 0; s->clips[m] = 0; r->node_live[i] = 1;
+        /* A ball's out carrier: the Pokemon grows out of the ball on the
+         * carrier joint's scale, which the prepared pack does not keep
+         * (battle_send_out.h). */
+        if (c3_wzx_payload_u32(n, 0x10) && om >= 0 && r->owner < 4 && r->kind == 4 && c3_send_out_is_ball_out(r->special)) {
+            s->appear[om] = 0;
+            if (s->trace) { fprintf(s->trace, "wzx_send_out_emerge owner=%u special=%#x ticks=%u\n", r->owner, r->special, C3_SEND_OUT_EMERGE_TICKS); fflush(s->trace); }
+        }
         if (c3_wzx_payload_u32(n, 0x10) && om >= 0 && r->drive_node < 0) {
             /* _wazaSequenceModelEntryStart: drive attaches the owner to joint drive_part. */
             if (!c3_title_animate(&s->models[m], 0, 0)) return 1;
@@ -545,6 +553,7 @@ static WzxRun *wzx_begin_id(C3BattleGeneralStage *s, const char *name, unsigned 
     if (!r) return NULL;
     memset(r, 0, sizeof *r);
     r->sequence = q; r->owner = owner; r->target = target; r->kind = (uint8_t)kind; r->drive_node = -1;
+    r->special = (uint16_t)(kind == 4 && id >= 0x1000 ? id & 0xFFF : 0);
     int32_t timing[16] = {0};
     unsigned entry = q->pack.entry < C3_BATTLE3D_ENTRIES ? q->pack.entry : 0;
     for (unsigned k = 0; k < 4; ++k) timing[k] = (int32_t)s->timing[owner][entry][k];
