@@ -55,7 +55,7 @@ test: battle-general-check
 # argument plays the Shadow appearance: partner cut-in, then the aura).
 BATTLE_STAGE_SOURCES = platform/3ds/battle_general_stage.c src/battle3d_index.c src/title.c src/particle.c src/particle_pack.c src/wzx_damage.c src/wzx_player.c src/wzx_index.c src/wzx_camera.c src/wzx_confusion.c
 build/test_battle_general_stage: tests/test_battle_general_stage.c $(BATTLE_STAGE_SOURCES) platform/3ds/battle_general_wzx.inc platform/3ds/battle_wzx_effects.inc platform/3ds/battle_general_stage.h $(BATTLE_GENERAL_SOURCES) build/battle_rng_source.h $(HEADERS) $(UPSTREAM)
-	$(CC) $(CPPFLAGS) -D_DEFAULT_SOURCE -Iplatform/3ds -Ibuild -Isrc $(CFLAGS) tests/test_battle_general_stage.c $(BATTLE_STAGE_SOURCES) $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -lm -o $@
+	$(CC) $(CPPFLAGS) -D_DEFAULT_SOURCE -Iplatform/3ds -Ibuild -Isrc $(CFLAGS) tests/test_battle_general_stage.c $(BATTLE_STAGE_SOURCES) $(BATTLE_GENERAL_SOURCES) $(LDFLAGS) -Wl,--wrap=fopen -lm -o $@
 all: build/test_battle_general_stage
 test: battle-general-stage-check
 .PHONY: battle-general-stage-check

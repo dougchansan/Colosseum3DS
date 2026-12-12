@@ -67,6 +67,9 @@ typedef struct {
     uint32_t wzx_damage_target;
     void *wzx_damage_run;
     uint8_t wzx_attack_wait, wzx_hp_wait, wzx_move, particle_bind_logged;
+    /* A move's attack pack ended: fightWazaDoEffect moves on to damage without
+       waiting for the user's motion to finish. */
+    uint8_t wzx_motion_free;
     uint32_t wzx_id; /* move id, or 0x1000|special, of the sequence being started */
     int (*sound_cue)(uint32_t, uint32_t, char *, size_t);
     int (*sound_cue_pan)(uint32_t sound, float pan); /* optional: panned playback */

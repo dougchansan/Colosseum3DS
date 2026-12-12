@@ -392,7 +392,7 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
         int m=e->actor<4?model_for_slot(s,e->actor):-1;
         unsigned role=c3_general_view_move_role(s->pack,e->move);
         s->presentation.duration_ms=s->message_ms;
-        s->wzx_move=0;s->wzx_damage[0]=0;s->wzx_damage_run=NULL;
+        s->wzx_move=0;s->wzx_motion_free=0;s->wzx_damage[0]=0;s->wzx_damage_run=NULL;
         if(s->wzx&&e->actor<4){
             unsigned pkx=slot_pkx(s,e->actor);
             const char *attack=c3_wzx_index_move(&s->wzx->index,e->move,1,(uint16_t)pkx,0);
@@ -408,7 +408,7 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
             }
             s->wzx_id=e->move;
             if(attack&&wzx_begin(s,attack,kind,e->actor,e->target)){
-                s->wzx_move=1;s->wzx_attack_wait=1;
+                s->wzx_move=1;s->wzx_attack_wait=1;s->wzx_motion_free=kind==1;
                 c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
                 break;
             }
@@ -596,7 +596,7 @@ int c3_battle_general_stage_viewer_move(C3BattleGeneralStage *s,uint16_t move,un
 {
     if(!s||!s->viewer||!root){fail(error,cap,"Invalid move viewer.");return -1;}
     if(s->initialized){if(!c3_stage_renderer_try_shutdown()){fail(error,cap,"Renderer busy during move change.");return -1;}s->initialized=0;}
-    wzx_release_batch(s);
+    wzx_release_batch(s);wzx_flush(s); /* the viewer shows one move at a time: nothing to keep */
     if(s->wzx){c3_wzx_camera_end(&s->wzx->camera);s->wzx->sequence_camera=0;s->wzx->camera.idle_disabled=1;s->camera=s->wzx->home;}
     viewer_seat(s);
     s->viewer_move=0;s->viewer_name[0]=0;s->viewer_kind=0;s->viewer_role=0;s->viewer_gap_ms=0;s->viewer_loops=0;
@@ -696,7 +696,9 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
     }
     /* The damage effect holds the timeline only until its HP gate; its
      * particles and floor flash finish behind the following events. */
-    else if(s->presentation.waiting&&!active&&!s->wzx_attack_wait&&(!s->damage.active||s->damage.hp_gates))c3_battle_presentation_wait(&s->presentation,0);
+    else if(s->presentation.waiting&&(!active||s->wzx_motion_free)&&!s->wzx_attack_wait&&(!s->damage.active||s->damage.hp_gates)){
+        s->wzx_motion_free=0;c3_battle_presentation_wait(&s->presentation,0);
+    }
     if(!c3_battle_presentation_step(&s->presentation,ms,event,s))return fail(error,cap,"Battle presentation timeline failed.");
     if(s->error[0])return fail(error,cap,s->error);
     for(uint32_t i=0;i<s->count;++i){
@@ -775,6 +777,14 @@ int c3_battle_general_stage_prepare(C3BattleGeneralStage *s,const C3BattlePrevie
     for(uint32_t i=0;i<count;++i){moves|=e[i].kind==C3_PREVIEW_EVENT_MOVE||(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].effect);
         cutin|=e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].cutin;}
     if(!moves&&!cutin&&s->count==s->wzx->base_count)return 1;
+    /* Packs stay loaded across turns: a batch whose packs are all in hand
+     * (and add no effect model) needs neither the card nor a renderer
+     * restart, which on the console took seconds right before the move. */
+    if(!cutin&&s->count==s->wzx->base_count&&wzx_batch_cached(s,e,count)){
+        wzx_release_batch(s);
+        if(s->trace){fprintf(s->trace,"wzx_prepare cached sequences=%u banks=%u opened=0\n",s->wzx->sequence_count,s->wzx->bank_count);fflush(s->trace);}
+        return 1;
+    }
     if(s->initialized){if(!c3_stage_renderer_try_shutdown())return fail(error,cap,"Renderer busy during effect preparation.");s->initialized=0;}
     c3_particle_cancel(&s->particles);c3_wzx_damage_cancel(&s->damage);
     cutin_swap(s,0);s->cutin_model=-1; /* released with the batch's models */

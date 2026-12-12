@@ -19,8 +19,22 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
 static char error[256];
 
-/* Stub renderer: the stage's GPU side always succeeds. */
-int c3_stage_renderer_init(const C3Title *const *m, size_t n, char *e, size_t c) { (void)m; (void)n; (void)e; (void)c; return C3_RENDER_OK; }
+/* Card reads (linked with --wrap=fopen): on the console every open in
+ * boot/battle3d scans that 2200-entry FAT directory (boot_index.h). */
+static unsigned card_opens;
+FILE *__real_fopen(const char *path, const char *mode);
+FILE *__wrap_fopen(const char *path, const char *mode)
+{
+    if (mode && mode[0] == 'r') ++card_opens;
+    return __real_fopen(path, mode);
+}
+
+/* Stub renderer: the stage's GPU side always succeeds. Restarts and the
+ * first arena model's floor colour are recorded. */
+static unsigned renderer_inits;
+static int floor_model = -1, floor_on;
+static uint8_t floor_rgb[3];
+int c3_stage_renderer_init(const C3Title *const *m, size_t n, char *e, size_t c) { (void)m; (void)n; (void)e; (void)c; ++renderer_inits; return C3_RENDER_OK; }
 void c3_stage_renderer_request_gpu_skin(uint64_t m) { (void)m; }
 int c3_stage_renderer_validate(const C3Title *t, char *e, size_t c) { (void)t; (void)e; (void)c; return 1; }
 uint64_t c3_stage_renderer_gpu_skin_mask(size_t m) { (void)m; return 0; }
@@ -33,7 +47,11 @@ int c3_stage_renderer_distortion_program(const C3WzxConfusionProgram *p, char *e
 int c3_stage_renderer_draw(const C3Title *const *m, size_t n, const C3TitleCamera *cam, float f, C3TitleRenderStats *s, char *e, size_t c)
 { (void)m; (void)n; (void)cam; (void)f; (void)s; (void)e; (void)c; return C3_RENDER_OK; }
 int c3_stage_renderer_set_static(size_t m, bool on) { (void)m; (void)on; return 1; }
-int c3_stage_renderer_set_modulation(size_t m, const uint8_t rgb[3]) { (void)m; (void)rgb; return 1; }
+int c3_stage_renderer_set_modulation(size_t m, const uint8_t rgb[3])
+{
+    if ((int)m == floor_model) { floor_on = rgb != NULL; if (rgb) memcpy(floor_rgb, rgb, 3); }
+    return 1;
+}
 int c3_stage_renderer_particle_pack(const C3ParticlePack *p, char *e, size_t c) { (void)p; (void)e; (void)c; return C3_RENDER_OK; }
 int c3_stage_renderer_particles(const C3ParticleSystem *s, const float a[12]) { (void)s; (void)a; return 1; }
 int c3_stage_renderer_particles_set(unsigned i, const C3ParticleSystem *s, const float a[12]) { (void)i; (void)s; (void)a; return 1; }
@@ -120,6 +138,77 @@ static int appearance(const char *root, const C3Battle3dIndex *x, int with_cutin
     return (int)cutin_frames;
 }
 
+/* Secret Power (move 290, WZX group 0x122: wzx_himitunochikara_attack and
+ * _damage, no variant or PKX override rows) from Umbreon on position 0 at
+ * position 2, two turns running, as on Mt. Battle and in Realgam Tower.
+ *
+ * The attack pack dims the floor (type-0 key 0x80808080 -> 0x803A3A3A over
+ * 50 ticks, then held) and its control node ends it 15 ticks after the hit
+ * mark; the damage pack starts dim (0x803A3A3A held 80 ticks, then back to
+ * 0x80808080). fightWazaWzxTypeFuncNormal waits only for the attack
+ * sequence (fightWazaDoEffect: fn_801DA94C, free, return) before starting
+ * the damage one in the same frame, so the floor never lights up between
+ * them, although the attacker's motion is still playing.
+ *
+ * The second turn plays the same packs: they stay loaded, so it opens no
+ * file and does not restart the renderer (the console's per-turn hitch:
+ * every open in boot/battle3d costs up to ~0.85 s). */
+static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigned turn, FILE *trace)
+{
+    const uint16_t hp[4] = {50, 50, 50, 50};
+    C3BattlePreviewEvent e[2]; memset(e, 0, sizeof e);
+    e[0].kind = C3_PREVIEW_EVENT_MOVE; e[0].sequence = 10 * turn + 1; e[0].group = 10 * turn; e[0].actor = 0; e[0].target = 2; e[0].move = 290;
+    memcpy(e[0].hp, hp, sizeof hp); memcpy(e[0].hp_before, hp, sizeof hp);
+    snprintf(e[0].text, sizeof e[0].text, "UMBREON used SECRET POWER!");
+    e[1].kind = C3_PREVIEW_EVENT_HP; e[1].sequence = 10 * turn + 2; e[1].group = 10 * turn; e[1].actor = 0; e[1].target = 2;
+    memcpy(e[1].hp, hp, sizeof hp); memcpy(e[1].hp_before, hp, sizeof hp); e[1].hp[2] = (uint16_t)(50 - 10 * turn);
+    unsigned opens = card_opens, inits = renderer_inits;
+    long at = ftell(trace);
+    CHECK(c3_battle_general_stage_prepare(s, e, 2, root, error, sizeof error));
+    opens = card_opens - opens; inits = renderer_inits - inits;
+    CHECK(c3_battle_general_stage_submit(s, e, 2));
+    long first_dim = -1, last_dim = -1, lit_between = 0, steps = 0;
+    long lit_from = -1;
+    for (; steps < 3000 && !c3_battle_general_stage_idle(s); ++steps) {
+        CHECK(c3_battle_general_stage_step(s, 16, error, sizeof error));
+        int dim = floor_on && floor_rgb[0] < 0x80;
+        if (dim) {
+            if (first_dim < 0) first_dim = steps;
+            if (lit_from >= 0) { lit_between += steps - lit_from; lit_from = -1; }
+            last_dim = steps;
+        } else if (first_dim >= 0 && lit_from < 0) lit_from = steps;
+    }
+    CHECK(steps < 3000);
+    /* Both halves played, attack then damage. */
+    char text[4096] = ""; fseek(trace, at, SEEK_SET);
+    size_t got = fread(text, 1, sizeof text - 1, trace); text[got] = 0; fseek(trace, 0, SEEK_END);
+    const char *attack = strstr(text, "wzx_begin name=wx_555_0CA82000.c3w kind=1 owner=0 entry=1");
+    const char *attack_end = attack ? strstr(attack, "wzx_end name=wx_555_0CA82000.c3w owner=0") : NULL;
+    const char *damage = attack_end ? strstr(attack_end, "wzx_begin name=wx_556_0CA92000.c3w kind=2 owner=2 entry=8") : NULL;
+    printf("secret-power turn %u: opens=%u renderer_restarts=%u steps=%ld dim=%ld..%ld lit_between=%ld\n",
+           turn, opens, inits, steps, first_dim, last_dim, lit_between);
+    CHECK(attack && attack_end && damage);
+    CHECK(first_dim >= 0 && last_dim > first_dim);
+    CHECK(lit_between == 0);
+    if (turn > 1) CHECK(opens == 0 && inits == 0);
+    else CHECK(opens >= 3 && inits == 1); /* wx_555, wx_556 and their particle bank */
+}
+
+static void secret_power(const char *root, const C3Battle3dIndex *x)
+{
+    C3BattleGeneralCast cast = {16, {197, 196, 237, 373}, {1, 196}, 2, 0, 1u << 4};
+    uint16_t hp[4] = {50, 50, 50, 50};
+    FILE *trace = tmpfile(); CHECK(trace);
+    C3BattleGeneralStage *s = calloc(1, sizeof *s); CHECK(s);
+    CHECK(c3_battle_general_stage_load(s, x, &cast, NULL, root, NULL, hp, trace, error, sizeof error));
+    for (uint32_t i = 0; i < s->count && floor_model < 0; ++i) if (s->slots[i] == UINT32_MAX) floor_model = (int)i;
+    CHECK(s->wzx && floor_model >= 0);
+    for (unsigned p = 0; p < 4; ++p) s->presentation.visible[p] = 1;
+    for (unsigned turn = 1; turn <= 3; ++turn) secret_power_turn(s, root, turn, trace);
+    CHECK(c3_battle_general_stage_close(s)); free(s); fclose(trace);
+    floor_model = -1;
+}
+
 /* The trace's order: the cut-in (drawn), special 0xA0 on owner 4, its end,
  * then the aura 0x3A on position 2. */
 static void trace_order(FILE *trace, int drawn)
@@ -152,7 +241,9 @@ int main(int argc, char **argv)
     fclose(trace); trace = tmpfile(); CHECK(trace);
     appearance(argv[1], &x, 0, trace);
     trace_order(trace, 0);
-    fclose(trace); c3_battle3d_index_free(&x);
+    fclose(trace);
+    secret_power(argv[1], &x);
+    c3_battle3d_index_free(&x);
     printf("battle-general-stage: partner cut-in %d frames in the hero trainer's place, then the aura; without trn050 the aura alone\n", frames);
     return 0;
 }
