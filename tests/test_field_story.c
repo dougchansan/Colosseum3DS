@@ -1004,6 +1004,44 @@ static void premium_regressions(const char *prepared)
     free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!rmdir(directory));
     puts("premium native BC/BB original flag roundtrip passed");
 }
+/* Poke Coupon natives (field_range_801CA7EC.c): B9 sets the coupons, BA
+ * scriptAddPokecoupon adds (coupons and lifetime total) or takes (coupons
+ * only) and returns the new count, B8 reads it. The Mt. Battle rest-room
+ * attendant (f04d function 6, pc 091F) runs BA(0x64). Each value reaches the
+ * script as actorSetVisible(3, value), so the script's own value is seen. */
+static void coupon_regressions(void)
+{
+    char directory[]="/tmp/c3-field-story-coupon-XXXXXX",file[1024];CHECK(mkdtemp(directory));path(file,directory,"unit.c3s");
+    C3GameState game={0};synthetic_game(&game);Scene *s=calloc(1,sizeof(*s));CHECK(s);
+    uint32_t total=0;
+    CHECK(c3_game_state_coupons(&game,&total)==0&&total==0);
+    static const struct {uint32_t set;int32_t delta;uint32_t coupons,total;} runs[]={
+        {0,0x64,0x64,0x64},            /* the rest-room prize */
+        {50,-50,0,0x64},               /* spending leaves the total */
+        {9999990,0x64,9999999,0xc8},   /* the coupons stop at 9,999,999 */
+        {10,-25,0,0xc8},               /* and never go below 0 */
+    };
+    for(unsigned r=0;r<sizeof runs/sizeof runs[0];++r){
+        Program code[8]={0};uint32_t args[1]={runs[r].set};native(code+3,0xb9,1,args,1);
+        push(code+3,0);push(code+3,0x64);push(code+3,3);
+        args[0]=(uint32_t)runs[r].delta;native(code+3,0xba,1,args,0);call_end(code+3,2,1);
+        synthetic_load(s,&game,file,code,0,0,0x1000003);CHECK(c3_field_story_enter(&s->story,error));
+        CHECK(c3_field_story_tick(&s->story,0,0,error));
+        CHECK(c3_game_state_coupons(&game,&total)==runs[r].coupons&&total==runs[r].total);
+        CHECK((c3_field_story_actor(&s->story,3)->visible!=0)==(runs[r].coupons!=0));
+        close_scene(s);
+    }
+    for(unsigned have=0;have<=1;++have){ /* B8 returns the coupons */
+        Program code[8]={0};CHECK(c3_game_state_set_coupons(&game,(int32_t)have*7));
+        push(code+3,0);push(code+3,0x64);push(code+3,3);
+        native(code+3,0xb8,0,NULL,0);call_end(code+3,2,1);
+        synthetic_load(s,&game,file,code,0,0,0x1000003);CHECK(c3_field_story_enter(&s->story,error));
+        CHECK(c3_field_story_tick(&s->story,0,0,error));
+        CHECK(c3_field_story_actor(&s->story,3)->visible==(int)have);close_scene(s);
+    }
+    free(s);c3_game_state_free(&game);CHECK(!unlink(file));CHECK(!rmdir(directory));
+    puts("coupon natives B8/B9/BA passed");
+}
 /* Native CC (fn_801C8688): three disc items name grid species, then floor
  * 0x387 runs and CC answers 1 only for its result 0. The script hides actor
  * 3 (native 64), then passes CC's value as its visibility, so the script's
@@ -1497,6 +1535,7 @@ int main(int argc,char **argv)
     segment_regressions();
     tv_regressions();
     dna_regressions();
+    coupon_regressions();
     mail_regressions();
     pause_menu_regressions();
     elevator_regressions();

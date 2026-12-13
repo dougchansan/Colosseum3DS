@@ -32,7 +32,12 @@ unsigned c3_shop_stock(const C3ShopTable *table, unsigned shop, uint16_t items[C
 {
     if (!table || !table->data || !items || shop >= table->shops) return 0;
     const uint8_t *entry = table->data + 20 + shop * 4, *list = table->data + 20 + table->shops * 4;
-    if (entry[1] != 0) return 0; /* prize-coupon counters are not ported */
+    /* Prize-coupon counters (kinds 1..4) are not ported. The coupon balance
+     * exists (c3_game_state_coupons/add_coupons); what is missing is the
+     * counter itself: menuShop.c fn_80029EF4 pays heroDecPokecoupon and gives
+     * a bag item (default), a PC-box item (kind 2) or runs fn_80029AC8 (kind 3),
+     * and the coupon prices and the shop floor are not extracted. */
+    if (entry[1] != 0) return 0;
     unsigned count = 0;
     for (unsigned j = le16(entry + 2); j < table->words && count < C3_SHOP_MAX_STOCK; ++j) {
         unsigned item = le16(list + j * 2);

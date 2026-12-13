@@ -568,6 +568,53 @@ int c3_game_state_add_money(C3GameState *state, int64_t delta)
     return 1;
 }
 
+/* heroBiosSetPokecoupon / heroBiosSetPokecouponAll (hero_bios_exact_8012A450.c):
+ * the value is signed and clamped to 0..9,999,999. */
+static void put_coupon(uint8_t *field, int32_t value)
+{
+    if (value<0) value=0;
+    if (value>(int32_t)C3_GAME_COUPON_MAX) value=(int32_t)C3_GAME_COUPON_MAX;
+    put32(field,(uint32_t)value);
+}
+
+uint32_t c3_game_state_coupons(const C3GameState *state, uint32_t *total)
+{
+    const GameStateImpl *s=state?state->impl:NULL;
+    if (total) *total=s?be32(s->body+HERO+0xa8c):0;
+    return s?be32(s->body+HERO+0xa88):0;
+}
+
+int c3_game_state_set_coupons(C3GameState *state, int32_t value)
+{
+    GameStateImpl *s=state?state->impl:NULL;
+    if (!s) return 0;
+    put_coupon(s->body+HERO+0xa88,value);
+    return 1;
+}
+
+int c3_game_state_add_coupons(C3GameState *state, int32_t delta, uint32_t *coupons)
+{
+    GameStateImpl *s=state?state->impl:NULL;
+    uint8_t *now, *all;
+    if (!s) return 0;
+    now=s->body+HERO+0xa88; all=s->body+HERO+0xa8c;
+    /* heroGetStatus returns u32; the sum goes back through the s32 setter,
+     * so the arithmetic wraps as the original's does. */
+    if (delta>=0) {
+        /* heroAddPokecoupon(delta): offset >= 0 also adds to the total. */
+        put_coupon(now,(int32_t)(be32(now)+(uint32_t)delta));
+        put_coupon(all,(int32_t)(be32(all)+(uint32_t)delta));
+    } else {
+        /* heroDecPokecoupon(offset = -delta): offset > 0 here, so its
+         * "offset <= 0" total update does not run. */
+        uint32_t offset=0u-(uint32_t)delta;
+        put_coupon(now,(int32_t)(be32(now)-offset));
+        if ((int32_t)offset<=0) put_coupon(all,(int32_t)(be32(all)-offset));
+    }
+    if (coupons) *coupons=be32(now);
+    return 1;
+}
+
 static int flag_range(const GameStateImpl *s, uint32_t id,
                        size_t *offset, unsigned *shift, unsigned *width)
 {

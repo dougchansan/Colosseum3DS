@@ -173,6 +173,19 @@ int c3_game_state_add_play_time(C3GameState *state, double seconds);
 /* Hero money (hero +0xA84). Adds a signed amount; refuses a result below 0
  * or above 9,999,999 (the save's bound) and then changes nothing. */
 int c3_game_state_add_money(C3GameState *state, int64_t delta);
+/* Poke Coupons (heroBiosGet/SetPokecoupon, hero +0xA88) and the lifetime
+ * coupon total (heroBiosGet/SetPokecouponAll, hero +0xA8C). Both setters
+ * clamp the signed value to 0..9,999,999 (C3_GAME_COUPON_MAX).
+ * get returns the coupons and, when total is not NULL, the lifetime total;
+ * 0 without a state. set is heroSetStatus(0xD): the coupons alone.
+ * add is scriptAddPokecoupon (field_range_801CA7EC.c): a delta >= 0 runs
+ * heroAddPokecoupon (coupons and total both grow), a negative one
+ * heroDecPokecoupon(-delta) (coupons only). It returns 1 and the new coupon
+ * count in *coupons (when not NULL); 0 without a state. */
+#define C3_GAME_COUPON_MAX 9999999u
+uint32_t c3_game_state_coupons(const C3GameState *state, uint32_t *total);
+int c3_game_state_set_coupons(C3GameState *state, int32_t value);
+int c3_game_state_add_coupons(C3GameState *state, int32_t delta, uint32_t *coupons);
 
 /* Source-defined packed flag access. Writes are clipped to the definition's
  * bit width, like the original value setter. Script/event dispatch remains
