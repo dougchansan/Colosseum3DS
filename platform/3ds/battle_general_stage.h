@@ -114,9 +114,14 @@ int c3_battle_general_stage_swap(C3BattleGeneralStage *, const C3Battle3dIndex *
                                  const char *root, char *, size_t);
 /* Load the effect sequences this batch's moves use (attack, damage and
  * special roots for the actual owners) and restart the renderer with them.
- * The caller drains the GPU first. Without a wzx.c3n nothing changes. */
+ * The caller drains the GPU first, unless the batch is prepared already.
+ * Without a wzx.c3n nothing changes. */
 int c3_battle_general_stage_prepare(C3BattleGeneralStage *, const C3BattlePreviewEvent *, uint32_t count,
                                     const char *root, char *, size_t);
+/* 1 when every effect of the batch is loaded and needs no new model: prepare
+ * then keeps the running renderer. c3_render_recover(DRAIN) shuts the renderer
+ * down, so a caller asks this first and does not drain. */
+int c3_battle_general_stage_prepared(const C3BattleGeneralStage *, const C3BattlePreviewEvent *, uint32_t count);
 /* Command menu open (1) or turn playback (0): the original camera switches
  * to its simple mode and the stage shows the command view. */
 void c3_battle_general_stage_command_phase(C3BattleGeneralStage *, int on);

@@ -787,6 +787,13 @@ int c3_battle_general_stage_swap(C3BattleGeneralStage *s,const C3Battle3dIndex *
     return renderer_start(s,error,cap);
 }
 
+int c3_battle_general_stage_prepared(const C3BattleGeneralStage *s,const C3BattlePreviewEvent *e,uint32_t count)
+{
+    if(!s||!s->wzx||s->count!=s->wzx->base_count)return 0;
+    for(uint32_t i=0;i<count;++i)if(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].cutin)return 0;
+    return wzx_batch_cached(s,e,count);
+}
+
 int c3_battle_general_stage_prepare(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e,uint32_t count,
                                     const char *root,char *error,size_t cap)
 {
@@ -798,10 +805,13 @@ int c3_battle_general_stage_prepare(C3BattleGeneralStage *s,const C3BattlePrevie
     /* Packs stay loaded across turns: a batch whose packs are all in hand
      * (and add no effect model) needs neither the card nor a renderer
      * restart, which on the console took seconds right before the move. */
-    if(!cutin&&s->count==s->wzx->base_count&&wzx_batch_cached(s,e,count)){
+    if(c3_battle_general_stage_prepared(s,e,count)){
+        uint8_t rgb[3];int on;
         wzx_release_batch(s);
         if(s->trace){fprintf(s->trace,"wzx_prepare cached sequences=%u banks=%u opened=0\n",s->wzx->sequence_count,s->wzx->bank_count);fflush(s->trace);}
-        return 1;
+        /* A caller that drained the GPU also shut the renderer down
+         * (c3_render_recover): it has no models, so start it again. */
+        return c3_stage_renderer_get_modulation(0,rgb,&on)?1:renderer_start(s,error,cap);
     }
     if(s->initialized){if(!c3_stage_renderer_try_shutdown())return fail(error,cap,"Renderer busy during effect preparation.");s->initialized=0;}
     c3_particle_cancel(&s->particles);c3_wzx_damage_cancel(&s->damage);

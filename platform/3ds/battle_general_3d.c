@@ -239,9 +239,11 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                 int moves = 0;
                 for (uint32_t k = 0; k < n; ++k) moves |= batch[k].kind == C3_PREVIEW_EVENT_MOVE || (batch[k].kind == C3_PREVIEW_EVENT_STATUS && batch[k].effect);
                 if (moves && stage->wzx) {
-                    /* This turn's move effects: load them while the GPU is idle. */
+                    /* This turn's move effects: load them while the GPU is idle.
+                     * Nothing to load: the renderer keeps running (a drain shuts it down). */
                     uint64_t prepare_start = c3_n3ds_time_us();
-                    if (c3_render_recover(trace, "general_battle_effects", frames, C3_RECOVER_DRAIN) == C3_RECOVERY_EXIT) { result = 1; goto done; }
+                    if (!c3_battle_general_stage_prepared(stage, batch, n) &&
+                        c3_render_recover(trace, "general_battle_effects", frames, C3_RECOVER_DRAIN) == C3_RECOVERY_EXIT) { result = 1; goto done; }
                     if (!c3_battle_general_stage_prepare(stage, batch, n, C3_BATTLE3D_ROOT, error, sizeof error)) goto done;
                     if (trace) { fprintf(trace, "general_battle_effects_ready us=%llu\n", (unsigned long long)(c3_n3ds_time_us() - prepare_start)); fflush(trace); }
                     previous = c3_n3ds_active_time_us();

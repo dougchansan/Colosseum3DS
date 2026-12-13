@@ -29,12 +29,15 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     return __real_fopen(path, mode);
 }
 
-/* Stub renderer: the stage's GPU side always succeeds. Restarts and the
- * first arena model's floor colour are recorded. */
+/* Stub renderer: the stage's GPU side succeeds while the renderer is up. As
+ * in title_renderer.c a shutdown leaves it without models (scene_count 0), and
+ * model calls then fail until the next init. Restarts and the first arena
+ * model's floor colour are recorded. */
 static unsigned renderer_inits;
+static size_t renderer_models;
 static int floor_model = -1, floor_on;
 static uint8_t floor_rgb[3];
-int c3_stage_renderer_init(const C3Title *const *m, size_t n, char *e, size_t c) { (void)m; (void)n; (void)e; (void)c; ++renderer_inits; return C3_RENDER_OK; }
+int c3_stage_renderer_init(const C3Title *const *m, size_t n, char *e, size_t c) { (void)m; (void)e; (void)c; ++renderer_inits; renderer_models = n; return C3_RENDER_OK; }
 void c3_stage_renderer_request_gpu_skin(uint64_t m) { (void)m; }
 int c3_stage_renderer_validate(const C3Title *t, char *e, size_t c) { (void)t; (void)e; (void)c; return 1; }
 uint64_t c3_stage_renderer_gpu_skin_mask(size_t m) { (void)m; return 0; }
@@ -47,15 +50,22 @@ int c3_stage_renderer_distortion_program(const C3WzxConfusionProgram *p, char *e
 int c3_stage_renderer_draw(const C3Title *const *m, size_t n, const C3TitleCamera *cam, float f, C3TitleRenderStats *s, char *e, size_t c)
 { (void)m; (void)n; (void)cam; (void)f; (void)s; (void)e; (void)c; return C3_RENDER_OK; }
 int c3_stage_renderer_set_static(size_t m, bool on) { (void)m; (void)on; return 1; }
+int c3_stage_renderer_get_modulation(size_t m, uint8_t rgb[3], int *enabled)
+{
+    if (m >= renderer_models) return 0;
+    memset(rgb, 128, 3); *enabled = 0;
+    return 1;
+}
 int c3_stage_renderer_set_modulation(size_t m, const uint8_t rgb[3])
 {
+    if (m >= renderer_models) return 0;
     if ((int)m == floor_model) { floor_on = rgb != NULL; if (rgb) memcpy(floor_rgb, rgb, 3); }
     return 1;
 }
 int c3_stage_renderer_particle_pack(const C3ParticlePack *p, char *e, size_t c) { (void)p; (void)e; (void)c; return C3_RENDER_OK; }
 int c3_stage_renderer_particles(const C3ParticleSystem *s, const float a[12]) { (void)s; (void)a; return 1; }
 int c3_stage_renderer_particles_set(unsigned i, const C3ParticleSystem *s, const float a[12]) { (void)i; (void)s; (void)a; return 1; }
-bool c3_stage_renderer_try_shutdown(void) { return true; }
+bool c3_stage_renderer_try_shutdown(void) { renderer_models = 0; return true; }
 
 static int slot_model(const C3BattleGeneralStage *s, uint32_t slot)
 {
@@ -152,8 +162,13 @@ static int appearance(const char *root, const C3Battle3dIndex *x, int with_cutin
  *
  * The second turn plays the same packs: they stay loaded, so it opens no
  * file and does not restart the renderer (the console's per-turn hitch:
- * every open in boot/battle3d costs up to ~0.85 s). */
-static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigned turn, FILE *trace)
+ * every open in boot/battle3d costs up to ~0.85 s).
+ *
+ * The turn loop (battle_general_3d.c) drains the GPU before a batch that has
+ * something to load, and that drain shuts the renderer down. On the console
+ * turn 2 drained and then skipped the restart: "Battle floor modulation
+ * failed", and the battle was lost. force_drain drains even so. */
+static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigned turn, int force_drain, FILE *trace)
 {
     const uint16_t hp[4] = {50, 50, 50, 50};
     C3BattlePreviewEvent e[2]; memset(e, 0, sizeof e);
@@ -164,6 +179,8 @@ static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigne
     memcpy(e[1].hp, hp, sizeof hp); memcpy(e[1].hp_before, hp, sizeof hp); e[1].hp[2] = (uint16_t)(50 - 10 * turn);
     unsigned opens = card_opens, inits = renderer_inits;
     long at = ftell(trace);
+    CHECK(c3_battle_general_stage_prepared(s, e, 2) == (turn > 1));
+    if (turn == 1 || force_drain) CHECK(c3_stage_renderer_try_shutdown());
     CHECK(c3_battle_general_stage_prepare(s, e, 2, root, error, sizeof error));
     opens = card_opens - opens; inits = renderer_inits - inits;
     CHECK(c3_battle_general_stage_submit(s, e, 2));
@@ -190,7 +207,7 @@ static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigne
     CHECK(attack && attack_end && damage);
     CHECK(first_dim >= 0 && last_dim > first_dim);
     CHECK(lit_between == 0);
-    if (turn > 1) CHECK(opens == 0 && inits == 0);
+    if (turn > 1) CHECK(opens == 0 && inits == (force_drain ? 1u : 0u));
     else CHECK(opens >= 3 && inits == 1); /* wx_555, wx_556 and their particle bank */
 }
 
@@ -204,7 +221,7 @@ static void secret_power(const char *root, const C3Battle3dIndex *x)
     for (uint32_t i = 0; i < s->count && floor_model < 0; ++i) if (s->slots[i] == UINT32_MAX) floor_model = (int)i;
     CHECK(s->wzx && floor_model >= 0);
     for (unsigned p = 0; p < 4; ++p) s->presentation.visible[p] = 1;
-    for (unsigned turn = 1; turn <= 3; ++turn) secret_power_turn(s, root, turn, trace);
+    for (unsigned turn = 1; turn <= 4; ++turn) secret_power_turn(s, root, turn, turn == 4, trace);
     CHECK(c3_battle_general_stage_close(s)); free(s); fclose(trace);
     floor_model = -1;
 }
