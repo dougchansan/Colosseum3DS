@@ -14,12 +14,21 @@
 #define WZX_PLAYERS 4u
 #define WZX_EFFECT_SLOT (UINT32_MAX - 3u)
 
+/* Sequences and banks stay loaded for the whole battle once read (a cache
+ * flushed only when full): on the console every open in boot/battle3d scans
+ * that FAT directory from its start (~2200 entries, up to ~0.85 s each,
+ * boot_index.h), and reading a turn's packs again before every turn stalled
+ * it for 1-9 s. Effect models belong to one batch (they need a renderer
+ * restart), but their file bytes are kept with the sequence. */
 typedef struct {
     char name[48];
     uint8_t *bytes; size_t size;
+    uint8_t bad;                          /* the pack is missing or invalid: not read again */
     C3WzxPack pack;
-    int32_t node_model[C3_WZX_MAX_NODES]; /* stage model index per model node, -1 none */
+    int32_t node_model[C3_WZX_MAX_NODES]; /* stage model index per model node this batch, -1 none */
     int32_t node_bank[C3_WZX_MAX_NODES];  /* bank index per particle node, -1 none */
+    uint8_t *model_bytes[C3_WZX_MAX_NODES]; uint32_t model_size[C3_WZX_MAX_NODES]; /* a model node's .c3t file */
+    uint8_t model_bad[C3_WZX_MAX_NODES];  /* unreadable or not drawable: the node keeps its time, unseen */
 } WzxSequence;
 typedef struct { char name[48]; uint8_t *bytes; size_t size; C3ParticlePack pack; uint8_t registered; } WzxBank;
 typedef struct {
@@ -56,7 +65,9 @@ struct C3BattleWzxLayer {
     C3WzxHomeCamera home_camera;
     uint64_t home_units;
     uint8_t home_ok;
-    unsigned persistent_sequences, persistent_banks; /* the Poke Ball specials, kept for the battle */
+    unsigned persistent_sequences, persistent_banks; /* the Poke Ball specials, never flushed */
+    uint8_t overflow;         /* a sequence or bank found the cache full */
+    unsigned opened;          /* files read by the current preparation */
     char follow[48]; unsigned follow_owner; uint16_t follow_voice, follow_special; uint8_t follow_pending;
 };
 /* Ball specials (lbl_803727C8): ball item k (1 Master .. 12 Premier) has in,
@@ -96,6 +107,15 @@ static unsigned slot_pkx(const C3BattleGeneralStage *s, unsigned slot)
     return v;
 }
 
+static void wzx_free_sequence(WzxSequence *q)
+{
+    free(q->bytes);
+    for (uint32_t k = 0; k < C3_WZX_MAX_NODES; ++k) free(q->model_bytes[k]);
+    memset(q, 0, sizeof *q);
+}
+
+/* End the batch: runs, launches, tints and the effect models stop; the
+ * loaded sequences and banks stay for the next batch. */
 static void wzx_release_batch(C3BattleGeneralStage *s)
 {
     struct C3BattleWzxLayer *w = s->wzx;
@@ -103,12 +123,23 @@ static void wzx_release_batch(C3BattleGeneralStage *s)
     for (unsigned i = 0; i < WZX_PLAYERS; ++i) if (w->runs[i].active) c3_wzx_player_stop(&w->runs[i].player);
     memset(w->runs, 0, sizeof w->runs);
     for (unsigned i = 0; i < WZX_SYSTEMS; ++i) { c3_particle_cancel(&w->systems[i]); w->system_used[i] = 0; }
-    for (unsigned i = w->persistent_sequences; i < w->sequence_count; ++i) free(w->sequences[i].bytes);
-    for (unsigned i = w->persistent_banks; i < w->bank_count; ++i) free(w->banks[i].bytes);
-    w->sequence_count = w->persistent_sequences; w->bank_count = w->persistent_banks;
     w->follow_pending = 0;
     while (s->count > w->base_count) { c3_title_close(&s->models[s->count - 1]); memset(&s->models[s->count - 1], 0, sizeof s->models[0]); --s->count; }
+    for (unsigned i = 0; i < w->sequence_count; ++i)
+        for (uint32_t k = 0; k < C3_WZX_MAX_NODES; ++k)
+            if (w->sequences[i].node_model[k] >= (int32_t)w->base_count) w->sequences[i].node_model[k] = -1;
     w->floor_tint = 0; memset(w->owner_tint, 0, sizeof w->owner_tint);
+}
+
+/* Drop every sequence and bank loaded after the persistent ones. The
+ * renderer must be stopped (its banks are borrowed). */
+static void wzx_flush(C3BattleGeneralStage *s)
+{
+    struct C3BattleWzxLayer *w = s->wzx;
+    if (!w) return;
+    for (unsigned i = w->persistent_sequences; i < w->sequence_count; ++i) wzx_free_sequence(&w->sequences[i]);
+    for (unsigned i = w->persistent_banks; i < w->bank_count; ++i) { free(w->banks[i].bytes); memset(&w->banks[i], 0, sizeof w->banks[i]); }
+    w->sequence_count = w->persistent_sequences; w->bank_count = w->persistent_banks;
 }
 
 static void wzx_close(C3BattleGeneralStage *s)
@@ -117,6 +148,7 @@ static void wzx_close(C3BattleGeneralStage *s)
     s->wzx->persistent_sequences = s->wzx->persistent_banks = 0;
     s->wzx->base_count = 0;
     wzx_release_batch(s);
+    wzx_flush(s);
     c3_wzx_index_free(&s->wzx->index);
     c3_wzx_home_camera_free(&s->wzx->home_camera);
     free(s->wzx->systems); free(s->wzx); s->wzx = NULL;
@@ -151,54 +183,95 @@ static int wzx_open(C3BattleGeneralStage *s, const char *root)
     return 1;
 }
 
+/* A model node that can carry an effect model this batch. */
+static int wzx_model_node(const WzxSequence *q, uint32_t i, C3WzxNode *n)
+{
+    c3_wzx_pack_node(&q->pack, i, n);
+    return !n->status && n->file && (n->kind == C3_WZX_MODEL || n->kind == C3_WZX_EFFECT) && strstr(n->file, ".c3t") &&
+           q->node_model[i] < 0 && !q->model_bad[i];
+}
+
+/* This batch's effect models of a sequence, from the kept file bytes (the
+ * card is read only the first time). The renderer must be stopped. */
+static void wzx_attach_models(C3BattleGeneralStage *s, const char *root, WzxSequence *q)
+{
+    struct C3BattleWzxLayer *w = s->wzx; char path[512], error[160];
+    for (uint32_t i = 0; i < q->pack.node_count; ++i) {
+        C3WzxNode n;
+        if (!wzx_model_node(q, i, &n) || s->count >= C3_GSTAGE_MODELS) continue;
+        if (!q->model_bytes[i]) {
+            uint8_t *bytes = NULL; size_t size = 0;
+            snprintf(path, sizeof path, "%s/%s", root, n.file);
+            ++w->opened;
+            if (!read_all(path, &bytes, &size) || size > UINT32_MAX) { free(bytes); q->model_bad[i] = 1; continue; }
+            q->model_bytes[i] = bytes; q->model_size[i] = (uint32_t)size;
+        }
+        uint32_t m = s->count;
+        if (!c3_title_load_memory(&s->models[m], q->model_bytes[i], q->model_size[i], error, sizeof error)) {
+            memset(&s->models[m], 0, sizeof s->models[m]); q->model_bad[i] = 1;
+        } else if (!c3_stage_renderer_validate(&s->models[m], error, sizeof error)) {
+            /* A material the renderer cannot draw: the node keeps its time, unseen. */
+            if (s->trace) { fprintf(s->trace, "wzx_model_unsupported file=%s reason=%s\n", n.file, error); fflush(s->trace); }
+            c3_title_close(&s->models[m]); memset(&s->models[m], 0, sizeof s->models[m]); q->model_bad[i] = 1;
+        } else {
+            s->count = m + 1; s->slots[m] = WZX_EFFECT_SLOT; s->draw[m] = &s->models[m];
+            s->transforms[m][4] = 1; s->clips[m] = 0; s->clocks[m] = 0; s->appear[m] = 1;
+            snprintf(s->files[m], sizeof s->files[m], "%s", n.file);
+            q->node_model[i] = (int32_t)m;
+        }
+        if (q->model_bad[i]) { free(q->model_bytes[i]); q->model_bytes[i] = NULL; }
+    }
+}
+
+static WzxSequence *wzx_cached(const struct C3BattleWzxLayer *w, const char *name)
+{
+    for (unsigned i = 0; i < w->sequence_count; ++i) if (!strcmp(w->sequences[i].name, name)) return (WzxSequence *)&w->sequences[i];
+    return NULL;
+}
+
+/* A sequence for this batch: loaded once (with its particle banks), then
+ * reused; its effect models are attached for the batch. NULL: missing,
+ * invalid, or no room (w->overflow). The renderer must be stopped. */
 static WzxSequence *wzx_sequence(C3BattleGeneralStage *s, const char *root, const char *name)
 {
     struct C3BattleWzxLayer *w = s->wzx; char path[512], error[160];
-    for (unsigned i = 0; i < w->sequence_count; ++i) if (!strcmp(w->sequences[i].name, name)) return &w->sequences[i];
-    if (w->sequence_count >= WZX_SEQUENCES) return NULL;
-    WzxSequence *q = &w->sequences[w->sequence_count];
+    WzxSequence *q = wzx_cached(w, name);
+    if (q) { if (q->bad) return NULL; wzx_attach_models(s, root, q); return q; }
+    if (w->sequence_count >= WZX_SEQUENCES) { w->overflow = 1; return NULL; }
+    q = &w->sequences[w->sequence_count];
     memset(q, 0, sizeof *q);
-    snprintf(path, sizeof path, "%s/%s", root, name);
-    if (!read_all(path, &q->bytes, &q->size) || !c3_wzx_pack_decode(&q->pack, q->bytes, q->size, error, sizeof error)) {
-        if (s->trace) { fprintf(s->trace, "wzx_pack_unavailable name=%s\n", name); fflush(s->trace); }
-        free(q->bytes); memset(q, 0, sizeof *q); return NULL;
-    }
     snprintf(q->name, sizeof q->name, "%s", name);
     for (uint32_t i = 0; i < C3_WZX_MAX_NODES; ++i) { q->node_model[i] = -1; q->node_bank[i] = -1; }
+    ++w->sequence_count;
+    snprintf(path, sizeof path, "%s/%s", root, name);
+    ++w->opened;
+    if (!read_all(path, &q->bytes, &q->size) || !c3_wzx_pack_decode(&q->pack, q->bytes, q->size, error, sizeof error)) {
+        /* Kept as missing: looking for it again costs a whole directory scan. */
+        if (s->trace) { fprintf(s->trace, "wzx_pack_unavailable name=%s\n", name); fflush(s->trace); }
+        free(q->bytes); q->bytes = NULL; q->size = 0; q->bad = 1; return NULL;
+    }
     for (uint32_t i = 0; i < q->pack.node_count; ++i) {
         C3WzxNode n; c3_wzx_pack_node(&q->pack, i, &n);
-        if (n.status || !n.file) continue;
-        snprintf(path, sizeof path, "%s/%s", root, n.file);
-        if ((n.kind == C3_WZX_MODEL || n.kind == C3_WZX_EFFECT) && strstr(n.file, ".c3t") && s->count < C3_GSTAGE_MODELS) {
-            uint32_t m = s->count;
-            if (c3_title_load(&s->models[m], path, error, sizeof error) && !c3_stage_renderer_validate(&s->models[m], error, sizeof error)) {
-                /* A material the renderer cannot draw: the node keeps its time, unseen. */
-                if (s->trace) { fprintf(s->trace, "wzx_model_unsupported file=%s reason=%s\n", n.file, error); fflush(s->trace); }
-                c3_title_close(&s->models[m]); memset(&s->models[m], 0, sizeof s->models[m]);
-            } else if (s->models[m].file_data) {
-                s->count = m + 1; s->slots[m] = WZX_EFFECT_SLOT; s->draw[m] = &s->models[m];
-                s->transforms[m][4] = 1; s->clips[m] = 0; s->clocks[m] = 0; s->appear[m] = 1;
-                snprintf(s->files[m], sizeof s->files[m], "%s", n.file);
-                q->node_model[i] = (int32_t)m;
+        if (n.status || !n.file || n.kind != C3_WZX_PARTICLE || !strstr(n.file, ".c3p")) continue;
+        int found = -1;
+        for (unsigned b = 0; b < w->bank_count; ++b) if (!strcmp(w->banks[b].name, n.file)) found = (int)b;
+        if (found < 0 && w->bank_count >= WZX_BANKS) w->overflow = 1;
+        else if (found < 0) {
+            WzxBank *bk = &w->banks[w->bank_count]; memset(bk, 0, sizeof *bk);
+            uint8_t sha[20];
+            snprintf(path, sizeof path, "%s/%s", root, n.file);
+            ++w->opened;
+            if (read_all(path, &bk->bytes, &bk->size)) {
+                c3_save_codec_sha1(sha, bk->bytes, (uint32_t)bk->size);
+                if (c3_particle_pack_decode_general(&bk->pack, bk->bytes, bk->size, sha, error, sizeof error) ||
+                    c3_particle_pack_decode(&bk->pack, bk->bytes, bk->size, sha, error, sizeof error)) {
+                    snprintf(bk->name, sizeof bk->name, "%s", n.file); found = (int)w->bank_count++;
+                } else { free(bk->bytes); memset(bk, 0, sizeof *bk); }
             }
-        } else if (n.kind == C3_WZX_PARTICLE && strstr(n.file, ".c3p")) {
-            int found = -1;
-            for (unsigned b = 0; b < w->bank_count; ++b) if (!strcmp(w->banks[b].name, n.file)) found = (int)b;
-            if (found < 0 && w->bank_count < WZX_BANKS) {
-                WzxBank *bk = &w->banks[w->bank_count]; memset(bk, 0, sizeof *bk);
-                uint8_t sha[20];
-                if (read_all(path, &bk->bytes, &bk->size)) {
-                    c3_save_codec_sha1(sha, bk->bytes, (uint32_t)bk->size);
-                    if (c3_particle_pack_decode_general(&bk->pack, bk->bytes, bk->size, sha, error, sizeof error) ||
-                        c3_particle_pack_decode(&bk->pack, bk->bytes, bk->size, sha, error, sizeof error)) {
-                        snprintf(bk->name, sizeof bk->name, "%s", n.file); found = (int)w->bank_count++;
-                    } else { free(bk->bytes); memset(bk, 0, sizeof *bk); }
-                }
-            }
-            q->node_bank[i] = found;
         }
+        q->node_bank[i] = found;
     }
-    ++w->sequence_count;
+    wzx_attach_models(s, root, q);
     return q;
 }
 
@@ -218,20 +291,25 @@ static void wzx_load_persistent(C3BattleGeneralStage *s, const char *root)
         const char *name = c3_wzx_index_special(&w->index, ids[i]);
         if (name) (void)wzx_sequence(s, root, name);
     }
+    /* Their models stay loaded for the battle: the file bytes are not needed. */
+    for (unsigned i = 0; i < w->sequence_count; ++i)
+        for (uint32_t k = 0; k < C3_WZX_MAX_NODES; ++k) { free(w->sequences[i].model_bytes[k]); w->sequences[i].model_bytes[k] = NULL; }
     w->persistent_sequences = w->sequence_count; w->persistent_banks = w->bank_count;
     w->base_count = s->count;
 }
 
-/* Load what this batch's moves need. The renderer must be stopped. */
-static void wzx_prepare(C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, uint32_t count, const char *root)
+/* The packs a batch plays, in event order (duplicates kept): a status's
+ * special; a move's attack (kind 1) and special (kind 3) roots for the
+ * actor's PKX and its damage root (kind 2) for the first hurt target. */
+#define WZX_BATCH_NAMES (3u * C3_PREVIEW_EVENT_LIMIT)
+static unsigned wzx_batch_names(const C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, uint32_t count, const char **out)
 {
-    struct C3BattleWzxLayer *w = s->wzx;
-    if (!w) return;
-    wzx_release_batch(s);
+    const struct C3BattleWzxLayer *w = s->wzx; unsigned n = 0;
+    if (count > C3_PREVIEW_EVENT_LIMIT) count = C3_PREVIEW_EVENT_LIMIT;
     for (uint32_t i = 0; i < count; ++i) {
         if (e[i].kind == C3_PREVIEW_EVENT_STATUS && e[i].effect && e[i].target < 4) {
             const char *name = c3_wzx_index_special(&w->index, e[i].effect);
-            if (name) (void)wzx_sequence(s, root, name);
+            if (name) out[n++] = name;
             continue;
         }
         if (e[i].kind != C3_PREVIEW_EVENT_MOVE || e[i].actor >= 4) continue;
@@ -243,19 +321,63 @@ static void wzx_prepare(C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, 
             if (e[j].kind == C3_PREVIEW_EVENT_HP && e[j].target < 4) {
                 names[2] = c3_wzx_index_move(&w->index, e[i].move, 2, (uint16_t)slot_pkx(s, e[j].target), 0); break;
             }
-        for (unsigned k = 0; k < 3; ++k) if (names[k]) (void)wzx_sequence(s, root, names[k]);
+        for (unsigned k = 0; k < 3; ++k) if (names[k]) out[n++] = names[k];
     }
-    if (s->trace) { fprintf(s->trace, "wzx_prepare sequences=%u banks=%u models=%lu\n", w->sequence_count, w->bank_count,
-        (unsigned long)(s->count - w->base_count)); fflush(s->trace); }
+    return n;
+}
+
+/* 1 when every pack of the batch is already loaded (or known missing) and
+ * none of them carries an effect model: the batch then needs neither the
+ * card nor a renderer restart. */
+static int wzx_batch_cached(const C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, uint32_t count)
+{
+    const char *names[WZX_BATCH_NAMES];
+    unsigned n = wzx_batch_names(s, e, count, names);
+    for (unsigned k = 0; k < n; ++k) {
+        const WzxSequence *q = wzx_cached(s->wzx, names[k]);
+        if (!q) return 0;
+        if (q->bad) continue;
+        for (uint32_t i = 0; i < q->pack.node_count; ++i) { C3WzxNode node; if (wzx_model_node(q, i, &node)) return 0; }
+    }
+    return 1;
+}
+
+/* Load what this batch's moves need (only what no earlier batch loaded).
+ * The renderer must be stopped. */
+static void wzx_prepare(C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, uint32_t count, const char *root)
+{
+    struct C3BattleWzxLayer *w = s->wzx;
+    if (!w) return;
+    const char *names[WZX_BATCH_NAMES];
+    unsigned n = wzx_batch_names(s, e, count, names);
+    wzx_release_batch(s);
+    w->overflow = 0; w->opened = 0;
+    for (unsigned k = 0; k < n; ++k) (void)wzx_sequence(s, root, names[k]);
+    if (w->overflow) {
+        /* The cache is full: start it again with this batch alone. */
+        if (s->trace) { fprintf(s->trace, "wzx_cache_flush sequences=%u banks=%u\n", w->sequence_count, w->bank_count); fflush(s->trace); }
+        wzx_release_batch(s); wzx_flush(s); w->overflow = 0;
+        for (unsigned k = 0; k < n; ++k) (void)wzx_sequence(s, root, names[k]);
+    }
+    if (s->trace) { fprintf(s->trace, "wzx_prepare sequences=%u banks=%u models=%lu opened=%u\n", w->sequence_count, w->bank_count,
+        (unsigned long)(s->count - w->base_count), w->opened); fflush(s->trace); }
 }
 
 static int wzx_register_banks(C3BattleGeneralStage *s, char *error, size_t cap)
 {
-    if (!s->wzx) return 1;
-    for (unsigned b = 0; b < s->wzx->bank_count; ++b)
-        if (c3_stage_renderer_particle_pack(&s->wzx->banks[b].pack, error, cap) != C3_RENDER_OK) {
-            if (s->trace) { fprintf(s->trace, "wzx_bank_not_registered name=%s error=%s\n", s->wzx->banks[b].name, error); fflush(s->trace); }
-            error[0] = 0; s->wzx->bank_count = b; break; /* the renderer's bank limit: later banks stay unbound */
+    struct C3BattleWzxLayer *w = s->wzx;
+    if (!w) return 1;
+    for (unsigned b = 0; b < w->bank_count; ++b)
+        if (c3_stage_renderer_particle_pack(&w->banks[b].pack, error, cap) != C3_RENDER_OK) {
+            if (s->trace) { fprintf(s->trace, "wzx_bank_not_registered name=%s error=%s\n", w->banks[b].name, error); fflush(s->trace); }
+            error[0] = 0;
+            /* The renderer's bank limit: later banks stay unbound. They were
+             * never registered, so they go, and no kept sequence points at them. */
+            for (unsigned k = b; k < w->bank_count; ++k) { free(w->banks[k].bytes); memset(&w->banks[k], 0, sizeof w->banks[k]); }
+            for (unsigned i = 0; i < w->sequence_count; ++i)
+                for (uint32_t k = 0; k < C3_WZX_MAX_NODES; ++k) if (w->sequences[i].node_bank[k] >= (int32_t)b) w->sequences[i].node_bank[k] = -1;
+            w->bank_count = b; if (w->persistent_banks > b) w->persistent_banks = b;
+            break;
         }
     return 1;
 }
@@ -335,6 +457,17 @@ static void particle_camera(C3BattleGeneralStage *s, C3ParticleSystem *sys)
     (void)c3_particle_set_camera(sys, eye, target, up, error, sizeof error);
 }
 
+/* A type-0 effect node tints the floor (target 1) or its owner (target 2). */
+static int wzx_colour_apply(struct C3BattleWzxLayer *w, const WzxRun *r, const C3WzxNode *n, int32_t local)
+{
+    uint32_t target = c3_wzx_payload_u32(n, 0xC);
+    uint8_t rgb[3]; int hold;
+    colour_at(n, local, rgb, &hold);
+    if (target == 1) { w->floor_tint = 1; memcpy(w->floor_rgb, rgb, 3); }
+    else if (target == 2 && r->owner < 4) { w->owner_tint[r->owner] = 1; memcpy(w->owner_rgb[r->owner], rgb, 3); }
+    return hold;
+}
+
 static int be_start(void *user, uint32_t i, const C3WzxNode *n)
 {
     WzxRun *r = run_of(user); C3BattleGeneralStage *s = wzx_stage; struct C3BattleWzxLayer *w = s->wzx;
@@ -378,6 +511,9 @@ static int be_start(void *user, uint32_t i, const C3WzxNode *n)
     case C3_WZX_EFFECT: {
         uint32_t type = c3_wzx_payload_u32(n, 0);
         if (type != 0) return wzx_effect_start(s, r, i, n);
+        /* filterStart turns modulation on with the first key at once; waiting
+           for the first update leaves one frame lit (a flash before the dim). */
+        (void)wzx_colour_apply(w, r, n, 0);
         r->node_live[i] = 1; return 1; }
     case C3_WZX_SOUND:
         s->sound_owner = (int)r->owner;
@@ -422,11 +558,7 @@ static int be_update(void *user, uint32_t i, const C3WzxNode *n, uint32_t ticks,
         return !c3_particle_finished(&w->systems[sys]); }
     case C3_WZX_EFFECT: {
         if (c3_wzx_payload_u32(n, 0) != 0) return wzx_effect_update(s, r, i, n, ticks, local);
-        uint32_t target = c3_wzx_payload_u32(n, 0xC);
-        uint8_t rgb[3]; int hold;
-        colour_at(n, local, rgb, &hold);
-        if (target == 1) { w->floor_tint = 1; memcpy(w->floor_rgb, rgb, 3); }
-        else if (target == 2 && r->owner < 4) { w->owner_tint[r->owner] = 1; memcpy(w->owner_rgb[r->owner], rgb, 3); }
+        int hold = wzx_colour_apply(w, r, n, local);
         int32_t frames = (int32_t)c3_wzx_payload_u32(n, 4);
         if (hold) return 1;
         return frames > 0 ? local < frames : -1; }
