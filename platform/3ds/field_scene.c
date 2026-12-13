@@ -558,7 +558,13 @@ static int field_battle_restore(FieldBattleHost *h,int exiting,FILE *trace,char 
 {
     if(c3_render_recover(trace,"battle-to-field",0,exiting?C3_RECOVER_EXIT:C3_RECOVER_DRAIN)==C3_RECOVERY_EXIT)return -1;
     c3_n3ds_log_memory(trace,"field_battle_before_restore");
-    if(!restore_field_models(h->storage,h->count,h->paths,h->story,h->elapsed,error,capacity))return 0;
+    if(!restore_field_models(h->storage,h->count,h->paths,h->story,h->elapsed,error,capacity)){
+        uint32_t k=0;while(k<h->count&&h->storage[k].file_data)++k;
+        if(trace)fprintf(trace,"field_restore_failed loaded=%lu of=%lu file=%s reason=%s\n",(unsigned long)k,(unsigned long)h->count,
+                         k<h->count?h->paths[k]:"-",error);
+        c3_n3ds_log_memory(trace,"field_restore_failed");c3_n3ds_log_heap_map(trace,"field_restore_failed");
+        return 0;
+    }
     if(field_renderer_init(h->storage,h->models,h->count,h->skin,error,capacity))return 0;
     if(h->tv_index!=UINT32_MAX&&!field_tv_bind(h->tv_enabled,error,capacity))return 0;
     c3_n3ds_log_memory(trace,"field_battle_restored");

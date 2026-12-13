@@ -11,7 +11,7 @@
  * C3_PACK_CACHE_KEEP_FREE free, a loader makes room before each decode, and
  * scenes that need more (battles, the world map) empty it. Linear memory is
  * left to the renderer. Safe across the pack loader's threads. */
-#define C3_PACK_CACHE_KEEP_FREE (16u * 1024u * 1024u)
+#define C3_PACK_CACHE_KEEP_FREE (10u * 1024u * 1024u)
 
 /* The cached bytes of path (marked in use until release), or NULL. */
 const void *c3_pack_cache_acquire(const char *path, size_t *bytes);
@@ -25,7 +25,8 @@ void c3_pack_cache_trim(size_t keep_free);
 void c3_pack_cache_clear(void);
 /* Compressed bytes the cache holds now. */
 size_t c3_pack_cache_bytes(void);
-/* Heap bytes not handed out by the allocator (fragmentation not counted). */
+/* Shared heap bytes not handed out by the allocator (fragmentation not
+ * counted; the model packs' own region, title_memory.h, is not part of it). */
 size_t c3_pack_cache_heap_free(void);
 void c3_pack_cache_trace(FILE *trace, const char *stage);
 #endif

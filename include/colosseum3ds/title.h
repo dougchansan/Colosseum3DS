@@ -198,6 +198,12 @@ static inline void c3_title_place_yaw(C3Title *title, const float position[3],
     p->normal[6] = -sine; p->normal[7] = 0.0f; p->normal[8] = cosine;
 }
 
+/* Where the packs' file bytes live (one block per title, up to the whole
+ * pack); NULL, NULL is malloc and free. Set it before anything is loaded:
+ * a block goes back to the release function in force when it is closed.
+ * Both may be called from several threads, and release gets NULL too. */
+void c3_title_set_memory(void *(*alloc)(size_t), void (*release)(void *));
+
 /* Zero-initialize before first use. Owns its file and decoded geometry after
  * success. Parse copies the caller's bytes; load reads directly into owned
  * storage. Returns 1 on success, 0 on failure. A failed replacement preserves

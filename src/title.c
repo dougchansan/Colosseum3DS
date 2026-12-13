@@ -376,6 +376,14 @@ static int decode_owned(C3Title *title, char *error, size_t capacity)
     return 1;
 }
 
+static void *(*file_alloc)(size_t)=malloc;
+static void (*file_release)(void *)=free;
+void c3_title_set_memory(void *(*alloc)(size_t), void (*release)(void *))
+{
+    file_alloc=alloc&&release?alloc:malloc;
+    file_release=alloc&&release?release:free;
+}
+
 void c3_title_close(C3Title *title)
 {
     if (title && title->borrowed_storage) {
@@ -385,7 +393,7 @@ void c3_title_close(C3Title *title)
     }
     if (!title) return;
     free(title->vertices); free(title->draw_vertices); free(title->batches); free(title->textures);
-    free(title->file_data);
+    file_release(title->file_data);
     memset(title,0,sizeof *title);
 }
 
@@ -417,7 +425,7 @@ int c3_title_parse(C3Title *title, const void *data, size_t bytes, char *error, 
         return fail(error,capacity,"Invalid title buffer or size");
     temporary=(C3Title *)calloc(1,sizeof *temporary);
     if (!temporary) return fail(error,capacity,"Not enough memory for title state");
-    temporary->file_data=(uint8_t *)malloc(bytes);
+    temporary->file_data=(uint8_t *)file_alloc(bytes);
     if (!temporary->file_data) { free(temporary); return fail(error,capacity,"Not enough memory for title data"); }
     /* Copy first: data is allowed to refer to the currently loaded title. */
     memcpy(temporary->file_data,data,bytes); temporary->file_bytes=bytes;
@@ -515,7 +523,7 @@ int c3_title_load_memory(C3Title *title, const void *data, size_t bytes, char *e
     if (raw<HEADER_BYTES || raw>C3_TITLE_MAX_FILE_BYTES) return fail(error,capacity,"Invalid title file size");
     C3Title *temporary=(C3Title *)calloc(1,sizeof *temporary);
     if (!temporary) return fail(error,capacity,"Not enough memory for title state");
-    temporary->file_data=(uint8_t *)malloc(raw); temporary->file_bytes=raw;
+    temporary->file_data=(uint8_t *)file_alloc(raw); temporary->file_bytes=raw;
     if (!temporary->file_data) { free(temporary); return fail(error,capacity,"Not enough memory for title file"); }
     if (packed) {
         MemoryFeed feed={(const uint8_t *)data+8,bytes-8u};
@@ -547,7 +555,7 @@ int c3_title_load(C3Title *title, const char *path, char *error, size_t capacity
             temporary=(C3Title *)calloc(1,sizeof *temporary);
             FileFeed *feed=(FileFeed *)malloc(sizeof *feed);
             if (!temporary || !feed) { fclose(file); free(temporary); free(feed); return fail(error,capacity,"Not enough memory for title state"); }
-            temporary->file_data=(uint8_t *)malloc(raw); temporary->file_bytes=raw;
+            temporary->file_data=(uint8_t *)file_alloc(raw); temporary->file_bytes=raw;
             if (!temporary->file_data) { fclose(file); free(temporary); free(feed); return fail(error,capacity,"Not enough memory for title file"); }
             feed->file=file;
             uint64_t started=load_now();
@@ -566,7 +574,7 @@ int c3_title_load(C3Title *title, const char *path, char *error, size_t capacity
     }
     temporary=(C3Title *)calloc(1,sizeof *temporary);
     if (!temporary) { fclose(file); return fail(error,capacity,"Not enough memory for title state"); }
-    temporary->file_data=(uint8_t *)malloc((size_t)bytes); temporary->file_bytes=(size_t)bytes;
+    temporary->file_data=(uint8_t *)file_alloc((size_t)bytes); temporary->file_bytes=(size_t)bytes;
     if (!temporary->file_data) { fclose(file); free(temporary); return fail(error,capacity,"Not enough memory for title file"); }
     if (fread(temporary->file_data,1,(size_t)bytes,file)!=(size_t)bytes || fgetc(file)!=EOF || ferror(file)) {
         fclose(file); c3_title_close(temporary); free(temporary); return fail(error,capacity,"Title read failed or file changed");

@@ -3,6 +3,7 @@
 #include "bottom_screen.h"
 #include "launch_log.h"
 #include "boot_index.h"
+#include "title_memory.h"
 #include "colosseum3ds/touch_ring.h"
 #include "colosseum3ds/world_map.h"
 #ifdef C3_AGENT_HARNESS
@@ -15,6 +16,7 @@
 #include <string.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <reent.h>
 
 static bool graphics_started;
 static bool console_is_new;
@@ -133,6 +135,7 @@ int c3_n3ds_init(char *error, size_t capacity)
      * application memory, so the 30 fps target applies to New models only.
      * The model is recorded in every memory trace line. */
     console_is_new = is_new;
+    c3_title_memory_init();
     /* This is a request to the system; it is not a measured clock-rate claim. */
     c3_launch_step("init_speedup");
     osSetSpeedupEnable(true);
@@ -472,14 +475,71 @@ void c3_n3ds_log_memory(FILE *trace, const char *stage)
             (unsigned long)linearSpaceFree());
     fprintf(trace, "platform_allocator stage=%s arena_bytes=%lu used_bytes=%lu free_in_arena_bytes=%lu\n",
             stage ? stage : "unspecified", (unsigned long)memory.arena,
-            (unsigned long)memory.uordblks, (unsigned long)memory.fordblks);
+            (unsigned long)(memory.uordblks - c3_title_memory_free()), (unsigned long)memory.fordblks);
+    c3_title_memory_trace(trace, stage);
+    fflush(trace);
+}
+
+/* newlib's malloc keeps every block in address order: a word with the size
+ * of the previous block if that one is free, then this block's own size,
+ * whose lowest bit says that the previous block is in use. */
+#define HEAP_GAP (256u * 1024u)
+#define HEAP_RUNS 24u
+extern char *fake_heap_start;
+extern void __malloc_lock(struct _reent *);
+extern void __malloc_unlock(struct _reent *);
+void c3_n3ds_log_heap_map(FILE *trace, const char *stage)
+{
+    static struct { uint32_t at, bytes, blocks, largest; } runs[HEAP_RUNS];
+    static uint32_t gaps[HEAP_RUNS];
+    uint32_t count = 0, largest = 0, pending = 0, dropped = 0, whole = 0, above;
+    if (!trace) return;
+    fflush(trace);
+    __malloc_lock(_REENT);
+    {
+        uint32_t base = ((uint32_t)fake_heap_start + 7u) & ~7u, arena = (uint32_t)mallinfo().arena;
+        uint32_t end = (uint32_t)fake_heap_start + arena, at = base;
+        above = (uint32_t)envGetHeapSize() > arena ? (uint32_t)envGetHeapSize() - arena : 0;
+        memset(runs, 0, sizeof runs); memset(gaps, 0, sizeof gaps);
+        while (at + 8u <= end) {
+            uint32_t size = *(const uint32_t *)(at + 4u) & ~3u, next = at + size;
+            if (size < 16u || (size & 7u) || next > end || next < at) break;
+            /* The last block is the free top of the heap. */
+            int used = next + 8u <= end && (*(const uint32_t *)(next + 4u) & 1u);
+            if (next == end) whole = 1;
+            if (!used) {
+                uint32_t room = next == end ? size + above : size;
+                if (room > largest) largest = room;
+                if (count && room >= HEAP_GAP) pending = room;
+            } else {
+                if (!count || pending) {
+                    if (count && count <= HEAP_RUNS) gaps[count - 1u] = pending;
+                    pending = 0;
+                    if (count < HEAP_RUNS) runs[count++].at = at - base; else ++dropped;
+                }
+                if (!dropped) {
+                    runs[count - 1u].bytes += size; ++runs[count - 1u].blocks;
+                    if (size > runs[count - 1u].largest) runs[count - 1u].largest = size;
+                }
+            }
+            at = next;
+        }
+        if (count && !dropped) gaps[count - 1u] = pending;
+    }
+    __malloc_unlock(_REENT);
+    fprintf(trace, "platform_heap_map stage=%s largest_free=%lu above_arena=%lu runs=%lu dropped=%lu complete=%lu\n",
+            stage ? stage : "unspecified", (unsigned long)largest, (unsigned long)above, (unsigned long)count,
+            (unsigned long)dropped, (unsigned long)whole);
+    for (uint32_t i = 0; i < count; ++i)
+        fprintf(trace, "platform_heap_run at=%lu used=%lu blocks=%lu largest=%lu gap_after=%lu\n", (unsigned long)runs[i].at,
+                (unsigned long)runs[i].bytes, (unsigned long)runs[i].blocks, (unsigned long)runs[i].largest, (unsigned long)gaps[i]);
     fflush(trace);
 }
 
 size_t c3_n3ds_heap_used(void)
 {
     struct mallinfo memory = mallinfo();
-    return (size_t)memory.uordblks;
+    return (size_t)memory.uordblks - c3_title_memory_free();
 }
 
 const char *c3_n3ds_data_root(void)

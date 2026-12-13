@@ -1,5 +1,6 @@
 #include "pack_loader.h"
 #include "pack_cache.h"
+#include "title_memory.h"
 #include "boot_index.h"
 #include <3ds.h>
 #include <stdlib.h>
@@ -60,8 +61,9 @@ void c3_pack_stream_finish(C3PackStream *stream)
 
 /* Read-ahead stops while this many read bytes wait for a decoder. */
 #define READ_AHEAD_BYTES (8u * 1024u * 1024u)
-/* Heap kept free before a decode beyond twice the raw pack (its bytes plus
- * the vertex arrays parsed from them); the pack cache yields it. */
+/* Heap kept free before a decode beyond the raw pack's size once for the
+ * vertex arrays parsed from it, and once more for its own bytes when they do
+ * not fit the model region (title_memory.h); the pack cache yields it. */
 #define DECODE_SLACK (2u * 1024u * 1024u)
 /* Raw/compressed ratio assumed for a pack not read yet (Phenac: 3.75). */
 #define RATIO_GUESS 4u
@@ -183,7 +185,7 @@ static void decode(Loader *l, Slot *s, int helper)
     job->error[0] = 0;
     job->core = svcGetProcessorID();
     job->cached = s->cached;
-    c3_pack_cache_trim((size_t)s->estimate * 2u + DECODE_SLACK);
+    c3_pack_cache_trim((size_t)s->estimate * (c3_title_memory_fits((size_t)s->estimate) ? 1u : 2u) + DECODE_SLACK);
     int from_memory = s->data && c3_title_load_memory(job->title, s->data, s->bytes, job->error, sizeof job->error);
     /* Not read, or the bytes read no longer decode: from the file. */
     job->ok = from_memory || c3_title_load(job->title, job->path, job->error, sizeof job->error);
