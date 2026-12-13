@@ -1,5 +1,6 @@
 #include "battle_general_stage.h"
 #include "colosseum3ds/battle_general_view.h"
+#include "colosseum3ds/battle_send_out.h"
 #include "save_codec.h"
 #include <errno.h>
 #include <math.h>
@@ -353,6 +354,12 @@ static void cutin_load(C3BattleGeneralStage *s,const char *root)
 static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 {
     C3BattleGeneralStage *s=user;
+    /* A send-out whose out sequence never showed the Pokemon (no out
+     * special prepared, no free player) still leaves it on the field. */
+    if(finished&&e->kind==C3_PREVIEW_EVENT_SEND_OUT&&e->target<4&&!s->presentation.visible[e->target]){
+        int m=model_for_slot(s,e->target);
+        if(m>=0){s->presentation.visible[e->target]=1;s->appear[m]=1;}
+    }
     if(finished||s->error[0])return;
     switch(e->kind){
     case C3_PREVIEW_EVENT_INTRO:
@@ -380,13 +387,20 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
         break;
     case C3_PREVIEW_EVENT_SEND_OUT:{
         int m=e->target<4?model_for_slot(s,e->target):-1;
-        if(m>=0){s->presentation.visible[e->target]=1;s->appear[m]=0;s->clips[m]=s->roles[m][0];s->clocks[m]=0;s->hold[m]=0;}
+        if(m>=0){s->appear[m]=1;s->clips[m]=s->roles[m][0];s->clocks[m]=0;s->hold[m]=0;}
         s->presentation.duration_ms=s->message_ms;
-        /* fightOutPokemonDasuEffect: ball open, then out with the cry. */
+        /* fightOutPokemonDasuEffect: ball open, then out with the cry. The
+         * Pokemon stays hidden through the open sequence (its action 2);
+         * the out sequence shows it (action 3) and grows it from its
+         * carrier (battle_send_out.h). */
         {uint16_t voice=e->target<4?c3_battle_pack_species_voice(s->pack,s->cast.species[e->target]):0;
          if(e->target<4&&wzx_special(s,ball_special(e->effect,1),e->target,ball_special(e->effect,2),voice)){
              s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
-         }else if(voice&&!sound(s,voice,s->error,sizeof s->error))return;}
+         }else{
+             /* No ball sequences: the Pokemon grows in place with the cry. */
+             if(m>=0&&e->target<4){s->presentation.visible[e->target]=1;s->appear[m]=0;}
+             if(voice&&!sound(s,voice,s->error,sizeof s->error))return;
+         }}
         break;}
     case C3_PREVIEW_EVENT_MOVE:{
         int m=e->actor<4?model_for_slot(s,e->actor):-1;
@@ -671,7 +685,7 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
     int active=0;
     for(uint32_t i=0;i<s->count;++i){
         if(s->immutable[i]&&s->sampled[i])continue;
-        if(s->appear[i]<1){s->appear[i]+=dt/.35f;if(s->appear[i]>1)s->appear[i]=1;}
+        if(s->appear[i]<1){s->appear[i]+=dt*60.f/(float)C3_SEND_OUT_EMERGE_TICKS;if(s->appear[i]>1)s->appear[i]=1;}
         if(s->slots[i]==EFFECT){s->clocks[i]=s->damage.model_seconds;continue;}
         if(s->slots[i]==WZX_EFFECT_SLOT)continue;
         C3Title *m=&s->models[i];const C3TitleClip *clip=&m->clips[s->clips[i]];
@@ -717,11 +731,15 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
                      * while the cut-in plays; only it is shown. */
                     s->cutin_active&&s->slots[i]<6?(int32_t)i==s->cutin_model:
                     s->slots[i]>=4?1:s->presentation.visible[s->slots[i]];
+        /* A Pokemon coming out of its ball grows from nothing; it is not
+         * drawn until it has some size. */
+        float grow=s->appear[i]<1?c3_send_out_emerge(s->appear[i]):1;
+        if(grow<1e-3f)visible=0;
         m->retained=1;m->hidden=(uint8_t)!visible;
 #ifndef C3_NO_GPU_SKIN
         m->gpu_batches=c3_stage_renderer_gpu_skin_mask(i);
 #endif
-        float scale=t[4]*(s->appear[i]<1?.15f+.85f*s->appear[i]:1);
+        float scale=t[4]*grow;
         if(t[0]==0&&t[1]==0&&t[2]==0&&t[3]==0&&scale==1)m->placement.enabled=0;
         else c3_title_place_yaw(m,t,cosf(t[3]),sinf(t[3]),scale,0);
         if(!c3_title_animate(m,s->clips[i],s->clocks[i]>0?s->clocks[i]:0))return fail(error,cap,"Battle clip sampling failed.");
