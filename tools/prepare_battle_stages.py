@@ -59,6 +59,18 @@ MODEL_RAM_BUDGET = 4_000_000  # decompressed bytes per Pokemon/trainer pack, whe
 MAX_MERGE_ERROR = 0.05    # of the model's extent: merged envelope tracks beyond this fail
 REFERENCE_FLOOR = 5  # S1_out_bf: its arena lights/camera fill the actor packs' fixed fields.
 SCENE_TYPE = 0x02    # FSYS identity byte 1: scene DAT (S1_out_bf 0x0DA80200).
+# Arena models that the battle floor's init script poses before the fight, by
+# common floor id: {model: source clip}, held on that clip's last frame.
+# floorOpenObject loops clip 0 of every map model, which is right for scenery;
+# the shared *_bf script bank 0x0FFB0E00 function 2 (init script 0x03000002,
+# common lifecycle row 57) then parks the doors of 0xE3, D4_casino_colo_bf:
+#   native 61(0, 0xA2, 0x18) and 61(0, 0xAB, 0x18): floorEventCtrlElevator
+#     starts alternateAnimB (clip 3) on its last frame; rows 0xA2 and 0xAB
+#     name models 1 and 0;
+#   native 60(0, 0xAA, 3): floorEventCtrlDoor closes row 0xAA (model 6) at
+#     once: closeAnim (clip 1) on its last frame.
+# Looping clip 0 instead made the doors open and shut through every battle.
+ARENA_HELD = {0xE3: {0: 3, 1: 3, 6: 1}}
 
 
 def admit_common(path):
@@ -161,6 +173,19 @@ def arena_frames(end, cap=ARENA_MAX_SAMPLES):
         return frames, 60.
     count = max(cap, math.ceil(end / 60) + 1)
     return [i * end / (count - 1) for i in range(count)], 60. * (count - 1) / end
+
+
+def arena_held(field, clip_ends):
+    """{model: (clip, last frame)} for the models the floor's init script poses.
+
+    clip_ends lists each arena model's clip end frames; a model or clip the
+    archive does not have is an error, never a silent loop."""
+    held = {}
+    for model, clip in ARENA_HELD.get(field, {}).items():
+        if model >= len(clip_ends) or clip >= len(clip_ends[model]):
+            raise ValueError("Battle floor %#x has no model %d clip %d to hold" % (field, model, clip))
+        held[model] = (clip, float(clip_ends[model][clip]))
+    return held
 
 
 def merge_batches(meshes):
@@ -783,7 +808,7 @@ class Run:
             sampled = geometry.Model(model, raw_model, allow_instances=True, **self.model_options())
             meshes = [geometry.build_mesh(sampled, i) for i in range(len(sampled.meshes))]
             meshes += geometry.instance_meshes(sampled, meshes)
-            if len(sampled.ends) > 1:
+            if len(sampled.ends) > 1 and index not in ARENA_HELD.get(source["field"], {}):
                 notes.append("model %d: %d clips, clip 0 kept" % (index, len(sampled.ends)))
             if getattr(sampled, "frozen_material_tracks", None):
                 notes.append("model %d: animated material colours frozen at first value" % index)
@@ -791,12 +816,15 @@ class Run:
                 notes.append("model %d: joint path tracks" % index)
             loaded.append((index, sampled, meshes, sampled.ends[0] if sampled.ends else 0))
         approximations = self.used(before)
-        levels = {index: "full" for index, _, meshes, end in loaded if meshes and end}
+        held = arena_held(source["field"], [sampled.ends for _, sampled, _, _ in loaded])
+        for index, (clip, frame) in sorted(held.items()):
+            notes.append("model %d: held on clip %d frame %g by the floor's init script" % (index, clip, frame))
+        levels = {index: "held" if index in held else "full" for index, _, meshes, end in loaded if meshes and end}
         reductions = []
         while True:
             self.cleanup("floor%02d_arena" % owner)
             since = collections.Counter(geometry.APPROXIMATIONS)
-            packs, models = self.build_arena(owner, loaded, levels, fixed, lights, digest)
+            packs, models = self.build_arena(owner, loaded, levels, fixed, lights, digest, held)
             ram = sum(p["repacked_bytes"] for p in packs)
             if not packs:
                 raise ValueError("Arena produced no packs")
@@ -805,7 +833,7 @@ class Run:
                 break
             animated = {m["model"]: sum(p["repacked_bytes"] for p in packs if m["model"] in p["source_models"]
                                         and p["sampling"] == "animated")
-                        for m in models if m.get("animated_meshes") and levels.get(m["model"]) != "frozen"}
+                        for m in models if m.get("animated_meshes") and levels.get(m["model"]) not in ("frozen", "held")}
             full = [i for i in animated if levels[i] == "full"]
             if full:
                 for i in full:
@@ -831,7 +859,7 @@ class Run:
                 "notes": notes, "approximations": dict(approximations), "budget_reductions": reductions,
                 "ram_bytes": ram, "packs": packs}
 
-    def build_arena(self, owner, loaded, levels, fixed, lights, digest):
+    def build_arena(self, owner, loaded, levels, fixed, lights, digest, held=None):
         geometry = self.geometry
         packs, models, groups, pooled = [], [], [], []
         for index, sampled, meshes, end in loaded:
@@ -843,10 +871,19 @@ class Run:
             if not meshes:
                 models.append({"model": index, "meshes": 0})
                 continue
+            if index in (held or {}):
+                # One sample of the posed clip for the whole model: a mesh at
+                # rest through clip 0 can still move in the clip that is held.
+                clip, frame = held[index]
+                groups.append(("held", [index], meshes, [frame], 60., frame, clip))
+                models.append({"model": index, "meshes": len(meshes), "instances": len(sampled.instances),
+                               "static_meshes": 0, "animated_meshes": 0, "clip_end": end, "level": "held",
+                               "held_clip": clip, "held_frame": frame, "samples": 1, "sample_fps": 60.})
+                continue
             static, animated = geometry.split_static(meshes, 0, frames) if len(frames) > 1 else (meshes, [])
             pooled += [geometry.bake_mesh(mesh, 0, frames[0]) or mesh for mesh in static]
             if animated:
-                groups.append(("animated", [index], animated, frames, fps, end))
+                groups.append(("animated", [index], animated, frames, fps, end, 0))
             models.append({"model": index, "meshes": len(meshes), "instances": len(sampled.instances),
                            "static_meshes": len(static), "animated_meshes": len(animated),
                            "clip_end": end, "level": level if end else "static",
@@ -855,10 +892,10 @@ class Run:
         # each animated model keeps its own clock. Static draws before animated.
         if pooled:
             groups.insert(0, ("static", [m["model"] for m in models if m.get("static_meshes")],
-                              pooled, [0.], 60., 0))
-        for group, (label, sources, items, frames, fps, end) in enumerate(groups):
+                              pooled, [0.], 60., 0, 0))
+        for group, (label, sources, items, frames, fps, end, clip) in enumerate(groups):
             prefix = "floor%02d_arena%d_" % (owner, group)
-            written = geometry.prepare_pack_set(items, [(0, frames, True)], fps, [fixed] * len(frames),
+            written = geometry.prepare_pack_set(items, [(clip, frames, label != "held")], fps, [fixed] * len(frames),
                                                 lights, digest, self.output, prefix + "t",
                                                 format_version=3)
             for number, pack in enumerate(written):
