@@ -1,6 +1,7 @@
 #include "pack_loader.h"
 #include "pack_cache.h"
 #include "title_memory.h"
+#include "colosseum3ds/pack_share.h"
 #include "boot_index.h"
 #include <3ds.h>
 #include <stdlib.h>
@@ -162,12 +163,11 @@ static Slot *take(Loader *l, int helper)
         if (s->state != READY) continue;
         if (!best || (helper ? s->estimate < best->estimate : s->estimate > best->estimate)) best = s;
     }
-    /* The second core (measured several times slower on the console) takes
-     * a pack only when it would finish before the main core, at its
-     * measured rate, gets through everything else. */
-    if (best && helper && l->raw[0] && l->raw[1] &&
-        best->estimate * l->busy_us[1] / l->raw[1] > (left - best->estimate) * l->busy_us[0] / l->raw[0])
-        best = NULL;
+    /* The second core takes a pack only when it would finish before the
+     * main core gets through everything else. Its first pack counts too:
+     * the reader brings the largest one first, and either core may be the
+     * one that wakes for it. */
+    if (best && helper && !c3_pack_second_core_gains(best->estimate, left - best->estimate, l->busy_us, l->raw)) best = NULL;
     if (best) best->state = TAKEN;
     return best;
 }
