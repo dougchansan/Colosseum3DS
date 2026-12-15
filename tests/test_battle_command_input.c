@@ -439,6 +439,26 @@ int main(void)
         CHECK(b.replace_pending == 0 && b.active[0][0] == 3 && l.ui.page == C3_GUI_EVENTS && b.events[0].kind == C3_GB_EVENT_SWITCH);
         idle(&l, 200, 1);
         CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 0);
+
+        /* Defect #109: an A at any phase against the log's end (starting up
+         * to 12 frames before the forced party menu opens, on its opening
+         * frame, or still down then) only ends the log; the menu stays open
+         * with nothing sent out, and the next press sends. */
+        static C3GeneralBattle fainted;
+        CHECK(c3_general_battle_begin(&fainted, &pack, 0, four, 7, error));
+        fainted.choose_replace = 1; fainted.info.critical = 0;
+        for (unsigned i = 0; i < fainted.party_count[1]; ++i) fainted.party[1][i].hp = fainted.party[1][i].max_hp = 999;
+        m = &fainted.party[0][fainted.active[0][0]]; m->hp = 1; m->status = C3_GB_POISON;
+        CHECK(c3_general_battle_turn(&fainted, &pack, c, error) && fainted.replace_pending == 1u);
+        for (unsigned lead = 0; lead <= 12; ++lead) {
+            b = fainted; loop_begin(&l, &b, &pack, 30);
+            idle(&l, 30 - lead, 1);
+            press(&l, C3_PAD_A, 1);
+            idle(&l, 12, 1);
+            CHECK(l.ui.page == C3_GUI_REPLACE && l.ui.cursor == 2 && b.replace_pending == 1u);
+            next(&l, C3_PAD_A);
+            CHECK(b.replace_pending == 0 && b.active[0][0] == 2 && l.ui.page == C3_GUI_EVENTS);
+        }
     }
 
     {   /* Defect #65: once a turn is committed, the frames before its first
