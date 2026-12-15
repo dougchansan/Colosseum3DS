@@ -546,6 +546,47 @@ int main(void)
         }
     }
 
+    {   /* Defect #106: a Pokemon that must recharge is asked nothing. With the
+         * first one recharging the command phase opens on the second, B
+         * there does not go back to the first, and the turn runs with
+         * "must recharge!" for it. */
+        uint8_t four[6][0x138]; make_party(four, 1, 50, 4, 0);
+        static C3GeneralBattle rb;
+        CHECK(c3_general_battle_begin(&rb, &pack, 0, four, 7, error));
+        b = rb; b.party[0][b.active[0][0]].recharge = 1;
+        loop_begin(&l, &b, &pack, 1);
+        idle(&l, 30, 1);
+        CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 1);
+        press(&l, C3_PAD_B, 1);
+        CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 1);
+        uint32_t turn = b.turn;
+        press(&l, C3_PAD_A, 1); next(&l, C3_PAD_A); next(&l, C3_PAD_A);
+        CHECK(l.ui.page == C3_GUI_EVENTS && b.turn == turn + 1 && !b.party[0][b.active[0][0]].recharge);
+        int said = 0;
+        for (uint32_t k = 0; k < b.event_count; ++k) said |= strstr(b.events[k].text, "must recharge!") != NULL;
+        CHECK(said);
+
+        /* Both recharging: no command page opens and the turn runs alone. */
+        b = rb; b.party[0][b.active[0][0]].recharge = b.party[0][b.active[0][1]].recharge = 1;
+        C3GeneralUi ui; memset(&ui, 0, sizeof ui); ui.page = C3_GUI_EVENTS;
+        CHECK(!c3_general_ui_commands(&ui, &b));
+        turn = b.turn;
+        CHECK(c3_general_ui_unattended(&ui, &pack, &b, NULL) == 1);
+        CHECK(ui.page == C3_GUI_EVENTS && b.turn == turn + 1);
+        CHECK(!b.party[0][b.active[0][0]].recharge && !b.party[0][b.active[0][1]].recharge);
+        /* ... but not while a command is still to be chosen. */
+        b = rb; memset(&ui, 0, sizeof ui); ui.page = C3_GUI_EVENTS;
+        CHECK(c3_general_ui_commands(&ui, &b) && c3_general_ui_unattended(&ui, &pack, &b, NULL) == 0 && b.turn == rb.turn);
+
+        /* The engine ignores whatever comes in for a recharging Pokemon: a
+         * switch is not made. */
+        b = rb; b.party[0][b.active[0][0]].recharge = 1;
+        uint8_t was = b.active[0][0];
+        C3GeneralCommand c[2] = {{1, 2, 0}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(&b, &pack, c, error) && b.active[0][0] == was);
+        puts("battle command input: a recharging Pokemon is skipped");
+    }
+
     c3_battle_pack_free(&pack); free(bytes);
     printf("battle command input: action menu, bag, replacement, one press per UI layer, pre-turn HUD\n");
     return 0;

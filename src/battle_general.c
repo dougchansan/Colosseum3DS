@@ -1591,6 +1591,7 @@ int c3_general_battle_choose(C3GeneralBattle *b,const C3BattlePack *p,unsigned p
 static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C3GeneralCommand c)
 {
     if(!alive(b,pos))return 1;
+    if(at(b,pos)->recharge)return 1;   /* its turn goes on recharging: no command is asked for (#106) */
     if(c.kind==1){
         unsigned s=pos/2;
         if(c.slot>=b->party_count[s]||!b->party[s][c.slot].hp)return 0;
@@ -1710,7 +1711,7 @@ static int action_bracket(const C3GeneralCommand *c){return c->kind==1?3:c->kind
 static int8_t command_priority(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralCommand *c)
 {
     const C3GeneralMon *m=at(b,pos);
-    if(!m||c->kind)return 0;   /* fightOutPokemonGetCmpNimblenessWazaDataId: no move, priority 0 */
+    if(!m||c->kind||m->recharge)return 0;   /* fightOutPokemonGetCmpNimblenessWazaDataId: no move, priority 0 */
     const uint8_t *mv=move_row(p,c->slot==4?STRUGGLE:m->moves[c->slot&3]);
     return mv?(int8_t)mv[0]:0;
 }
@@ -1815,7 +1816,10 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
         for(unsigned a=0;a<b->active_count;++a){unsigned pos=s*2+a;
             if(!alive(b,pos))continue;
             if(human)cmd[pos]=player[pos];
-            else if(r<0&&!c3_general_battle_choose(b,p,pos,&cmd[pos]))goto failed;}}
+            else if(r<0&&!c3_general_battle_choose(b,p,pos,&cmd[pos]))goto failed;
+            /* A recharging Pokemon neither switches nor uses an item: it
+             * only recharges, whatever came in for it. */
+            if(at(b,pos)->recharge)memset(&cmd[pos],0,sizeof cmd[pos]);}}
     if(!order_actors(b,p,cmd,1,order))goto failed;
     count=4;
     for(unsigned i=0;i<count;++i){unsigned pos=order[i];

@@ -263,6 +263,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                     (unsigned long)b->event_count, b->event_count ? (unsigned)b->events[b->event_count - 1].kind : 0u,
                     b->event_count ? (unsigned)b->events[b->event_count - 1].special : 0u); fflush(trace); }
                 if (hooks && !any) { C3GeneralCommand none[2]; memset(none, 0, sizeof none); link_submit(hooks, &ui, none); }
+                else if (!any && c3_general_ui_unattended(&ui, pack, b, trace)) { c3_general_view_restart(&view, b); count = 0; }
             }
         }
         /* The page that opened at the top of this frame has not been shown

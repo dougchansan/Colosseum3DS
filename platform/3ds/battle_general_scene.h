@@ -98,6 +98,11 @@ int c3_general_ui_commands(C3GeneralUi *ui, const C3GeneralBattle *b);
  * send-outs in b->events). The cursor starts on the first Pokemon that can
  * go, so A alone accepts the default. Returns 0 when nothing is pending. */
 int c3_general_ui_replace(C3GeneralUi *ui, const C3GeneralBattle *b);
+/* When no Pokemon of the hero's is asked for a command this turn (each one
+ * that can act must recharge, #106), runs the turn without input: returns
+ * c3_general_ui_press's results (1 ran, 2 deferred), 0 when a command is
+ * still to be chosen. Call after c3_general_ui_commands returned 0. */
+int c3_general_ui_unattended(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBattle *b, FILE *trace);
 /* This frame's edges that the current page may act on (call every frame,
  * before c3_general_ui_press). A page opened by c3_general_ui_commands, a
  * result page and every page a press advances ignore the buttons down when

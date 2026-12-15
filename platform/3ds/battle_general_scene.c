@@ -49,12 +49,15 @@ static unsigned snag_targets(const C3GeneralBattle *b, const C3BattlePack *pack,
     for (unsigned t = 2; t < 2u + b->active_count; ++t) if (c3_general_battle_can_snag(b, pack, pos, ball, t)) out[n++] = t;
     return n;
 }
+/* A Pokemon that must recharge after Hyper Beam is asked nothing that turn
+ * (#106): its menu is skipped, as the original skips its command input. */
+static int asks_command(const C3GeneralMon *m) { return m && m->hp && !m->recharge; }
 /* First hero position at or after `from` that still needs a command. */
 static int next_position(const C3GeneralUi *ui, const C3GeneralBattle *b, unsigned from)
 {
     for (unsigned p = from; p < b->active_count; ++p) {
         if (ui->control_mask && !(ui->control_mask >> p & 1u)) continue;
-        const C3GeneralMon *m = hero(b, p); if (m && m->hp) return (int)p;
+        if (asks_command(hero(b, p))) return (int)p;
     }
     return -1;
 }
@@ -64,7 +67,7 @@ static int previous_position(const C3GeneralUi *ui, const C3GeneralBattle *b)
 {
     for (int p = (int)ui->position - 1; p >= 0; --p) {
         if (ui->control_mask && !(ui->control_mask >> p & 1u)) continue;
-        const C3GeneralMon *m = hero(b, (unsigned)p); if (m && m->hp) return p;
+        if (asks_command(hero(b, (unsigned)p))) return p;
     }
     return -1;
 }
@@ -368,6 +371,8 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
     c3_bottom_screen_present();
 }
 
+static int run_turn(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBattle *b, FILE *trace);
+
 int c3_general_ui_commands(C3GeneralUi *ui, const C3GeneralBattle *b)
 {
     memset(ui->commands, 0, sizeof ui->commands);
@@ -556,6 +561,20 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
     if (!submit) return 0;
     int p = next_position(ui, b, ui->position + 1);
     if (p >= 0) { ui->position = (unsigned)p; open_action(ui); return 0; }
+    return run_turn(ui, pack, b, trace);
+}
+
+int c3_general_ui_unattended(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBattle *b, FILE *trace)
+{
+    if (b->outcome != C3_GB_RUNNING || b->replace_pending || next_position(ui, b, 0) >= 0) return 0;
+    memset(ui->commands, 0, sizeof ui->commands);
+    if (trace) { fprintf(trace, "general_battle_unattended turn=%lu\n", (unsigned long)b->turn); fflush(trace); }
+    return run_turn(ui, pack, b, trace);
+}
+
+/* The commands are complete: defer them or run the turn. */
+static int run_turn(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBattle *b, FILE *trace)
+{
     if (ui->defer) { ui->page = C3_GUI_WAIT; return 2; }
     char error[C3_GB_ERROR_SIZE];
     if (!c3_general_battle_turn(b, pack, ui->commands, error)) {
@@ -601,7 +620,7 @@ int c3_battle_general_scene_run(const C3BattlePack *pack, C3GeneralBattle *b, FI
                     else if (c3_general_ui_replace(&ui, b)) {
                         if (trace) { fprintf(trace, "general_battle_replace_menu turn=%lu pending=%u scene=2d\n", (unsigned long)b->turn, b->replace_pending); fflush(trace); }
                     } else {
-                        c3_general_ui_commands(&ui, b);
+                        if (!c3_general_ui_commands(&ui, b) && c3_general_ui_unattended(&ui, pack, b, trace)) { event = 0; event_start = now; }
                         if (trace) { fprintf(trace, "general_battle_commands turn=%lu after_events=%lu last_kind=%u last_special=0x%x scene=2d\n", (unsigned long)b->turn,
                             (unsigned long)b->event_count, b->event_count ? (unsigned)b->events[b->event_count - 1].kind : 0u,
                     b->event_count ? (unsigned)b->events[b->event_count - 1].special : 0u); fflush(trace); }
