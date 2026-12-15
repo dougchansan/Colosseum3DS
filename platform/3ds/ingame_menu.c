@@ -129,6 +129,14 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
         m->inventory_choice=(unsigned)code;page(m,C3_GAME_ITEM_CHOICE,0);return;
     }
     if(inventory_use_message(m,state,code)){page(m,C3_GAME_ITEM_RESULT,0);return;}
+    /* #92: a switch says nothing; the list comes back with the cursor on the
+     * moved entry (it used to end on "Done." under an ITEMS header). */
+    if(code==C3_INVENTORY_OK&&m->inventory.action==C3_INVENTORY_REORDER){
+        open_list(m,state,(C3IngamePage)m->inventory_origin,m->inventory_selection);
+        if(m->page==(C3IngamePage)m->inventory_origin)
+            for(unsigned i=0;i<m->count;++i)if(m->order[i]==m->inventory.destination){m->selection=i;break;}
+        return;
+    }
     static const char *const messages[]={"Done.","It won't have any effect.","That selection is unavailable.","That item can't be used here.","There is no room in the BAG."};
     snprintf(m->error,sizeof m->error,"%s",code<=C3_INVENTORY_FULL?messages[code]:"The saved selection changed. Please choose again.");
     page(m,C3_GAME_ITEM_RESULT,0);
@@ -687,7 +695,7 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             c3_ui_row_value(ui,63+(int)(i-first)*24,label,value,i==m->selection,0);
         }footer(ui,"A: choose   B: cancel");break;
     }
-    case C3_GAME_ITEM_RESULT:header(m,ui,"ITEMS","");body(m,ui,m->error);footer(ui,"A / B: return");break;
+    case C3_GAME_ITEM_RESULT:header(m,ui,m->inventory_origin==C3_GAME_PARTY?"POKEMON":"ITEMS","");body(m,ui,m->error);footer(ui,"A / B: return");break;
     case C3_GAME_PARTY:
         header(m,ui,"POKEMON",sub);
         for(unsigned i=0;i<m->count;++i){uint8_t p[312];c3_game_state_pokemon(state,m->order[i],p);

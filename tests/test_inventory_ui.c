@@ -102,7 +102,15 @@ int main(int argc,char **argv)
     m.selection=2;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET&&m.inventory.pocket==6);
     tap_inventory(&m,&state,C3_PAD_DOWN);tap_inventory(&m,&state,C3_PAD_A);CHECK(m.inventory_result.code==C3_INVENTORY_OK);
     CHECK(r16(body+PARTY)==196);CHECK(r16(body+PARTY+312)==197);
-    m.page=C3_GAME_POKEMON;m.selection=1;m.detail=1;c3_ingame_error(&m,"The selected model is unavailable.");
+    /* #92: the switch goes straight back to the party list, its cursor on
+     * the moved Pokemon (no "Done." page under an ITEMS header). */
+    CHECK(m.page==C3_GAME_PARTY&&m.selection==1);
+    /* The same for a bag switch: the ITEMS list, the cursor on its new slot. */
+    w16(body+0x7f0,13);w16(body+0x7f2,3);w16(body+0x7f4,24);w16(body+0x7f6,1);
+    m.page=C3_GAME_HUB;m.selection=1;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEMS&&m.pocket==0&&m.count==2);
+    m.selection=0;tap_inventory(&m,&state,C3_PAD_X);m.selection=3;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET);
+    tap_inventory(&m,&state,C3_PAD_DOWN);tap_inventory(&m,&state,C3_PAD_A);
+    CHECK(m.page==C3_GAME_ITEMS&&m.selection==1&&r16(body+0x7f0)==24&&r16(body+0x7f4)==13&&r16(body+0x7f6)==3);    m.page=C3_GAME_POKEMON;m.selection=1;m.detail=1;c3_ingame_error(&m,"The selected model is unavailable.");
     CHECK(m.page==C3_GAME_NOTICE);tap_inventory(&m,&state,C3_PAD_B);CHECK(m.page==C3_GAME_POKEMON&&m.selection==1&&m.detail==1);
     m.page=C3_GAME_MEMO_ENTRY;m.selection=2;m.detail=3;c3_ingame_error(&m,"The selected model is unavailable.");
     tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_MEMO_ENTRY&&m.selection==2&&m.detail==3);
