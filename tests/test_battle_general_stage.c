@@ -227,10 +227,10 @@ static void secret_power(const char *root, const C3Battle3dIndex *x)
 }
 
 /* Defect #118: Secret Power knocks position 2 out. The damage sequence holds
- * the timeline only to its HP gate and its tail plays on; the faint command
- * (fn_80224060) frees every sequence on the fainting Pokemon
- * (fightOutPokemonFreeAllSequenceWaza) before KizetuEffect, so "fainted!"
- * never shows over the hit. */
+ * the timeline only to its HP gate and its tail plays on; "fainted!" showed
+ * over it. The faint (its text, clip and ball special) now waits for the
+ * damage sequence to end, then frees what is left on the Pokemon
+ * (fn_80224060: fightOutPokemonFreeAllSequenceWaza, then KizetuEffect). */
 static void knockout(const char *root, const C3Battle3dIndex *x)
 {
     C3BattleGeneralCast cast = {16, {197, 196, 237, 373}, {1, 196}, 2, 0, 1u << 4};
@@ -248,21 +248,25 @@ static void knockout(const char *root, const C3Battle3dIndex *x)
     memcpy(e[2].hp, e[1].hp, sizeof hp); memcpy(e[2].hp_before, e[1].hp, sizeof hp);
     CHECK(c3_battle_general_stage_prepare(s, e, 3, root, error, sizeof error));
     CHECK(c3_battle_general_stage_submit(s, e, 3));
-    long steps = 0, faint_at = -1;
+    long steps = 0, reached = -1, faint_at = -1;
     char text[8192] = "";
     for (; steps < 3000 && !c3_battle_general_stage_idle(s); ++steps) {
         CHECK(c3_battle_general_stage_step(s, 16, error, sizeof error));
-        if (faint_at < 0 && s->presentation.cursor == 2 && s->presentation.started) {
+        if (reached < 0 && s->presentation.cursor == 2) reached = steps;
+        if (faint_at < 0 && c3_battle_general_stage_shown(s) == 2) {
             faint_at = steps;
             rewind(trace); size_t got = fread(text, 1, sizeof text - 1, trace); text[got] = 0; fseek(trace, 0, SEEK_END);
         }
+        if (faint_at < 0 && reached >= 0) CHECK(c3_battle_general_stage_shown(s) == 1); /* the HP event's line stays */
     }
-    CHECK(steps < 3000 && faint_at > 0);
+    CHECK(steps < 3000 && reached > 0 && faint_at > 0);
     const char *damage = strstr(text, "wzx_begin name=wx_556_0CA92000.c3w kind=2 owner=2");
-    const char *freed = damage ? strstr(damage, "wzx_freed name=wx_556_0CA92000.c3w owner=2") : NULL;
-    printf("knockout: faint at step %ld, damage tail %s\n", faint_at, freed ? "freed" : "not freed");
-    CHECK(damage && freed);                                     /* still running when the faint began */
-    CHECK(!strstr(damage, "wzx_end name=wx_556_0CA92000.c3w")); /* and not ended on its own first */
+    const char *ended = damage ? strstr(damage, "wzx_end name=wx_556_0CA92000.c3w owner=2") : NULL;
+    const char *after = ended ? strstr(ended, "general_faint_after_hit owner=2") : NULL;
+    printf("knockout: faint reached at step %ld, shown at step %ld, damage sequence %s first\n", reached, faint_at, ended ? "ended" : "not ended");
+    CHECK(damage && ended && after);                            /* the hit played out before "fainted!" */
+    CHECK(faint_at > reached);
+    CHECK(!strstr(damage, "wzx_freed name=wx_556_0CA92000.c3w"));
     CHECK(c3_battle_general_stage_close(s)); free(s); fclose(trace);
 }
 

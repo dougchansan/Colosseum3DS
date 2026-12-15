@@ -788,6 +788,15 @@ static int wzx_running(const C3BattleGeneralStage *s, unsigned kind)
     return 0;
 }
 
+/* A damage sequence (kind 2) still playing on the position. */
+static int wzx_hit_running(const C3BattleGeneralStage *s, unsigned owner)
+{
+    if (!s->wzx) return 0;
+    for (unsigned i = 0; i < WZX_PLAYERS; ++i)
+        if (s->wzx->runs[i].active && s->wzx->runs[i].kind == 2 && s->wzx->runs[i].owner == owner) return 1;
+    return 0;
+}
+
 /* fightOutPokemonFreeAllSequenceWaza (fn_801DA83C on the Pokemon's model):
  * every sequence still running on the owner stops (a knocked-out target's
  * damage sequence, whose tail plays on behind the HP gate). */

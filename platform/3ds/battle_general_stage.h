@@ -85,6 +85,11 @@ typedef struct {
     float cutin_timing[C3_BATTLE3D_ENTRIES][4];
     uint32_t cutin_entry_clip[C3_BATTLE3D_ENTRIES];
     C3BattlePreviewEvent cutin_event; /* its appearance event: the aura follows */
+    /* A knockout (defect #118): the faint, its text included, waits for the
+     * hit's damage sequence on the fainting Pokemon to end. */
+    uint8_t faint_wait;
+    uint32_t faint_wait_ms;
+    C3BattlePreviewEvent faint_event;
     /* Move viewer (WazaViewer, wazaViewer.c): one Pokemon at its attacker
      * seat, no arena or trainers, playing one move's effect sequence on a
      * loop; viewer_move 0 leaves it idle. */
@@ -127,6 +132,9 @@ int c3_battle_general_stage_prepared(const C3BattleGeneralStage *, const C3Battl
 void c3_battle_general_stage_command_phase(C3BattleGeneralStage *, int on);
 /* Whether the partner's cut-in is playing (its page's text waits for it). */
 int c3_battle_general_stage_cutin(const C3BattleGeneralStage *);
+/* The batch event whose text the window shows: the presentation cursor, or
+ * the event before it while a faint waits for its hit to end. */
+uint32_t c3_battle_general_stage_shown(const C3BattleGeneralStage *);
 /* Whether the submitted batch has been fully presented. */
 int c3_battle_general_stage_idle(const C3BattleGeneralStage *);
 int c3_battle_general_stage_step(C3BattleGeneralStage *, uint32_t ms, char *, size_t);

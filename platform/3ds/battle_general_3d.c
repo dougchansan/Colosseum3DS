@@ -321,7 +321,8 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
         }
         c3_battle_general_stage_command_phase(stage, ui.page != C3_GUI_EVENTS && ui.page != C3_GUI_WAIT);
         if (!c3_battle_general_stage_step(stage, ms, error, sizeof error)) goto done;
-        uint32_t cursor = stage->presentation.cursor < count ? stage->presentation.cursor : count ? count - 1 : 0;
+        uint32_t text_at = c3_battle_general_stage_shown(stage);
+        uint32_t cursor = text_at < count ? text_at : count ? count - 1 : 0;
         uint32_t now_shown = count ? first + cursor : UINT32_MAX;
         /* fn_8022E6F0 opens the partner's window only after her cut-in. */
         int cutin = c3_battle_general_stage_cutin(stage);

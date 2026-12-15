@@ -351,6 +351,18 @@ static void cutin_load(C3BattleGeneralStage *s,const char *root)
     s->cutin_model=(int32_t)i;
 }
 
+#define FAINT_WAIT_MAX_MS 3000u /* a damage sequence without an end mark: freed */
+/* fn_80224060: fightOutPokemonFreeAllSequenceWaza, then KizetuEffect (the
+ * faint clip and the ball's downin special). */
+static void faint_begin(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    int m=e->target<4?model_for_slot(s,e->target):-1;
+    s->presentation.duration_ms=s->message_ms;
+    if(e->target<4)wzx_free_owner(s,e->target);
+    if(m>=0&&s->roles[m][4]!=C3_BATTLE3D_NO_CLIP)start_clip(s,m,4,1);
+    if(e->target<4&&wzx_special(s,ball_special(e->effect,3),e->target,0,0)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
+}
+
 static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 {
     C3BattleGeneralStage *s=user;
@@ -444,16 +456,18 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
             if(e->actor<4&&!damage_begin(s,m,e->sequence,s->error,sizeof s->error))return;
         }
         break;}
-    case C3_PREVIEW_EVENT_FAINT:{
-        int m=e->target<4?model_for_slot(s,e->target):-1;
+    case C3_PREVIEW_EVENT_FAINT:
         s->presentation.duration_ms=s->message_ms;
-        /* fn_80224060: fightOutPokemonFreeAllSequenceWaza, then
-         * KizetuEffect: the hit's sequence ends as the faint begins. */
-        if(e->target<4)wzx_free_owner(s,e->target);
-        if(m>=0&&s->roles[m][4]!=C3_BATTLE3D_NO_CLIP)start_clip(s,m,4,1);
-        /* fightOutPokemonKizetuEffect: the ball's downin special. */
-        if(e->target<4&&wzx_special(s,ball_special(e->effect,3),e->target,0,0)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
-        break;}
+        /* The damage sequence holds the timeline only to its hit mark; in
+         * the original the HP drain and messages that follow outlast it.
+         * Here the faint waits for it (defect #118). */
+        if(e->target<4&&wzx_hit_running(s,e->target)){
+            s->faint_event=*e;s->faint_wait=1;s->faint_wait_ms=0;
+            c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
+            break;
+        }
+        faint_begin(s,e);
+        break;
     case C3_PREVIEW_EVENT_OUTCOME:{
         int won=e->outcome==C3_PREVIEW_PLAYER_WON,lost=e->outcome==C3_PREVIEW_PLAYER_LOST;
         s->presentation.duration_ms=s->message_ms+600;
@@ -468,6 +482,7 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 int c3_battle_general_stage_submit(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e,uint32_t count)
 {
     if(!s||!s->initialized||!c3_battle_presentation_submit(&s->presentation,e,count))return 0;
+    s->faint_wait=0;
     for(uint32_t i=0;i<count;++i)if(e[i].kind==C3_PREVIEW_EVENT_INTRO){memset(s->presentation.visible,0,sizeof s->presentation.visible);break;}
     return 1;
 }
@@ -475,6 +490,12 @@ int c3_battle_general_stage_submit(C3BattleGeneralStage *s,const C3BattlePreview
 int c3_battle_general_stage_cutin(const C3BattleGeneralStage *s)
 {
     return s&&s->cutin_active;
+}
+
+uint32_t c3_battle_general_stage_shown(const C3BattleGeneralStage *s)
+{
+    if(!s)return 0;
+    return s->faint_wait&&s->presentation.cursor?s->presentation.cursor-1:s->presentation.cursor;
 }
 
 int c3_battle_general_stage_idle(const C3BattleGeneralStage *s)
@@ -707,7 +728,15 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
     if(s->viewer)viewer_loop(s,ms);
     if(s->cutin_active&&!wzx_running(s,4)){cutin_swap(s,0);status_special(s,&s->cutin_event);}
     if(s->wzx_attack_wait&&!wzx_running(s,1)&&!wzx_running(s,3)&&!wzx_running(s,4))s->wzx_attack_wait=0;
-    if(s->wzx_hp_wait){
+    if(s->faint_wait){
+        s->faint_wait_ms+=ms;
+        if(!wzx_hit_running(s,s->faint_event.target)||s->faint_wait_ms>=FAINT_WAIT_MAX_MS){
+            if(s->trace){fprintf(s->trace,"general_faint_after_hit owner=%u waited_ms=%lu\n",(unsigned)s->faint_event.target,(unsigned long)s->faint_wait_ms);fflush(s->trace);}
+            s->faint_wait=0;c3_battle_presentation_wait(&s->presentation,0);
+            faint_begin(s,&s->faint_event);
+        }
+    }
+    else if(s->wzx_hp_wait){
         WzxRun *r=s->wzx_damage_run;
         if(!r||!r->active||c3_wzx_player_reached(&r->player,C3_WZX_TIME_DAMAGE)){s->wzx_hp_wait=0;c3_battle_presentation_wait(&s->presentation,0);}
     }
