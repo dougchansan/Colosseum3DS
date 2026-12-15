@@ -1021,8 +1021,36 @@ static void bag_items(void)
     puts("battle-general: bag items (Hyper Potion, Revive, Antidote, Ether, X Attack, refusals, ball #49) ok");
 }
 
+/* Defect #93: a hit that knocks a Pokemon out tells its effectiveness
+ * before the faint, as the original does. Two level-50 heroes use the
+ * Fire hit (slot 1, 2x on Normal) on two level-5 Normal foes. */
+static void faint_order(void)
+{
+    char error[C3_GB_ERROR_SIZE];
+    size_t n; uint8_t *bytes = make_pack(1, 5, &n);
+    C3BattlePack pack; memset(&pack, 0, sizeof pack);
+    CHECK(bytes && c3_battle_pack_decode(&pack, bytes, n, error));
+    uint8_t party[6][0x138]; make_party(party, 1, 50, 2, 0);
+    static C3GeneralBattle b;
+    CHECK(c3_general_battle_begin(&b, &pack, 0, party, 5, error));
+    C3GeneralCommand c[2] = {{0, 1, 2}, {0, 1, 3}};
+    CHECK(c3_general_battle_turn(&b, &pack, c, error));
+    unsigned faints = 0;
+    for (uint32_t i = 0; i < b.event_count; ++i) {
+        if (b.events[i].kind != C3_GB_EVENT_FAINT) continue;
+        ++faints;
+        CHECK(i > 0 && !strcmp(b.events[i - 1].text, "It's super effective!"));
+        for (uint32_t k = i + 1; k < b.event_count && b.events[k].kind != C3_GB_EVENT_MOVE; ++k)
+            CHECK(strcmp(b.events[k].text, "It's super effective!"));
+    }
+    CHECK(faints >= 1);
+    c3_battle_pack_free(&pack); free(bytes);
+    puts("battle-general: a knockout's effectiveness line comes before its faint ok");
+}
+
 int main(int argc, char **argv)
 {
+    faint_order();
     synthetic();
     reserve_replacement();
     shadow_appearance();

@@ -547,7 +547,11 @@ static int inflict(C3GeneralBattle *b,unsigned pos,unsigned status)
     if(b->event_count>before)b->events[before].status=(uint8_t)status;
     return 1;
 }
-static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok)
+static int faint_message(C3GeneralBattle *b,unsigned pos)
+{return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
+/* announce 0: a move's hit, whose faint is told after the hit's own lines
+ * (critical, hit count, effectiveness, drain) as in the original (#93). */
+static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok,int announce)
 {
     C3GeneralMon *m=at(b,pos);
     if(!m||!m->hp)return 1;
@@ -559,11 +563,12 @@ static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok)
     if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s",""))return 0;
     if(b->event_count>logged)b->events[logged].damage=(uint16_t)(amount>0xFFFFu?0xFFFFu:amount);
     if(!m->hp){
-        if(!say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos)))return 0;
+        if(announce&&!faint_message(b,pos))return 0;
         m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);
     }
     return 1;
 }
+static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok){return hurt_as(b,pos,amount,endure_ok,1);}
 static void heal(C3GeneralBattle *b,unsigned pos,unsigned amount)
 {
     C3GeneralMon *m=at(b,pos);if(!m||!m->hp)return;
@@ -974,7 +979,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
             if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
             unsigned before=y->hp;
-            if(!hurt(b,d,hv,1))return 0;
+            if(!hurt_as(b,d,hv,1,0))return 0;
             dealt_total+=before-y->hp;++landed;
         }
         if(hits>1&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Hit %u time(s)!",landed))return 0;
@@ -982,6 +987,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's super effective!"))return 0;
         if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's not very effective..."))return 0;
         if(effect==E_ABSORB&&x->hp&&landed)heal(b,a,dealt_total/2u?dealt_total/2u:1u);
+        if(landed&&!y->hp&&!faint_message(b,d))return 0;
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
         int secondary=0;
