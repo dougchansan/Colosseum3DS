@@ -122,6 +122,19 @@ int main(void)
         CHECK(c3_press_gate_take(&g, 0, 0) == 0 && g.blocked == 0);
     }
 
+    {   /* Defect #97: the party lists show 4 rows and scroll to keep the
+         * cursor in view; a sixth Pokemon is reachable and drawn. */
+        CHECK(c3_general_ui_list_first(0, 6) == 0 && c3_general_ui_list_first(3, 6) == 0);
+        CHECK(c3_general_ui_list_first(4, 6) == 1 && c3_general_ui_list_first(5, 6) == 2);
+        CHECK(c3_general_ui_list_first(5, 4) == 0 && c3_general_ui_list_first(2, 3) == 0);
+        CHECK(c3_general_ui_list_first(9, 6) == 2); /* never past the last full page */
+        for (unsigned n = 1; n <= 6; ++n)
+            for (unsigned c = 0; c < n; ++c) {
+                unsigned f = c3_general_ui_list_first(c, n);
+                CHECK(c >= f && c < f + C3_GUI_LIST_ROWS);
+            }
+    }
+
     {   /* The entries' texts: stand-ins until the game's messages are set. */
         CHECK(c3_general_ui_action_message(C3_GUI_FIGHT) == 0x13C && c3_general_ui_action_message(C3_GUI_ITEMS) == 0x13D);
         CHECK(c3_general_ui_action_message(C3_GUI_PKMN) == 0x13E && c3_general_ui_action_message(C3_GUI_CALL) == 0x140);

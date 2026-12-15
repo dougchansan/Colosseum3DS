@@ -116,6 +116,12 @@ int c3_general_ui_hud(const C3GeneralBattle *b, const C3GeneralUi *ui, const C3G
 /* The message window's text while event e is shown: its own, or for an HP
  * drain (no text, as in the original) the message logged before it. */
 const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEvent *e);
+/* The lists under the message window (party, bag, moves) show this many
+ * rows, 19 px apart, between it and the footer. */
+#define C3_GUI_LIST_ROWS 4u
+/* The first row a list of count entries shows with the cursor on entry
+ * cursor: it scrolls just far enough to keep the cursor in view (#97). */
+unsigned c3_general_ui_list_first(unsigned cursor, unsigned count);
 /* shown: the logged event being presented (its text and HP), or NULL. */
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *shown);
 #endif

@@ -233,6 +233,13 @@ const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEv
     return e->text;
 }
 
+unsigned c3_general_ui_list_first(unsigned cursor, unsigned count)
+{
+    if (count <= C3_GUI_LIST_ROWS || cursor < C3_GUI_LIST_ROWS) return 0;
+    unsigned last = count - C3_GUI_LIST_ROWS;
+    return cursor - (C3_GUI_LIST_ROWS - 1u) < last ? cursor - (C3_GUI_LIST_ROWS - 1u) : last;
+}
+
 void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, const C3GeneralUi *ui, const C3GeneralEvent *e)
 {
     C3BottomUi *s = c3_bottom_screen_begin();
@@ -300,8 +307,8 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         c3_ui_footer(s, "A: choose  B: back");
     } else if (ui->page == C3_GUI_BAG) {
         unsigned list[C3_GB_BAG], n = pocket_list(b, ui->bag_pocket, list);
-        unsigned first = ui->bag_cursor >= 4 ? ui->bag_cursor - 3 : 0;
-        for (unsigned i = 0; i < 4 && first + i < n; ++i) {
+        unsigned first = c3_general_ui_list_first(ui->bag_cursor, n);
+        for (unsigned i = 0; i < C3_GUI_LIST_ROWS && first + i < n; ++i) {
             unsigned k = first + i, left;
             const char *name;
             if (ui->bag_pocket == C3_GUI_BAG_BALLS) { name = c3_general_ball_name(list[k]); left = b->balls[list[k]]; }
@@ -312,10 +319,11 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         if (!n) c3_ui_row(s, 148, "-", 0, 1);
         c3_ui_footer(s, "A: choose  B: back  L/R: pocket");
     } else if (ui->page == C3_GUI_BAG_PARTY) {
-        for (unsigned i = 0; i < b->party_count[0]; ++i) {
+        unsigned first = c3_general_ui_list_first(ui->cursor, b->party_count[0]);
+        for (unsigned i = first; i < b->party_count[0] && i < first + C3_GUI_LIST_ROWS; ++i) {
             const C3GeneralMon *m = &b->party[0][i];
             snprintf(text, sizeof text, "%u/%u", m->hp, m->max_hp);
-            c3_ui_row_value(s, 148 + (int)i * 13, m->name, text, ui->cursor == i, 0);
+            c3_ui_row_value(s, 148 + (int)(i - first) * 19, m->name, text, ui->cursor == i, 0);
         }
         c3_ui_footer(s, "A: use  B: back");
     } else if (ui->page == C3_GUI_BAG_MOVE) {
@@ -334,20 +342,22 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         }
         c3_ui_footer(s, "A: target  B: back");
     } else if (ui->page == C3_GUI_SWITCH) {
-        for (unsigned i = 0; i < b->party_count[0]; ++i) {
+        unsigned first = c3_general_ui_list_first(ui->cursor, b->party_count[0]);
+        for (unsigned i = first; i < b->party_count[0] && i < first + C3_GUI_LIST_ROWS; ++i) {
             const C3GeneralMon *m = &b->party[0][i];
             int active = 0;
             for (unsigned a = 0; a < b->active_count; ++a) active |= b->active[0][a] == i;
             snprintf(text, sizeof text, "%u/%u", m->hp, m->max_hp);
-            c3_ui_row_value(s, 148 + (int)i * 13, m->name, text, ui->cursor == i, active || !m->hp);
+            c3_ui_row_value(s, 148 + (int)(i - first) * 19, m->name, text, ui->cursor == i, active || !m->hp);
         }
         c3_ui_footer(s, "A: switch in  B: back");
     } else if (ui->page == C3_GUI_REPLACE) {
         unsigned taken = ui->replace_choice[ui->position ? 0 : 1];
-        for (unsigned i = 0; i < b->party_count[0]; ++i) {
+        unsigned first = c3_general_ui_list_first(ui->cursor, b->party_count[0]);
+        for (unsigned i = first; i < b->party_count[0] && i < first + C3_GUI_LIST_ROWS; ++i) {
             const C3GeneralMon *m = &b->party[0][i];
             snprintf(text, sizeof text, "%u/%u", m->hp, m->max_hp);
-            c3_ui_row_value(s, 148 + (int)i * 13, m->name, text, ui->cursor == i, !c3_general_battle_can_replace(b, ui->position, i, taken));
+            c3_ui_row_value(s, 148 + (int)(i - first) * 19, m->name, text, ui->cursor == i, !c3_general_battle_can_replace(b, ui->position, i, taken));
         }
         c3_ui_footer(s, "A: send out");
     } else if (ui->page == C3_GUI_RESULT) {
