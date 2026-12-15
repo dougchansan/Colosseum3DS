@@ -447,6 +447,9 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
     case C3_PREVIEW_EVENT_FAINT:{
         int m=e->target<4?model_for_slot(s,e->target):-1;
         s->presentation.duration_ms=s->message_ms;
+        /* fn_80224060: fightOutPokemonFreeAllSequenceWaza, then
+         * KizetuEffect: the hit's sequence ends as the faint begins. */
+        if(e->target<4)wzx_free_owner(s,e->target);
         if(m>=0&&s->roles[m][4]!=C3_BATTLE3D_NO_CLIP)start_clip(s,m,4,1);
         /* fightOutPokemonKizetuEffect: the ball's downin special. */
         if(e->target<4&&wzx_special(s,ball_special(e->effect,3),e->target,0,0)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}

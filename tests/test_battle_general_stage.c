@@ -226,6 +226,46 @@ static void secret_power(const char *root, const C3Battle3dIndex *x)
     floor_model = -1;
 }
 
+/* Defect #118: Secret Power knocks position 2 out. The damage sequence holds
+ * the timeline only to its HP gate and its tail plays on; the faint command
+ * (fn_80224060) frees every sequence on the fainting Pokemon
+ * (fightOutPokemonFreeAllSequenceWaza) before KizetuEffect, so "fainted!"
+ * never shows over the hit. */
+static void knockout(const char *root, const C3Battle3dIndex *x)
+{
+    C3BattleGeneralCast cast = {16, {197, 196, 237, 373}, {1, 196}, 2, 0, 1u << 4};
+    uint16_t hp[4] = {50, 50, 50, 50};
+    FILE *trace = tmpfile(); CHECK(trace);
+    C3BattleGeneralStage *s = calloc(1, sizeof *s); CHECK(s);
+    CHECK(c3_battle_general_stage_load(s, x, &cast, NULL, root, NULL, hp, trace, error, sizeof error));
+    for (unsigned p = 0; p < 4; ++p) s->presentation.visible[p] = 1;
+    C3BattlePreviewEvent e[3]; memset(e, 0, sizeof e);
+    e[0].kind = C3_PREVIEW_EVENT_MOVE; e[0].sequence = 1; e[0].group = 1; e[0].actor = 0; e[0].target = 2; e[0].move = 290;
+    memcpy(e[0].hp, hp, sizeof hp); memcpy(e[0].hp_before, hp, sizeof hp);
+    e[1].kind = C3_PREVIEW_EVENT_HP; e[1].sequence = 2; e[1].group = 1; e[1].actor = 0; e[1].target = 2;
+    memcpy(e[1].hp, hp, sizeof hp); memcpy(e[1].hp_before, hp, sizeof hp); e[1].hp[2] = 0;
+    e[2].kind = C3_PREVIEW_EVENT_FAINT; e[2].sequence = 3; e[2].group = 1; e[2].actor = 2; e[2].target = 2;
+    memcpy(e[2].hp, e[1].hp, sizeof hp); memcpy(e[2].hp_before, e[1].hp, sizeof hp);
+    CHECK(c3_battle_general_stage_prepare(s, e, 3, root, error, sizeof error));
+    CHECK(c3_battle_general_stage_submit(s, e, 3));
+    long steps = 0, faint_at = -1;
+    char text[8192] = "";
+    for (; steps < 3000 && !c3_battle_general_stage_idle(s); ++steps) {
+        CHECK(c3_battle_general_stage_step(s, 16, error, sizeof error));
+        if (faint_at < 0 && s->presentation.cursor == 2 && s->presentation.started) {
+            faint_at = steps;
+            rewind(trace); size_t got = fread(text, 1, sizeof text - 1, trace); text[got] = 0; fseek(trace, 0, SEEK_END);
+        }
+    }
+    CHECK(steps < 3000 && faint_at > 0);
+    const char *damage = strstr(text, "wzx_begin name=wx_556_0CA92000.c3w kind=2 owner=2");
+    const char *freed = damage ? strstr(damage, "wzx_freed name=wx_556_0CA92000.c3w owner=2") : NULL;
+    printf("knockout: faint at step %ld, damage tail %s\n", faint_at, freed ? "freed" : "not freed");
+    CHECK(damage && freed);                                     /* still running when the faint began */
+    CHECK(!strstr(damage, "wzx_end name=wx_556_0CA92000.c3w")); /* and not ended on its own first */
+    CHECK(c3_battle_general_stage_close(s)); free(s); fclose(trace);
+}
+
 /* The trace's order: the cut-in (drawn), special 0xA0 on owner 4, its end,
  * then the aura 0x3A on position 2. */
 static void trace_order(FILE *trace, int drawn)
@@ -260,6 +300,7 @@ int main(int argc, char **argv)
     trace_order(trace, 0);
     fclose(trace);
     secret_power(argv[1], &x);
+    knockout(argv[1], &x);
     c3_battle3d_index_free(&x);
     printf("battle-general-stage: partner cut-in %d frames in the hero trainer's place, then the aura; without trn050 the aura alone\n", frames);
     return 0;

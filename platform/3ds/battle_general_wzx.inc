@@ -788,6 +788,25 @@ static int wzx_running(const C3BattleGeneralStage *s, unsigned kind)
     return 0;
 }
 
+/* fightOutPokemonFreeAllSequenceWaza (fn_801DA83C on the Pokemon's model):
+ * every sequence still running on the owner stops (a knocked-out target's
+ * damage sequence, whose tail plays on behind the HP gate). */
+static void wzx_free_owner(C3BattleGeneralStage *s, unsigned owner)
+{
+    struct C3BattleWzxLayer *w = s->wzx;
+    if (!w) return;
+    wzx_stage = s;
+    for (unsigned i = 0; i < WZX_PLAYERS; ++i) {
+        WzxRun *r = &w->runs[i];
+        if (!r->active || r->owner != owner) continue;
+        c3_wzx_player_stop(&r->player); r->active = 0;
+        w->started += r->player.started; w->skipped += r->player.skipped;
+        if (s->wzx_damage_run == r) s->wzx_damage_run = NULL;
+        if (s->trace) { fprintf(s->trace, "wzx_freed name=%s owner=%u ticks=%ld\n", r->sequence->name, r->owner, (long)r->player.time); fflush(s->trace); }
+    }
+    if (w->follow_pending && w->follow_owner == owner) w->follow_pending = 0; /* its chained special goes too */
+}
+
 static int wzx_model_visible(const C3BattleGeneralStage *s, uint32_t model)
 {
     if (!s->wzx) return 0;
