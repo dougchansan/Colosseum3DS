@@ -8,6 +8,15 @@ static void tap_inventory(C3IngameMenu *m,C3GameState *s,uint16_t button)
     C3N3dsInput input={.pressed=button,.held=button};c3_ingame_update(m,s,&input,1.0f/60.0f);
     input.pressed=input.held=0;c3_ingame_update(m,s,&input,1.0f/60.0f);
 }
+/* #104: USE on the TM in TMs slot 0, taught to party member 1. */
+static void tm_use(C3IngameMenu *m,C3GameState *s)
+{
+    m->page=C3_GAME_ITEMS;m->pocket=3;m->count=1;m->order[0]=0;m->selection=0;
+    tap_inventory(m,s,C3_PAD_X);CHECK(m->page==C3_GAME_ITEM_ACTIONS);m->selection=0;tap_inventory(m,s,C3_PAD_A);
+    CHECK(m->page==C3_GAME_ITEM_TARGET);m->selection=1;tap_inventory(m,s,C3_PAD_A);
+}
+static void tm_moves(uint8_t *q,unsigned a,unsigned b,unsigned c,unsigned d)
+{unsigned list[4]={a,b,c,d};for(unsigned i=0;i<4;++i){w16(q+0x78+i*4,list[i]);q[0x7a+i*4]=list[i]?5:0;q[0x7b+i*4]=0;}}
 static void original_choices(const char *pda,const char *game)
 {
     size_t bytes;uint8_t *data=read_file(pda,&bytes);C3PdaAssets assets={0};CHECK(c3_pda_assets_open(&assets,data,bytes));
@@ -188,6 +197,32 @@ int main(int argc,char **argv)
     /* Other items keep their Pokemon target. */
     m.page=C3_GAME_ITEMS;m.pocket=0;m.count=1;m.selection=0;m.order[0]=0;tap_inventory(&m,&state,C3_PAD_X);
     tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET);
+    /* #104: a TM speaks the original's learn-move lines (fn_802600E4), not
+     * "Done.": 0x423D into a free slot; 0x4248 then 0x423D over a forgotten
+     * move; 0x4241 when declined; 0x4244 already known; 0x423F not
+     * compatible; 0x424C a Shadow Pokemon. */
+    {uint8_t *q=body+PARTY+312;const char *nick="DUSK";memset(q+0x2e,0,22);for(unsigned i=0;nick[i];++i)w16(q + 0x2e + i*2,(uint8_t)nick[i]);
+     CHECK(r16(q)==197);q[0xcb]=0;w16(q+0xd8,0);
+     tm_moves(q,44,46,33,0);w16(body+0x92c,303);w16(body+0x92e,1);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_OK);
+     CHECK(!strcmp(m.error,"DUSK learned\nHYPER BEAM!"));CHECK(r16(q+0x84)==63&&!r16(body+0x92c));
+     tm_moves(q,44,46,33,98);w16(body+0x92c,303);w16(body+0x92e,1);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_CHOICE&&m.inventory_choice==C3_INVENTORY_NEED_REPLACEMENT);
+     m.selection=1;tap_inventory(&m,&state,C3_PAD_A);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_OK&&r16(q+0x7c)==63);
+     CHECK(!strcmp(m.error,"1, 2, and... ... ... \nPoof!\n\nDUSK forgot how to use\nROAR. And...\n\nDUSK learned\nHYPER BEAM!"));
+     tm_moves(q,44,46,33,98);w16(body+0x92c,303);w16(body+0x92e,1);memcpy(before,body,C3_SAVE_BODY_SIZE);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_CHOICE);m.selection=4;tap_inventory(&m,&state,C3_PAD_A);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_NO_EFFECT);
+     CHECK(!strcmp(m.error,"DUSK did not learn\nthe move HYPER BEAM."));CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+     tm_moves(q,44,63,33,98);memcpy(before,body,C3_SAVE_BODY_SIZE);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&!strcmp(m.error,"DUSK already knows\nHYPER BEAM."));CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+     tm_moves(q,44,46,33,0);w16(body+0x92c,304);memcpy(before,body,C3_SAVE_BODY_SIZE);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&!strcmp(m.error,"DUSK and QUICK ATTACK\nare not compatible.\nThe move can't be learned."));
+     CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+     w16(body+0x92c,303);w16(q+0xd8,1);w32(q+0xdc,0);memcpy(before,body,C3_SAVE_BODY_SIZE);tm_use(&m,&state);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&!strcmp(m.error,"It can't be used on a SHADOW\nPOKeMON!"));CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+     w16(q+0xd8,0);}
     free(before);c3_ingame_close(&m);c3_game_state_free(&state);free(data);free(pack);unlink(path);rmdir(dir);
     if(argc==3)original_choices(argv[1],argv[2]);
     printf("Inventory UI: %u checks passed.\n",checks);return 0;

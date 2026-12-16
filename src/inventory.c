@@ -33,11 +33,11 @@ static int recalculate(uint8_t *p,const C3PdaAssets *a,unsigned level){
  return c3_inventory_recalculate_rows(p,d,nature,rates,level);
 }
 static C3InventoryCode learn(uint8_t *p,const C3PdaAssets *a,unsigned move,const C3InventoryRequest *q,C3InventoryResult *r){
- int empty=-1;for(unsigned i=0;i<4;++i){unsigned known=r16(p+0x78+i*4);if(known==move)return C3_INVENTORY_NO_EFFECT;if(!known&&empty<0)empty=(int)i;}
+ int empty=-1;r->learned_move=(uint16_t)move;r->forgotten_move=0;for(unsigned i=0;i<4;++i){unsigned known=r16(p+0x78+i*4);if(known==move){r->learn_status=C3_LEARN_KNOWN;return C3_INVENTORY_NO_EFFECT;}if(!known&&empty<0)empty=(int)i;}
  if(empty<0&&q->replacement<0){r->learned_move=(uint16_t)move;r->choice_count=0;for(unsigned i=0;i<4;++i){size_t hn;const uint8_t *known=c3_pda_entry(a,10,r16(p+0x78+i*4),&hn);if(known&&hn==56&&!known[0x12])r->choices[r->choice_count++]=(uint16_t)i;}r->choices[r->choice_count++]=4;return C3_INVENTORY_NEED_REPLACEMENT;}
- int slot=empty<0?q->replacement:empty;if(slot==4)return C3_INVENTORY_NO_EFFECT;if(slot<0||slot>3)return C3_INVENTORY_INVALID;
+ int slot=empty<0?q->replacement:empty;if(slot==4){r->learn_status=C3_LEARN_DECLINED;return C3_INVENTORY_NO_EFFECT;}if(slot<0||slot>3)return C3_INVENTORY_INVALID;
  uint8_t *m=p+0x78+slot*4;size_t hn;const uint8_t *known=c3_pda_entry(a,10,r16(m),&hn);if(r16(m)&&(!known||hn!=56||known[0x12]))return C3_INVENTORY_FORBIDDEN;size_t n;const uint8_t *d=c3_pda_entry(a,10,move,&n);if(!d||n!=56||!d[1])return C3_INVENTORY_FORBIDDEN;
- w16(m,move);m[2]=d[1];m[3]=0;r->learned_move=(uint16_t)move;return C3_INVENTORY_OK;
+ r->forgotten_move=r16(m);w16(m,move);m[2]=d[1];m[3]=0;r->learn_status=C3_LEARN_LEARNED;return C3_INVENTORY_OK;
 }
 static void friendship(uint8_t *p,const C3PdaAssets *a,const uint8_t *param,const uint8_t *body){
  int shadow=is_shadow(p);unsigned base=r16(p+0xb0),old=base;
@@ -81,8 +81,11 @@ static C3InventoryCode evolve(uint8_t *p,const C3PdaAssets *a,const C3InventoryR
  r->evolved_species=(uint16_t)target;return learn_level(p,a,q,r,pending);
 }
 static C3InventoryCode special_use(uint8_t *p,const C3PdaAssets *a,const C3InventoryRequest *q,C3InventoryResult *r,const C3InventoryItem *item,const uint8_t *body){
- size_t n;const uint8_t *d=c3_pda_entry(a,15,r16(p),&n);if(!d||n!=284||is_shadow(p))return C3_INVENTORY_FORBIDDEN;
- if(item->field_function==0x80022834u){size_t tn;const uint8_t *tm=c3_pda_entry(a,16,0,&tn);size_t in;const uint8_t *info=c3_pda_entry(a,7,item->id,&in);if(item->kind!=4||!info||in!=40||!tm||tn!=58*8)return C3_INVENTORY_FORBIDDEN;unsigned index=(uint8_t)c3_pda_be32(info+24);if(index>=58)return C3_INVENTORY_FORBIDDEN;if(!d[0x34+index])return C3_INVENTORY_NO_EFFECT;C3InventoryRequest selection=*q;if(q->replacement_count)selection.replacement=q->replacements[0];C3InventoryCode code=learn(p,a,c3_pda_be32(tm+index*8+4),&selection,r);if(code==C3_INVENTORY_OK){size_t fn;const uint8_t *filters=c3_pda_entry(a,18,2,&fn);if(filters&&fn==36)friendship(p,a,filters+12,body);}return code;}
+ size_t n;const uint8_t *d=c3_pda_entry(a,15,r16(p),&n);if(item->field_function==0x80022834u&&is_shadow(p))r->learn_status=C3_LEARN_SHADOW;if(!d||n!=284||is_shadow(p))return C3_INVENTORY_FORBIDDEN;
+ if(item->field_function==0x80022834u){size_t tn;const uint8_t *tm=c3_pda_entry(a,16,0,&tn);size_t in;const uint8_t *info=c3_pda_entry(a,7,item->id,&in);if(item->kind!=4||!info||in!=40||!tm||tn!=58*8)return C3_INVENTORY_FORBIDDEN;unsigned index=(uint8_t)c3_pda_be32(info+24);if(index>=58)return C3_INVENTORY_FORBIDDEN;
+  /* fn_80022834 asks "already knows" (0x4244) before "not compatible" (0x423F). */
+  unsigned taught=c3_pda_be32(tm+index*8+4);r->learned_move=(uint16_t)taught;for(unsigned i=0;i<4;++i)if(r16(p+0x78+i*4)==taught){r->learn_status=C3_LEARN_KNOWN;return C3_INVENTORY_NO_EFFECT;}
+  if(!d[0x34+index]){r->learn_status=C3_LEARN_INCOMPATIBLE;return C3_INVENTORY_NO_EFFECT;}C3InventoryRequest selection=*q;if(q->replacement_count)selection.replacement=q->replacements[0];C3InventoryCode code=learn(p,a,c3_pda_be32(tm+index*8+4),&selection,r);if(code==C3_INVENTORY_OK){size_t fn;const uint8_t *filters=c3_pda_entry(a,18,2,&fn);if(filters&&fn==36)friendship(p,a,filters+12,body);}return code;}
  if(item->field_function==0x80022ee4u){unsigned target=evolution_target(p,a,item->id),pending=0;if(!target||q->evolution==0)return C3_INVENTORY_NO_EFFECT;return evolve(p,a,q,r,target,&pending);}
  if(item->field_function==0x800232f0u){unsigned level=p[0x60];if(level>=100)return C3_INVENTORY_NO_EFFECT;size_t gn;const uint8_t *growth=c3_pda_entry(a,9,0,&gn);if(d[0]>=6||!growth||gn!=2424||!recalculate(p,a,level+1))return C3_INVENTORY_FORBIDDEN;
   w32(p+0x5c,c3_pda_be32(growth+d[0]*404+(level+1)*4));

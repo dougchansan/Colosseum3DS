@@ -131,6 +131,36 @@ static int inventory_take_message(C3IngameMenu *m,C3GameState *state,C3Inventory
        !c3_pda_text(&m->assets,info.name,s.name,s.partner,item,sizeof item)))return 0;
     return c3_pda_text_item(&m->assets,id,s.name,s.partner,name,item,m->error,sizeof m->error);
 }
+/* #104: a TM speaks the original's learn-move lines (fn_80022834 and the
+ * learn routine fn_802600E4) instead of "Done.": 0x423D "{Pokemon} learned
+ * {move}!", after 0x4248 "1, 2, and... Poof! {Pokemon} forgot how to use
+ * {old move}. And..." when a move was replaced; 0x4241 "did not learn" for
+ * "Don't learn this move"; 0x4244 already knows; 0x423F not compatible;
+ * 0x424C a Shadow Pokemon. */
+static int move_name(C3IngameMenu *m,const C3GameSummary *s,unsigned id,char *out,size_t cap)
+{
+    /* The move row's name message is the BE32 at +32. */
+    size_t n;const uint8_t *d=c3_pda_entry(&m->assets,10,id,&n);
+    return d&&n>=36&&c3_pda_text(&m->assets,c3_pda_be32(d+32),s->name,s->partner,out,cap);
+}
+static int inventory_learn_message(C3IngameMenu *m,C3GameState *state)
+{
+    const C3InventoryResult *r=&m->inventory_result;C3InventoryItem item;C3GameSummary s;uint8_t p[312];
+    if(m->inventory.action!=C3_INVENTORY_USE||!c3_inventory_item(&m->assets,r->item,&item)||item.field_function!=0x80022834u)return 0;
+    static const uint16_t ids[]={0,0x423d,0x4244,0x423f,0x4241,0x424c};
+    if(r->learn_status==C3_LEARN_NONE||r->learn_status>C3_LEARN_SHADOW)return 0;
+    if(!c3_game_state_summary(state,&s)||!c3_game_state_pokemon(state,m->inventory.party,p))return 0;
+    char name[32],taught[32]="",forgot[32],first[192];
+    decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
+    if(r->learn_status!=C3_LEARN_SHADOW&&!move_name(m,&s,r->learned_move,taught,sizeof taught))return 0;
+    if(!c3_pda_text_move(&m->assets,ids[r->learn_status],s.name,s.partner,name,taught,m->error,sizeof m->error))return 0;
+    if(r->learn_status!=C3_LEARN_LEARNED||!r->forgotten_move)return 1;
+    if(!move_name(m,&s,r->forgotten_move,forgot,sizeof forgot)||
+       !c3_pda_text_move(&m->assets,0x4248,s.name,s.partner,name,forgot,first,sizeof first))return 0;
+    char joined[sizeof m->error];
+    if(snprintf(joined,sizeof joined,"%s\n\n%s",first,m->error)>=(int)sizeof joined)return 0;
+    memcpy(m->error,joined,sizeof joined);return 1;
+}
 static void inventory_done(C3IngameMenu *m,C3GameState *state)
 {
     size_t bytes;
@@ -142,7 +172,7 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
     if(code==C3_INVENTORY_NEED_MOVE||code==C3_INVENTORY_NEED_REPLACEMENT||code==C3_INVENTORY_NEED_EVOLUTION){
         m->inventory_choice=(unsigned)code;page(m,C3_GAME_ITEM_CHOICE,0);return;
     }
-    if(inventory_use_message(m,state,code)||inventory_take_message(m,state,code)){page(m,C3_GAME_ITEM_RESULT,0);return;}
+    if(inventory_use_message(m,state,code)||inventory_take_message(m,state,code)||inventory_learn_message(m,state)){page(m,C3_GAME_ITEM_RESULT,0);return;}
     /* #92: a switch says nothing; the list comes back with the cursor on the
      * moved entry (it used to end on "Done." under an ITEMS header). */
     if(code==C3_INVENTORY_OK&&m->inventory.action==C3_INVENTORY_REORDER){
@@ -426,7 +456,7 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
             inventory_done(m,state);
         }
     }else if(m->page==C3_GAME_ITEM_RESULT){
-        if(back||accept)open_list(m,state,(C3IngamePage)m->inventory_origin,m->inventory_selection);
+        if(back||(accept&&!c3_ui_pager_advance(&m->pager,&pressed)))open_list(m,state,(C3IngamePage)m->inventory_origin,m->inventory_selection);
     }
     else if(m->page==C3_GAME_NOTICE){if(back||accept){
         if(m->parent==C3_GAME_POKEMON||m->parent==C3_GAME_MEMO_ENTRY||m->parent==C3_GAME_SNAG_ENTRY||m->parent==C3_GAME_ITEM){page(m,m->parent,m->notice_selection);return e;}
@@ -731,7 +761,7 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
             c3_ui_row_value(ui,63+(int)(i-first)*24,label,value,i==m->selection,0);
         }footer(ui,"A: choose   B: cancel");break;
     }
-    case C3_GAME_ITEM_RESULT:header(m,ui,m->inventory_origin==C3_GAME_PARTY?"POKEMON":"ITEMS","");body(m,ui,m->error);footer(ui,"A / B: return");break;
+    case C3_GAME_ITEM_RESULT:header(m,ui,m->inventory_origin==C3_GAME_PARTY?"POKEMON":"ITEMS","");body(m,ui,m->error);footer(ui,m->pager.more?"A: more   B: return":"A / B: return");break;
     case C3_GAME_PARTY:
         header(m,ui,"POKEMON",sub);
         for(unsigned i=0;i<m->count;++i){uint8_t p[312];c3_game_state_pokemon(state,m->order[i],p);

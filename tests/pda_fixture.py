@@ -80,6 +80,38 @@ def fixture():
     d[0] = 2
     struct.pack_into(">II", d, 16, 123, 121)
     entries[7, 200] = d
+    # #104: TMs (kind 4, field function fn_80022834; info +24 the TM index
+    # into entry 16's move list) and the learn-move lines laid out as the
+    # original's: 0x39 the move, 0x09 a wait with one argument, 0x5D/0x5E a
+    # sound cue, 0x03 a new window.
+    for item, index, key in ((303, 14, 150), (304, 15, 151)):
+        d = bytearray(40)
+        d[0] = 4
+        struct.pack_into(">III", d, 16, key, 121, 0)
+        struct.pack_into(">I", d, 24, index)
+        struct.pack_into(">I", d, 28, 0x80022834)
+        entries[7, item] = d
+    entries[14, 0] = bytes(16)  # the item effect table's presence gates USE
+    message(150, "TM15")
+    message(151, "TM16")
+    tms = bytearray(58 * 8)
+    struct.pack_into(">I", tms, 14 * 8 + 4, 63)
+    struct.pack_into(">I", tms, 15 * 8 + 4, 98)
+    entries[16, 0] = tms
+    for key, name, text in ((63, 131, "HYPER BEAM"), (46, 132, "ROAR"), (33, 133, "TACKLE"), (98, 134, "QUICK ATTACK")):
+        d = bytearray(56)
+        d[1] = 5
+        struct.pack_into(">I", d, 32, name)
+        entries[10, key] = d
+        message(name, text)
+    W, M, P = b"\xff\xff\x09\x0a", b"\xff\xff\x39", b"\xff\xff\x32"
+    held(0x423D, b"\xff\xff\x07\x00", P, " learned", b"\xff\xff\x00", M, "!", b"\xff\xff\x02")
+    held(0x4241, b"\xff\xff\x07\x00", P, " did not learn", b"\xff\xff\x00", "the move ", M, ".", b"\xff\xff\x02")
+    held(0x4244, b"\xff\xff\x07\x00", P, " already knows", b"\xff\xff\x00", M, ".", b"\xff\xff\x02")
+    held(0x423F, b"\xff\xff\x07\x00", P, " and ", M, b"\xff\xff\x00", "are not compatible.", b"\xff\xff\x00", "The move can't be learned.", b"\xff\xff\x02")
+    held(0x424C, b"\xff\xff\x07\x00", "It can't be used on a SHADOW", b"\xff\xff\x00", "POK\u00e9MON!", b"\xff\xff\x02")
+    held(0x4248, b"\xff\xff\x07\x00", "1, ", W, "2,", W, " and...", W, " ...", W, " ...", W, " ", b"\xff\xff\x5d", b"\xff\xff\x00", "Poof!",
+         b"\xff\xff\x5e", b"\xff\xff\x03", P, " forgot how to use", b"\xff\xff\x00", M, ". And...", b"\xff\xff\x02")
     d = bytearray(40)
     d[0], d[1] = 5, 1
     struct.pack_into(">II", d, 16, 140, 121)
@@ -104,6 +136,7 @@ def fixture():
     d = bytearray(284)
     struct.pack_into(">HH", d, 0x10E, 5, 0)
     struct.pack_into(">H", d, 0x116, 6)
+    d[0x34 + 14] = 1  # UMBREON is TM15-compatible, not TM16 (#104)
     entries[15, 197] = d
     entries[18, 3] = b"".join(struct.pack(">HH", 7 + 2 * i, 8 + 2 * i) for i in range(28))
     for key in (5, 6, 0x33D):

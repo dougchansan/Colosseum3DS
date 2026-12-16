@@ -61,7 +61,7 @@ static int append(char *out,size_t cap,size_t *used,const char *text)
 /* utf8: keep e-acute and the gender signs as UTF-8 for the story text box,
  * whose font has the original glyphs (src/story.c); the PDA font does not. */
 static int text_context(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,const char *location,
-                        const char *pokemon,const char *number,const char *item,int utf8,char *out,size_t cap)
+                        const char *pokemon,const char *number,const char *item,const char *move,int utf8,char *out,size_t cap)
 {
     size_t size,pos=0,used=0;int ruby=0;const uint8_t *d=c3_pda_entry(a,1,id,&size);
     if(!out||!cap)return 0;
@@ -83,6 +83,11 @@ static int text_context(const C3PdaAssets *a,uint32_t id,const char *hero,const 
             case 0x32:if(!pokemon)goto fail;text=pokemon;break;
             case 0x2f:if(!number)goto fail;text=number;break;
             case 0x2d:if(!item)goto fail;text=item;break;
+            case 0x39:if(!move)goto fail;text=move;break;
+            /* 0x09 waits (one argument: frames); 0x5D/0x5E bracket a sound
+             * cue in the learn-move lines (0x4248). The PDA shows text only. */
+            case 9:if(pos>=size)goto fail;++pos;break;
+            case 0x5d:case 0x5e:break;
             case 0x3d:break;
             default:goto fail;
             }
@@ -112,13 +117,15 @@ static int text_context(const C3PdaAssets *a,uint32_t id,const char *hero,const 
 fail:out[0]=0;return 0;
 }
 int c3_pda_text(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,char *out,size_t cap)
-{return text_context(a,id,hero,partner,NULL,NULL,NULL,NULL,0,out,cap);}
+{return text_context(a,id,hero,partner,NULL,NULL,NULL,NULL,NULL,0,out,cap);}
 int c3_pda_text_utf8(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,char *out,size_t cap)
-{return text_context(a,id,hero,partner,NULL,NULL,NULL,NULL,1,out,cap);}
+{return text_context(a,id,hero,partner,NULL,NULL,NULL,NULL,NULL,1,out,cap);}
 int c3_pda_text_pokemon(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *number,char *out,size_t cap)
-{return text_context(a,id,hero,partner,NULL,pokemon,number,NULL,0,out,cap);}
+{return text_context(a,id,hero,partner,NULL,pokemon,number,NULL,NULL,0,out,cap);}
 int c3_pda_text_item(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *item,char *out,size_t cap)
-{return text_context(a,id,hero,partner,NULL,pokemon,NULL,item,0,out,cap);}
+{return text_context(a,id,hero,partner,NULL,pokemon,NULL,item,NULL,0,out,cap);}
+int c3_pda_text_move(const C3PdaAssets *a,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *move,char *out,size_t cap)
+{return text_context(a,id,hero,partner,NULL,pokemon,NULL,NULL,move,0,out,cap);}
 int c3_pda_species(const C3PdaAssets *a,unsigned id,C3PdaSpecies *out)
 {
     size_t size;const uint8_t *d=c3_pda_entry(a,2,id,&size);if(!d||!out||(size!=64&&size!=65))return 0;
@@ -247,7 +254,7 @@ int c3_pda_snag_text(const C3PdaAssets *a,const C3GameState *state,const C3PdaSn
     unsigned label=floor&&snag->location!=0xfdu&&snag->location!=0xfeu&&snag->location!=0xffu?c3_pda_be32(floor+36):0x18d3u;
     if(!label)label=0x18d3u;
     if(!c3_pda_text(a,label,summary.name,summary.partner,location,sizeof location))return 0;
-    return text_context(a,snag->hint_message?snag->hint_message:0x18d1u,summary.name,summary.partner,location,NULL,NULL,NULL,0,out,cap);
+    return text_context(a,snag->hint_message?snag->hint_message:0x18d1u,summary.name,summary.partner,location,NULL,NULL,NULL,NULL,0,out,cap);
 }
 int c3_pda_mail_action(const C3PdaAssets *a,const C3GameState *state,unsigned id,C3PdaMailAction *out)
 {

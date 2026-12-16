@@ -9,7 +9,11 @@ typedef struct { C3InventoryAction action; unsigned pocket,slot,party,quantity,d
  * freeze, 0x10 paralysis, 0x12/0x1D PP Up/Max, 0x13.. effort values,
  * 0x15 HP gained (x), 0x16 revived, 0x17 PP restored (x, move slot y). */
 typedef struct { uint8_t code; int16_t x,y; } C3InventoryEffect;
-typedef struct { C3InventoryCode code; uint16_t item,choices[20]; unsigned choice_count,learning_index; uint16_t learned_move,evolved_species; uint8_t pokemon[312];
+/* Why a move was or was not learned (learn_status): the original's TM
+ * outcomes, each with its own line (fn_80022834, fn_802600E4). The level-up
+ * path (Rare Candy) also sets it, but only a TM's result reads it. */
+enum { C3_LEARN_NONE, C3_LEARN_LEARNED, C3_LEARN_KNOWN, C3_LEARN_INCOMPATIBLE, C3_LEARN_DECLINED, C3_LEARN_SHADOW };
+typedef struct { C3InventoryCode code; uint16_t item,choices[20]; unsigned choice_count,learning_index; uint16_t learned_move,evolved_species,forgotten_move; uint8_t learn_status,pokemon[312];
     unsigned effect_count; C3InventoryEffect effects[32]; } C3InventoryResult;
 typedef struct { uint16_t id; uint8_t kind,important,param; uint32_t name,description,field_function; } C3InventoryItem;
 unsigned c3_inventory_capacity(unsigned pocket);
