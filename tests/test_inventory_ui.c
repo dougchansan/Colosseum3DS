@@ -157,6 +157,34 @@ int main(int argc,char **argv)
     {C3N3dsInput input={.pressed=C3_PAD_A,.held=C3_PAD_A};C3IngameEvent used=c3_ingame_update(&m,&state,&input,1.0f/60.0f);
      CHECK(used.kind==C3_INGAME_USE_ITEM&&used.item==532&&m.page==C3_GAME_ITEM_ACTIONS);}
     CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+    /* #95: each pocket offers the original's field actions plus SWITCH.
+     * KEY ITEMS: USE, SWITCH, CANCEL (no GIVE or TOSS). */
+    m.page=C3_GAME_ITEM_ACTIONS;m.selection=0;
+    for(int i=0;i<4;++i)tap_inventory(&m,&state,C3_PAD_DOWN);
+    CHECK(m.page==C3_GAME_ITEM_ACTIONS&&m.selection==2);
+    m.selection=1;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET&&m.inventory.action==C3_INVENTORY_REORDER);
+    tap_inventory(&m,&state,C3_PAD_B);CHECK(m.page==C3_GAME_ITEM_ACTIONS);
+    m.selection=2;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEMS&&m.pocket==1);
+    CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+    /* POKE BALLS: GIVE, TOSS, SWITCH, CANCEL; TOSS's quantity page backs
+     * out onto TOSS. */
+    m.page=C3_GAME_ITEM_ACTIONS;m.inventory.pocket=2;m.inventory.slot=0;m.selection=0;
+    tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET&&m.inventory.action==C3_INVENTORY_GIVE);
+    tap_inventory(&m,&state,C3_PAD_B);CHECK(m.page==C3_GAME_ITEM_ACTIONS);
+    m.selection=1;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_QUANTITY&&m.inventory.action==C3_INVENTORY_TOSS);
+    tap_inventory(&m,&state,C3_PAD_B);CHECK(m.page==C3_GAME_ITEM_ACTIONS&&m.selection==1);
+    for(int i=0;i<4;++i)tap_inventory(&m,&state,C3_PAD_DOWN);
+    CHECK(m.selection==3);
+    /* TMs: USE, GIVE, SWITCH, CANCEL (no TOSS). */
+    m.inventory.pocket=3;m.selection=2;tap_inventory(&m,&state,C3_PAD_A);
+    CHECK(m.page==C3_GAME_ITEM_TARGET&&m.inventory.action==C3_INVENTORY_REORDER);
+    tap_inventory(&m,&state,C3_PAD_B);m.selection=0;for(int i=0;i<4;++i)tap_inventory(&m,&state,C3_PAD_DOWN);
+    CHECK(m.page==C3_GAME_ITEM_ACTIONS&&m.selection==3);
+    CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+    /* Touch rows match each pocket's list: 3 for KEY ITEMS, 4 for TMs. */
+    m.inventory.pocket=1;CHECK(c3_ingame_hit(&m,160,65+2*25+5)==2&&c3_ingame_hit(&m,160,65+3*25+5)==C3_INGAME_HIT_NONE);
+    m.inventory.pocket=3;CHECK(c3_ingame_hit(&m,160,65+3*25+5)==3&&c3_ingame_hit(&m,160,65+4*25+5)==C3_INGAME_HIT_NONE);
+    m.inventory.pocket=0;CHECK(c3_ingame_hit(&m,160,65+4*25+5)==4);
     /* Other items keep their Pokemon target. */
     m.page=C3_GAME_ITEMS;m.pocket=0;m.count=1;m.selection=0;m.order[0]=0;tap_inventory(&m,&state,C3_PAD_X);
     tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET);

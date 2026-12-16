@@ -155,6 +155,25 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
     snprintf(m->error,sizeof m->error,"%s",code<=C3_INVENTORY_FULL?messages[code]:"The saved selection changed. Please choose again.");
     page(m,C3_GAME_ITEM_RESULT,0);
 }
+/* #95: each pocket offers the original's field actions, the first table of
+ * its pocket record at 0x80266918 (KEY ITEMS: USE; POKE BALLS: GIVE, TOSS;
+ * TMs: USE, GIVE; ITEMS and BERRIES: USE, GIVE, TOSS; then CANCEL), with the
+ * port's SWITCH before CANCEL. The second table is the battle bag's. The
+ * original has no record for COLOGNES, which keep every action. */
+typedef enum { IA_USE, IA_GIVE, IA_TOSS, IA_SWITCH, IA_CANCEL } ItemAction;
+static unsigned item_actions(const C3IngameMenu *m,const ItemAction **list)
+{
+    static const ItemAction all[]={IA_USE,IA_GIVE,IA_TOSS,IA_SWITCH,IA_CANCEL},key[]={IA_USE,IA_SWITCH,IA_CANCEL},
+        balls[]={IA_GIVE,IA_TOSS,IA_SWITCH,IA_CANCEL},tms[]={IA_USE,IA_GIVE,IA_SWITCH,IA_CANCEL};
+    switch(m->inventory.pocket){
+    case 1:*list=key;return 3;
+    case 2:*list=balls;return 4;
+    case 3:*list=tms;return 4;
+    default:*list=all;return 5;
+    }
+}
+static unsigned item_action_index(const C3IngameMenu *m,ItemAction a)
+{const ItemAction *l;unsigned n=item_actions(m,&l);for(unsigned i=0;i<n;++i)if(l[i]==a)return i;return 0;}
 static void inventory_start(C3IngameMenu *m,int party)
 {
     m->inventory_origin=party?C3_GAME_PARTY:C3_GAME_ITEMS;m->inventory_selection=m->selection;
@@ -366,15 +385,17 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
         else if(accept)c3_ui_pager_advance(&m->pager,&pressed);
     }else if(m->page==C3_GAME_TRAINER){if(back)page(m,C3_GAME_HUB,m->hub_selection);}
     else if(m->page==C3_GAME_ITEM_ACTIONS||m->page==C3_GAME_PARTY_ACTIONS){
-        int party=m->page==C3_GAME_PARTY_ACTIONS;move(m,keys,party?4u:5u,1);
-        if(back||(accept&&m->selection==(party?3u:4u)))open_list(m,state,(C3IngamePage)m->inventory_origin,m->inventory_selection);
+        int party=m->page==C3_GAME_PARTY_ACTIONS;const ItemAction *actions=NULL;unsigned count=party?4u:item_actions(m,&actions);
+        move(m,keys,count,1);
+        if(back||(accept&&m->selection==count-1u))open_list(m,state,(C3IngamePage)m->inventory_origin,m->inventory_selection);
         else if(accept){
             inventory_clear_choices(m);
             if(party&&m->selection==0){page(m,C3_GAME_POKEMON,m->inventory_selection);}
             else if(party&&m->selection==1){m->inventory.action=C3_INVENTORY_TAKE;inventory_done(m,state);}
             else if(party){m->inventory.pocket=6;m->inventory.action=C3_INVENTORY_REORDER;page(m,C3_GAME_ITEM_TARGET,0);}
-            else if(m->selection==0&&key_item_use(m,state,&e)){}
-            else {m->inventory.action=m->selection==0?C3_INVENTORY_USE:m->selection==1?C3_INVENTORY_GIVE:m->selection==2?C3_INVENTORY_TOSS:C3_INVENTORY_REORDER;
+            else if(actions[m->selection]==IA_USE&&key_item_use(m,state,&e)){}
+            else {ItemAction a=actions[m->selection];
+                m->inventory.action=a==IA_USE?C3_INVENTORY_USE:a==IA_GIVE?C3_INVENTORY_GIVE:a==IA_TOSS?C3_INVENTORY_TOSS:C3_INVENTORY_REORDER;
                 page(m,m->inventory.action==C3_INVENTORY_TOSS?C3_GAME_ITEM_QUANTITY:C3_GAME_ITEM_TARGET,0);}
         }
     }else if(m->page==C3_GAME_ITEM_TARGET){
@@ -387,9 +408,9 @@ static C3IngameEvent step(C3IngameMenu *m,C3GameState *state,const C3N3dsInput *
             if((keys&(C3_PAD_UP|C3_PAD_RIGHT))&&m->inventory.quantity<item.quantity)++m->inventory.quantity;
             if((keys&(C3_PAD_DOWN|C3_PAD_LEFT))&&m->inventory.quantity>1)--m->inventory.quantity;
         }
-        if(back)page(m,C3_GAME_ITEM_ACTIONS,2);else if(accept)page(m,C3_GAME_ITEM_CONFIRM,0);
+        if(back)page(m,C3_GAME_ITEM_ACTIONS,item_action_index(m,IA_TOSS));else if(accept)page(m,C3_GAME_ITEM_CONFIRM,0);
     }else if(m->page==C3_GAME_ITEM_CONFIRM){
-        move(m,keys,2,1);if(back||(accept&&!m->selection))page(m,C3_GAME_ITEM_ACTIONS,2);
+        move(m,keys,2,1);if(back||(accept&&!m->selection))page(m,C3_GAME_ITEM_ACTIONS,item_action_index(m,IA_TOSS));
         else if(accept)inventory_done(m,state);
     }else if(m->page==C3_GAME_ITEM_CHOICE){
         unsigned count=m->inventory_result.choice_count;move(m,keys,count+1u,1);
@@ -486,7 +507,7 @@ int c3_ingame_hit(const C3IngameMenu *m,int x,int y)
     switch(m->page){
     case C3_GAME_HUB:return c3_ingame_hub_hit(x,y);
     case C3_GAME_PDA:return pda_row_hit(x,y);
-    case C3_GAME_ITEM_ACTIONS:return row_hit(x,y,65,25,0,5,5);
+    case C3_GAME_ITEM_ACTIONS:{const ItemAction *l;unsigned n=item_actions(m,&l);return row_hit(x,y,65,25,0,n,n);}
     case C3_GAME_PARTY_ACTIONS:return row_hit(x,y,65,25,0,4,4);
     case C3_GAME_ITEM_TARGET:{
         unsigned count=m->inventory.action==C3_INVENTORY_REORDER&&m->inventory_origin==C3_GAME_ITEMS?c3_inventory_capacity(m->pocket):6u;
@@ -663,10 +684,11 @@ void c3_ingame_draw_to(C3IngameMenu *m,const C3GameState *state,C3BottomUi *ui)
     }
     case C3_GAME_PDA:pda_top(m,state,&s,ui);break;
     case C3_GAME_ITEM_ACTIONS:case C3_GAME_PARTY_ACTIONS:{
-        static const char *const item_actions[]={"USE","GIVE","TOSS","SWITCH","CANCEL"};
+        static const char *const item_labels[]={"USE","GIVE","TOSS","SWITCH","CANCEL"};
         static const char *const party_actions[]={"SUMMARY","TAKE ITEM","SWITCH","CANCEL"};
         int party=m->page==C3_GAME_PARTY_ACTIONS;header(m,ui,party?"POKEMON":"ITEMS","Choose an action.");
-        for(unsigned i=0;i<(party?4u:5u);++i)c3_ui_row(ui,65+(int)i*25,party?party_actions[i]:item_actions[i],i==m->selection,0);
+        const ItemAction *actions=NULL;unsigned count=party?4u:item_actions(m,&actions);
+        for(unsigned i=0;i<count;++i)c3_ui_row(ui,65+(int)i*25,party?party_actions[i]:item_labels[actions[i]],i==m->selection,0);
         footer(ui,"A: choose   B: cancel");break;
     }
     case C3_GAME_ITEM_TARGET:{
