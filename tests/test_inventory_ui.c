@@ -110,7 +110,27 @@ int main(int argc,char **argv)
     m.page=C3_GAME_HUB;m.selection=1;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEMS&&m.pocket==0&&m.count==2);
     m.selection=0;tap_inventory(&m,&state,C3_PAD_X);m.selection=3;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_ITEM_TARGET);
     tap_inventory(&m,&state,C3_PAD_DOWN);tap_inventory(&m,&state,C3_PAD_A);
-    CHECK(m.page==C3_GAME_ITEMS&&m.selection==1&&r16(body+0x7f0)==24&&r16(body+0x7f4)==13&&r16(body+0x7f6)==3);    m.page=C3_GAME_POKEMON;m.selection=1;m.detail=1;c3_ingame_error(&m,"The selected model is unavailable.");
+    CHECK(m.page==C3_GAME_ITEMS&&m.selection==1&&r16(body+0x7f0)==24&&r16(body+0x7f4)==13&&r16(body+0x7f6)==3);
+    /* #119: TAKE ITEM speaks the original's held-item lines: 0x2B6A when
+     * nothing is held (not the generic no-effect line), 0x2B69 naming the
+     * item and the Pokemon, 0x2B6B when the bag has no room. */
+    {uint8_t *q=body+PARTY;const char *nick="SUNNY";memset(q+0x2e,0,22);for(unsigned i=0;nick[i];++i)w16(q + 0x2e + i*2,(uint8_t)nick[i]);
+     w16(q+0x88,0);memcpy(before,body,C3_SAVE_BODY_SIZE);
+     m.page=C3_GAME_HUB;m.selection=0;tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_PARTY);
+     m.selection=0;tap_inventory(&m,&state,C3_PAD_X);CHECK(m.page==C3_GAME_PARTY_ACTIONS);
+     m.selection=1;tap_inventory(&m,&state,C3_PAD_A);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_NO_EFFECT);
+     CHECK(!strcmp(m.error,"SUNNY isn't holding\nanything."));CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));
+     w16(q+0x88,200);w16(body+0x7f0,24);w16(body+0x7f2,1);w16(body+0x7f4,0);w16(body+0x7f6,0);
+     m.page=C3_GAME_PARTY_ACTIONS;m.selection=1;tap_inventory(&m,&state,C3_PAD_A);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_OK);
+     CHECK(!strcmp(m.error,"Received the LEFTOVERS\nfrom SUNNY."));
+     CHECK(!r16(q+0x88)&&r16(body+0x7f4)==200&&r16(body+0x7f6)==1);
+     w16(q+0x88,200);w16(body+0x7f6,99);memcpy(before,body,C3_SAVE_BODY_SIZE);
+     m.page=C3_GAME_PARTY_ACTIONS;m.selection=1;tap_inventory(&m,&state,C3_PAD_A);
+     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_FULL);
+     CHECK(!strcmp(m.error,"You have no room for it."));CHECK(!memcmp(before,body,C3_SAVE_BODY_SIZE));}
+    m.page=C3_GAME_POKEMON;m.selection=1;m.detail=1;c3_ingame_error(&m,"The selected model is unavailable.");
     CHECK(m.page==C3_GAME_NOTICE);tap_inventory(&m,&state,C3_PAD_B);CHECK(m.page==C3_GAME_POKEMON&&m.selection==1&&m.detail==1);
     m.page=C3_GAME_MEMO_ENTRY;m.selection=2;m.detail=3;c3_ingame_error(&m,"The selected model is unavailable.");
     tap_inventory(&m,&state,C3_PAD_A);CHECK(m.page==C3_GAME_MEMO_ENTRY&&m.selection==2&&m.detail==3);

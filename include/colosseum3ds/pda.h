@@ -23,6 +23,9 @@ int c3_pda_text_utf8(const C3PdaAssets *assets,uint32_t id,const char *hero,cons
 /* As c3_pda_text, also filling control 0x32 (a Pokemon's name) and 0x2F (a
  * number), as the item-use lines (0x4201..0x4216) need. */
 int c3_pda_text_pokemon(const C3PdaAssets *assets,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *number,char *text,size_t capacity);
+/* As c3_pda_text_pokemon, filling control 0x2D (an item's name) instead of
+ * the number, as TAKE ITEM's lines (0x2B69..0x2B6B) need. */
+int c3_pda_text_item(const C3PdaAssets *assets,uint32_t id,const char *hero,const char *partner,const char *pokemon,const char *item,char *text,size_t capacity);
 int c3_pda_species(const C3PdaAssets *assets,unsigned id,C3PdaSpecies *species);
 int c3_pda_snag(const C3PdaAssets *assets,const C3GameState *state,unsigned index,C3PdaSnag *snag);
 int c3_pda_mail_action(const C3PdaAssets *assets,const C3GameState *state,unsigned id,C3PdaMailAction *action);

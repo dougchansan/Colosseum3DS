@@ -67,6 +67,19 @@ def fixture():
     # fn_80021A9C), and the bag's refusal when nothing registered it.
     message(140, "GEAR")
     message(0x426A, "This item can't be used now.")
+    # TAKE ITEM's held-item lines laid out as the original's (#119): 0x07 and
+    # its argument byte, 0x32 the Pokemon, 0x2D the item, 0x00 a line break.
+    def held(key, *parts):
+        entries[1, key] = b"".join(p if isinstance(p, bytes) else p.encode("utf-16-be") for p in parts) + b"\0\0"
+    held(0x2B69, b"\xff\xff\x07\x00", "Received the ", b"\xff\xff\x2d", b"\xff\xff\x00", "from ", b"\xff\xff\x32", ".", b"\xff\xff\x02")
+    held(0x2B6A, b"\xff\xff\x07\x00", b"\xff\xff\x32", " isn't holding", b"\xff\xff\x00", "anything.", b"\xff\xff\x02")
+    held(0x2B6B, b"\xff\xff\x07\x00", "You have no room for it.", b"\xff\xff\x02")
+    # A hold item with a bag pocket (kind 2, ITEMS) for TAKE ITEM to return.
+    message(123, "LEFTOVERS")
+    d = bytearray(40)
+    d[0] = 2
+    struct.pack_into(">II", d, 16, 123, 121)
+    entries[7, 200] = d
     d = bytearray(40)
     d[0], d[1] = 5, 1
     struct.pack_into(">II", d, 16, 140, 121)

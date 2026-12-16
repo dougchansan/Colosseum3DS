@@ -117,6 +117,20 @@ static int inventory_use_message(C3IngameMenu *m,C3GameState *state,C3InventoryC
     snprintf(number,sizeof number,"%d",code==C3_INVENTORY_OK?x:0);
     return c3_pda_text_pokemon(&m->assets,id,s.name,s.partner,name,number,m->error,sizeof m->error);
 }
+/* #119: TAKE ITEM speaks the original's held-item lines (0x2B69 "Received
+ * the {item} from {Pokemon}.", 0x2B6A "{Pokemon} isn't holding anything.",
+ * 0x2B6B "You have no room for it.") instead of the generic results. */
+static int inventory_take_message(C3IngameMenu *m,C3GameState *state,C3InventoryCode code)
+{
+    if(m->inventory.action!=C3_INVENTORY_TAKE)return 0;
+    uint32_t id=code==C3_INVENTORY_OK?0x2b69u:code==C3_INVENTORY_NO_EFFECT?0x2b6au:code==C3_INVENTORY_FULL?0x2b6bu:0;
+    C3GameSummary s;uint8_t p[312];char name[32],item[32]="";C3InventoryItem info;
+    if(!id||!c3_game_state_summary(state,&s)||!c3_game_state_pokemon(state,m->inventory.party,p))return 0;
+    decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
+    if(code==C3_INVENTORY_OK&&(!c3_inventory_item(&m->assets,m->inventory_result.item,&info)||
+       !c3_pda_text(&m->assets,info.name,s.name,s.partner,item,sizeof item)))return 0;
+    return c3_pda_text_item(&m->assets,id,s.name,s.partner,name,item,m->error,sizeof m->error);
+}
 static void inventory_done(C3IngameMenu *m,C3GameState *state)
 {
     size_t bytes;
@@ -128,7 +142,7 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
     if(code==C3_INVENTORY_NEED_MOVE||code==C3_INVENTORY_NEED_REPLACEMENT||code==C3_INVENTORY_NEED_EVOLUTION){
         m->inventory_choice=(unsigned)code;page(m,C3_GAME_ITEM_CHOICE,0);return;
     }
-    if(inventory_use_message(m,state,code)){page(m,C3_GAME_ITEM_RESULT,0);return;}
+    if(inventory_use_message(m,state,code)||inventory_take_message(m,state,code)){page(m,C3_GAME_ITEM_RESULT,0);return;}
     /* #92: a switch says nothing; the list comes back with the cursor on the
      * moved entry (it used to end on "Done." under an ITEMS header). */
     if(code==C3_INVENTORY_OK&&m->inventory.action==C3_INVENTORY_REORDER){
