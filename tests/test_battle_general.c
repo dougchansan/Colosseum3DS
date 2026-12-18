@@ -57,12 +57,13 @@ static void check_view(const C3GeneralBattle *b)
  * for press_after frames. The command phase opens when the log runs out. */
 typedef struct {
     uint32_t frames[C3_GB_EVENT_LIMIT]; /* frames each log event was the one on screen */
+    uint32_t shown[C3_GB_EVENT_LIMIT];  /* separate times each log event came on screen */
     uint32_t held, held_frames, released_at, commands_at, releases;
 } Shown;
 static void present_log(const C3GeneralBattle *b, uint32_t press_after, Shown *o)
 {
     static C3BattlePreviewEvent batch[C3_PREVIEW_EVENT_LIMIT]; static C3BattlePresentation p; C3GeneralView v;
-    uint32_t first = 0, count = 0, waited = 0; uint16_t hp[4];
+    uint32_t first = 0, count = 0, waited = 0, last = UINT32_MAX; uint16_t hp[4];
     memset(&v, 0, sizeof v); memset(o, 0, sizeof *o); o->held = UINT32_MAX;
     c3_general_view_restart(&v, b); memcpy(hp, v.hp, sizeof hp); c3_battle_presentation_init(&p, hp);
     for (uint32_t frame = 1; frame < 100000; ++frame) {
@@ -79,6 +80,7 @@ static void present_log(const C3GeneralBattle *b, uint32_t press_after, Shown *o
         CHECK(c3_battle_presentation_step(&p, 33, NULL, NULL));
         uint32_t at = first + (p.cursor < count ? p.cursor : count - 1);
         CHECK(at < b->event_count); ++o->frames[at];
+        if (at != last) { ++o->shown[at]; last = at; }
     }
     CHECK(!"the log never ended");
 }
@@ -1048,8 +1050,59 @@ static void faint_order(void)
     puts("battle-general: a knockout's effectiveness line comes before its faint ok");
 }
 
+/* Defect #96: a double battle whose last foe faints while a hero position
+ * is already empty and a reserve is left (Ein, encounter 556: Piloswine's
+ * Shadow Rush knocked out Golbat after Umbreon had fainted). The battle is
+ * won there: the original sends nobody out, so the log has no "Go," line,
+ * the fainted position stays as it was, and the outcome and prize lines
+ * follow the move's own lines. The move is a recoil move, whose line must
+ * appear once. */
+static void no_send_out_after_win(void)
+{
+    char error[C3_GB_ERROR_SIZE];
+    for (int choose = 0; choose <= 1; ++choose) {
+        size_t n; uint8_t *bytes = make_pack(2, 5, &n);
+        p16(bytes + 128 + 1 * 56 + 26, 48);              /* TACKLE becomes a recoil hit */
+        c3_save_codec_sha1(bytes + 72, bytes + 128, n - 128);
+        C3BattlePack pack; memset(&pack, 0, sizeof pack);
+        CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
+        uint8_t party[6][0x138]; make_party(party, 1, 50, 3, 0);
+        static C3GeneralBattle b;
+        CHECK(c3_general_battle_begin(&b, &pack, 0, party, 9, error));
+        CHECK(b.active_count == 2 && b.active[0][0] == 0 && b.active[0][1] == 1 && b.party_count[1] == 2);
+        b.choose_replace = (uint8_t)choose;               /* the 3DS scene sets it; host runners leave it clear */
+        b.party[0][1].hp = 0;                             /* the hero's second position is already down */
+        b.party[1][1].hp = 0;                             /* one foe already down, no reserve behind it */
+        b.party[1][0].hp = 1;                             /* the last foe falls to the next hit */
+        view_begin(&b);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(&b, &pack, c, error));
+        unsigned recoil = 0, sends = 0; uint32_t outcome = UINT32_MAX;
+        for (uint32_t i = 0; i < b.event_count; ++i) {
+            recoil += strstr(b.events[i].text, "recoil") != NULL;
+            sends += b.events[i].kind == C3_GB_EVENT_SWITCH;
+            if (b.events[i].kind == C3_GB_EVENT_OUTCOME) outcome = i;
+        }
+        if (sends || recoil != 1)
+            for (uint32_t i = 0; i < b.event_count; ++i) fprintf(stderr, "  event %u kind %u: %s\n", i, b.events[i].kind, b.events[i].text);
+        CHECK(b.outcome == C3_GB_WON);
+        CHECK(sends == 0);                                /* no "Go, HERO!" after the win */
+        CHECK(b.active[0][1] == 1 && !b.party[0][1].hp && b.party[0][2].hp && !b.replace_pending);
+        CHECK(recoil == 1);
+        CHECK(outcome != UINT32_MAX && prize_line(&b));
+        CHECK(b.party[0][0].exp > 50u * 50u * 50u);      /* the last foe's experience is still paid */
+        check_view(&b);
+        Shown s; present_log(&b, 300, &s);
+        for (uint32_t i = 0; i < b.event_count; ++i)
+            if (strstr(b.events[i].text, "recoil")) CHECK(s.shown[i] == 1); /* on screen once, as logged */
+        c3_battle_pack_free(&pack); free(bytes);
+    }
+    puts("battle-general: no send-out once the last foe has fainted (#96) ok");
+}
+
 int main(int argc, char **argv)
 {
+    no_send_out_after_win();
     faint_order();
     synthetic();
     reserve_replacement();

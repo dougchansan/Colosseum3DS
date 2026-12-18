@@ -1845,8 +1845,13 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
     }
     if(b->outcome==C3_GB_RUNNING){if(!end_of_turn(b,p))goto failed;check_outcome(b);}
     /* The hero's forced choice comes first: the turn stops here (after the
-     * experience) and c3_general_battle_replace finishes the replacements. */
-    if(b->turn<C3_GB_MAX_TURNS&&(b->replace_pending=replace_wanted(b)))award_fainted(p,b);
+     * experience) and c3_general_battle_replace finishes the replacements.
+     * A decided battle sends nobody out (#96): the faint check's send-outs
+     * run only while nobody has won (fightFloorLoopValidFightTrainer), so
+     * after the last foe or the hero's last Pokemon falls only the
+     * experience is paid before the outcome lines. */
+    if(b->outcome!=C3_GB_RUNNING)award_fainted(p,b);
+    else if(b->turn<C3_GB_MAX_TURNS&&(b->replace_pending=replace_wanted(b)))award_fainted(p,b);
     else if(!replace_fainted(p,b,NULL))goto failed;
     if(b->outcome==C3_GB_RUNNING&&b->turn>=C3_GB_MAX_TURNS)b->outcome=C3_GB_DRAW;
     if(b->outcome!=C3_GB_RUNNING&&b->link){
