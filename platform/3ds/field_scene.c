@@ -603,6 +603,7 @@ static int play_story_battle(C3FieldStory *story,C3GameState *state,uint32_t enc
                 (unsigned long)encounter,info.party_count,shadow,rows,pack.shadow_at!=0,(unsigned long)pack.ai_count);fflush(trace);
     }
     uint32_t seed=(uint32_t)c3_game_state_random16(state)<<16|c3_game_state_random16(state);
+    if(trace){fprintf(trace,"field_battle_seed encounter=%lu seed=%08lx\n",(unsigned long)encounter,(unsigned long)seed);fflush(trace);}
     C3GeneralRewards rewards;memset(&rewards,0,sizeof rewards);int result=-1;
     if(autoplay){
         unsigned turns=0;

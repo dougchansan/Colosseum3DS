@@ -3097,6 +3097,14 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
     Impl *s=story?story->impl:NULL;
     if(!s||!isfinite(seconds)||seconds<0)return fail(error,"Invalid field story tick");
     s->tick_pressed=pressed;
+    /* The original field keeps drawing from HSD_Rand's one shared seed, the
+     * one the save keeps at body+0x14: its particle generators draw per
+     * emission (generator.c, psinterpret.c) and its fades draw too. The port
+     * gives particles a private seed, so a field frame that advances time
+     * stands in with one draw: far fewer than the original makes, but enough
+     * that the seed depends on how long the field ran. Otherwise the seed only moved on script draws
+     * and a battle started from the same save replayed identically (#108). */
+    if(seconds>0&&s->random16)(void)s->random16(s->random_context);
     /* Animation, camera, waits and fades share active elapsed time. Only
      * collision-sensitive translation retains a bounded movement step. */
     if(!advance_people(s,seconds,error))return 0;

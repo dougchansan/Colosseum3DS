@@ -913,10 +913,15 @@ static void synthetic_regressions(void)
     CHECK(!c3_field_story_tick(&s->story,0,0,error)&&strstr(error,"needs the game RNG"));close_scene(s);
     synthetic_load(s,&game,file,code,0,0,0x1000003);unsigned draws=0;c3_field_story_set_random(&s->story,counting_random,&draws);
     CHECK(c3_field_story_enter(&s->story,error));CHECK(c3_field_story_tick(&s->story,0,0,error));
-    CHECK(draws==2&&!c3_field_story_actor(&s->story,3)->visible);close_scene(s);
+    CHECK(draws==2&&!c3_field_story_actor(&s->story,3)->visible);
+    /* #108: every field frame that advances time draws once more (the
+     * original's per-frame particle draws), so a battle's seed depends on
+     * how long the field ran; a zero-length tick draws nothing. */
+    for(unsigned i=0;i<3;++i)CHECK(c3_field_story_tick(&s->story,1.0f/30.0f,0,error));
+    CHECK(draws==5);CHECK(c3_field_story_tick(&s->story,0,0,error)&&draws==5);close_scene(s);
     memset(code,0,sizeof code);args[0]=0;native(code+3,0x02,1,args,1);
-    synthetic_load(s,&game,file,code,0,0,0x1000003);c3_field_story_set_random(&s->story,counting_random,&draws);
-    CHECK(c3_field_story_enter(&s->story,error));CHECK(!c3_field_story_tick(&s->story,0,0,error)&&strstr(error,"zero limit")&&draws==2);close_scene(s);
+    synthetic_load(s,&game,file,code,0,0,0x1000003);draws=0;c3_field_story_set_random(&s->story,counting_random,&draws);
+    CHECK(c3_field_story_enter(&s->story,error));CHECK(!c3_field_story_tick(&s->story,0,0,error)&&strstr(error,"zero limit")&&draws==0);close_scene(s);
     /* Native 66 starts an encounter directly and shares the 98 result path;
      * native 82 waits its substitute two seconds. */
     memset(code,0,sizeof code);args[0]=14;native(code+3,0x66,1,args,1);args[0]=0x3c9;args[1]=0;args[2]=0x7f;native(code+3,0x82,3,args,1);
