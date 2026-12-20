@@ -604,6 +604,171 @@ static void check_weather(C3GeneralBattle *b)
     move_row(150, 0, 0, 1); move_row(151, 0, 0, 1); move_row(152, 0, 0, 1);
 }
 
+/* #107: the abilities fn_80232110 (damage), WS_CRITICAL_CHECK, the hit
+ * check (fn_802284B0) and fn_8022DCB8 (Volt Absorb, Water Absorb, Flash
+ * Fire) read. Stand-in moves at power 40 and accuracy 0 (never misses)
+ * unless stated; base damage 100*40*22/100/50 = 17, +2 = 19 (16..19). */
+typedef void (*Prep)(C3GeneralBattle *);
+static C3GeneralMon *lead(C3GeneralBattle *b) { return &b->party[0][b->active[0][0]]; }
+static C3GeneralMon *mark(C3GeneralBattle *b) { return &b->party[1][b->active[1][0]]; }
+/* The first damage the foe at position 2 took this turn. */
+static unsigned first_damage(const C3GeneralBattle *b)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i)
+        if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 2 && b->events[i].damage) return b->events[i].damage;
+    return 0;
+}
+static unsigned hit_with(C3GeneralBattle *b, uint32_t seed, uint16_t move, Prep prep)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2);
+    lead(b)->moves[0] = move;
+    b->party[1][b->active[1][1]].hp = 0;
+    if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    foes_use(b, 1);
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    return first_damage(b);
+}
+static void range_with(C3GeneralBattle *b, uint16_t move, Prep prep, unsigned *lo, unsigned *hi)
+{
+    *lo = 999; *hi = 0;
+    for (uint32_t seed = 200; seed < 230; ++seed) {
+        unsigned v = hit_with(b, seed, move, prep);
+        if (v < *lo) *lo = v;
+        if (v > *hi) *hi = v;
+    }
+}
+static int in(unsigned lo, unsigned hi, unsigned a, unsigned z) { return lo >= a && hi <= z && lo <= hi; }
+static void p_huge(C3GeneralBattle *b) { lead(b)->ability = 0x25; }
+static void p_hustle(C3GeneralBattle *b) { lead(b)->ability = 0x37; }
+static void p_guts_burn(C3GeneralBattle *b) { lead(b)->ability = 0x3E; lead(b)->status = C3_GB_BURN; }
+static void p_burn(C3GeneralBattle *b) { lead(b)->status = C3_GB_BURN; }
+static void p_marvel(C3GeneralBattle *b) { mark(b)->ability = 0x3F; mark(b)->status = C3_GB_PARALYSIS; }
+static void p_thick(C3GeneralBattle *b) { mark(b)->ability = 0x2F; }
+static void p_torrent(C3GeneralBattle *b) { lead(b)->ability = 0x43; lead(b)->hp = 333; }
+static void p_torrent_high(C3GeneralBattle *b) { lead(b)->ability = 0x43; lead(b)->hp = 334; }
+static void p_plus(C3GeneralBattle *b) { lead(b)->ability = 0x39; b->party[0][b->active[0][1]].ability = 0x3A; }
+static void p_plus_alone(C3GeneralBattle *b) { lead(b)->ability = 0x39; }
+static void p_plus_foe(C3GeneralBattle *b) { lead(b)->ability = 0x39; mark(b)->ability = 0x3A; }
+static void p_boosted(C3GeneralBattle *b) { lead(b)->flash_fire = 1; }
+static void p_crit(C3GeneralBattle *b) { b->info.critical = 1; }
+/* Every Pokemon out has the armour, so no hit this turn rolls. */
+static void armour_all(C3GeneralBattle *b, uint8_t ability)
+{
+    b->info.critical = 1;
+    for (unsigned s = 0; s < 2; ++s) for (unsigned i = 0; i < 2; ++i) b->party[s][b->active[s][i]].ability = ability;
+}
+static void p_armor(C3GeneralBattle *b) { armour_all(b, 0x04); }
+static void p_shell(C3GeneralBattle *b) { armour_all(b, 0x4B); }
+static void p_eyes(C3GeneralBattle *b) { lead(b)->ability = 0x0E; }
+static void p_volt(C3GeneralBattle *b) { mark(b)->ability = 0x0A; mark(b)->hp = 500; }
+static void p_volt_full(C3GeneralBattle *b) { mark(b)->ability = 0x0A; }
+static void p_water(C3GeneralBattle *b) { mark(b)->ability = 0x0B; mark(b)->hp = 998; }
+static void p_flash(C3GeneralBattle *b) { mark(b)->ability = 0x12; }
+static void p_flash_frozen(C3GeneralBattle *b) { mark(b)->ability = 0x12; mark(b)->status = C3_GB_FREEZE; }
+static void check_damage_abilities(C3GeneralBattle *b)
+{
+    unsigned lo, hi;
+    typed_row(153, 0, 40, 1, 0, 0);    /* a Fighting hit (physical, neutral, no STAB) */
+    typed_row(154, 0, 40, 11, 0, 0);   /* a Water hit (special) */
+    typed_row(155, 0, 40, 15, 0, 0);   /* an Ice hit */
+    typed_row(156, 0, 40, 10, 0, 0);   /* a Fire hit (x2 on the fixture's Normal) */
+    typed_row(157, 0, 40, 13, 0, 0);   /* an Electric hit */
+    typed_row(158, 67, 0, 13, 0, 0);   /* THUNDER WAVE stand-in (no power) */
+    typed_row(159, 7, 40, 1, 0, 0);    /* EXPLOSION stand-in (effect 7) */
+    typed_row(160, 0, 40, 1, 0, 77);   /* a Fighting hit at accuracy 77 */
+    typed_row(161, 0, 40, 1, 0, 100);  /* a Fighting hit at accuracy 100 */
+    typed_row(162, 0, 40, 11, 0, 100); /* a Water hit at accuracy 100 */
+    range_with(b, 153, NULL, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Huge Power: Attack 200 -> 35 +2 = 37 (31..37). */
+    range_with(b, 153, p_huge, &lo, &hi); CHECK(in(lo, hi, 31, 37));
+    /* Hustle: Attack 150 -> 26 +2 = 28 (23..28); no effect on a special move. */
+    range_with(b, 153, p_hustle, &lo, &hi); CHECK(in(lo, hi, 23, 28));
+    range_with(b, 154, p_hustle, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Guts with a burn: Attack 150 and no burn halving (23..28); a plain burn halves: 8 +2 = 10 (8..10). */
+    range_with(b, 153, p_guts_burn, &lo, &hi); CHECK(in(lo, hi, 23, 28));
+    range_with(b, 153, p_burn, &lo, &hi); CHECK(in(lo, hi, 8, 10));
+    /* Marvel Scale with a status: Defense 150 -> 11 +2 = 13 (11..13); not on a special move. */
+    range_with(b, 153, p_marvel, &lo, &hi); CHECK(in(lo, hi, 11, 13));
+    range_with(b, 154, p_marvel, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Thick Fat halves an Ice attacker's Sp. Atk: 8 +2 = 10 (8..10); Water is untouched. */
+    range_with(b, 155, p_thick, &lo, &hi); CHECK(in(lo, hi, 8, 10));
+    range_with(b, 154, p_thick, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Torrent at max HP/3 (333 of 999): power 60 -> 26 +2 = 28 (23..28); at 334 nothing; not on Fighting. */
+    range_with(b, 154, p_torrent, &lo, &hi); CHECK(in(lo, hi, 23, 28));
+    range_with(b, 154, p_torrent_high, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    range_with(b, 153, p_torrent, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Plus with a Minus out: Sp. Atk 150 (23..28), the partner's or a foe's
+     * (the original counts every Pokemon out); alone nothing. */
+    range_with(b, 154, p_plus, &lo, &hi); CHECK(in(lo, hi, 23, 28));
+    range_with(b, 154, p_plus_foe, &lo, &hi); CHECK(in(lo, hi, 23, 28));
+    range_with(b, 154, p_plus_alone, &lo, &hi); CHECK(in(lo, hi, 16, 19));
+    /* Flash Fire's boost: 17 x1.5 = 25 +2 = 27, x2 = 54 (45..54); plain Fire 19 x2 = 38 (32..38). */
+    range_with(b, 156, p_boosted, &lo, &hi); CHECK(in(lo, hi, 45, 54));
+    range_with(b, 156, NULL, &lo, &hi); CHECK(in(lo, hi, 32, 38));
+    /* Explosion halves the Defense: 35 +2 = 37 (31..37). */
+    range_with(b, 159, NULL, &lo, &hi); CHECK(in(lo, hi, 31, 37));
+    {   /* Battle Armor / Shell Armor: never a critical hit, and the roll is not drawn
+         * (the same draws and damage as a battle kind without critical hits). */
+        unsigned crits = 0;
+        for (uint32_t seed = 200; seed < 260; ++seed) { hit_with(b, seed, 153, p_crit); crits += count_text(b, "A critical hit!", -1); }
+        CHECK(crits > 0);
+        for (uint32_t seed = 200; seed < 260; ++seed) {
+            unsigned plain = hit_with(b, seed, 153, NULL); unsigned long long draws = b->rng.draws;
+            CHECK(hit_with(b, seed, 153, p_armor) == plain && b->rng.draws == draws && count_text(b, "critical", -1) == 0);
+            CHECK(hit_with(b, seed, 153, p_shell) == plain && b->rng.draws == draws && count_text(b, "critical", -1) == 0);
+        }
+    }
+    {   /* Compound Eyes: accuracy 77 x1.3 = 100, never misses; without it some misses.
+         * Hustle: a 100-accuracy physical move misses some of the time (80), a special one never. */
+        unsigned plain = 0, eyes = 0, hustle = 0, hustle_special = 0;
+        for (uint32_t k = 0; k < 100; ++k) {
+            uint32_t seed = k * 2654435761u + 300u; /* spread: neighbouring seeds draw alike */
+            plain += hit_with(b, seed, 160, NULL) == 0;
+            eyes += hit_with(b, seed, 160, p_eyes) == 0;
+            hustle += hit_with(b, seed, 161, p_hustle) == 0;
+            hustle_special += hit_with(b, seed, 162, p_hustle) == 0;
+        }
+        printf("battle-turn-rules: misses acc77 %u compound-eyes %u hustle %u hustle-special %u (of 100)\n", plain, eyes, hustle, hustle_special);
+        CHECK(plain >= 8 && plain <= 40 && eyes == 0 && hustle >= 6 && hustle <= 36 && hustle_special == 0);
+    }
+    {   /* Volt Absorb: an Electric hit restores 999/4 = 249 and does no damage. */
+        hit_with(b, 400, 157, p_volt);
+        CHECK(mark(b)->hp == 749 && first_damage(b) == 0);
+        CHECK(count_text(b, "Foe FOE restored HP using its Volt Absorb!", 2) == 1);
+        /* At full HP: only the message. */
+        hit_with(b, 401, 157, p_volt_full);
+        CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE's Volt Absorb made ", 2) == 1);
+        /* A move with no power is not taken in: Thunder Wave paralyses. */
+        hit_with(b, 402, 158, p_volt);
+        CHECK(mark(b)->status == C3_GB_PARALYSIS && count_text(b, "Volt Absorb", -1) == 0);
+        /* Water Absorb: a Water hit tops it up from 998 to 999. */
+        hit_with(b, 403, 154, p_water);
+        CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE restored HP using its Water Absorb!", 2) == 1);
+    }
+    {   /* Flash Fire: the first Fire move raises its power, the next is ineffective; no damage. */
+        hit_with(b, 404, 156, p_flash);
+        CHECK(mark(b)->flash_fire && mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire raised its FIRE power!", 2) == 1);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire made it ineffective!", 2) == 1);
+        /* The boost is part of the hash and ends when it is switched out. */
+        uint32_t h = c3_general_battle_hash(b);
+        mark(b)->flash_fire = 0; CHECK(c3_general_battle_hash(b) != h);
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 405, sp, 3);
+        lead(b)->flash_fire = 1;
+        C3GeneralCommand s[2] = {{1, 2, 0}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, s, error));
+        CHECK(b->active[0][0] == 2 && !b->party[0][0].flash_fire);
+        /* A frozen holder takes the hit. */
+        CHECK(hit_with(b, 406, 156, p_flash_frozen) > 0 && count_text(b, "Flash Fire", -1) == 0);
+    }
+    for (unsigned id = 153; id <= 162; ++id) move_row(id, 0, 0, 1);
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -733,7 +898,8 @@ int main(void)
     check_abilities(&b);
     check_two_turn(&b);
     check_weather(&b);
+    check_damage_abilities(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves and weather ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather and damage abilities ok");
     return 0;
 }

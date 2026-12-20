@@ -121,6 +121,9 @@ typedef struct C3GeneralMon {
      * the original's Pokemon status 0x1F (1: in the air, Fly / Bounce), 0x20
      * (2: underground, Dig) and 0x21 (3: underwater, Dive). */
     uint8_t charge, charge_target, vanish;
+    /* Flash Fire's boost (#107; the original's status 0x3A): set when the
+     * Pokemon takes in a Fire move, until it faints or is switched out. */
+    uint8_t flash_fire;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {

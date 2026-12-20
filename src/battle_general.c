@@ -578,7 +578,17 @@ static unsigned effectiveness(const C3BattlePack *p,unsigned type,const C3Genera
 }
 /* Ability IDs (pokemonTokuseiData, the Gen-3 numbering fn_8022DCB8 and
  * fn_802274F0 switch on). */
-enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34,AB_WHITE_SMOKE=0x49};
+enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34,AB_WHITE_SMOKE=0x49,
+     AB_BATTLE_ARMOR=0x04,AB_VOLT_ABSORB=0x0A,AB_WATER_ABSORB=0x0B,AB_COMPOUND_EYES=0x0E,AB_FLASH_FIRE=0x12,
+     AB_HUGE_POWER=0x25,AB_THICK_FAT=0x2F,AB_HUSTLE=0x37,AB_PLUS=0x39,AB_MINUS=0x3A,AB_GUTS=0x3E,
+     AB_MARVEL_SCALE=0x3F,AB_OVERGROW=0x41,AB_BLAZE=0x42,AB_TORRENT=0x43,AB_SWARM=0x44,AB_PURE_POWER=0x4A,
+     AB_SHELL_ARMOR=0x4B};
+/* fightFloorCheckFightOutPokemonPtrAryPokemonTokuseiDataId(0, ability, 0,
+ * 0): side 0 with no Pokemon given counts every Pokemon out, on either
+ * side (so a foe's Minus powers up a Plus too). */
+static int ability_out(const C3GeneralBattle *b,unsigned ability)
+{for(unsigned s=0;s<2;++s)for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *m=cat(b,s*2+i);
+    if(m&&m->hp&&m->ability==ability)return 1;}return 0;}
 /* fn_802274F0: a Levitate defender takes no Ground (type 4) move; the
  * move misses with miss message 4 (lbl_80478D78[6]) instead of the type
  * table's "doesn't affect". */
@@ -690,7 +700,7 @@ static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok
     if(b->event_count>logged)b->events[logged].damage=(uint16_t)(amount>0xFFFFu?0xFFFFu:amount);
     if(!m->hp){
         if(announce&&!faint_message(b,pos))return 0;
-        m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);m->charge=0;m->vanish=0;
+        m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);m->charge=0;m->vanish=0;m->flash_fire=0;
     }
     return 1;
 }
@@ -752,20 +762,41 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(typeless)*num=*den=1;
     else if(!effectiveness(p,type,y,num,den)){*out=0;return 1;}
     unsigned crit_rate=be16(mv+26)==E_HIGH_CRITICAL?8u:16u;
-    /* doCriticalAttackFlag: colosseum and Mt. Battle kinds have none. */
-    if(!b->link&&!b->info.critical)*critical=0;
+    /* doCriticalAttackFlag: colosseum and Mt. Battle kinds have none.
+     * WS_CRITICAL_CHECK: Battle Armor (4) and Shell Armor (0x4B) on the
+     * defender skip the roll (no draw) and the hit is never critical. */
+    if((!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)*critical=0;
     else{if(!roll(b,crit_rate,&r))return 0;*critical=r==0;
         if(!*critical&&x->hyper&&id==SHADOW_RUSH){if(!roll(b,100,&r))return 0;*critical=r<90;}}
     int as=x->stages[special?2:0],ds=y->stages[special?3:1];
     if(*critical){if(as<0)as=0;if(ds>0)ds=0;}
-    unsigned atk=staged(x->stats[special?3:1],as),def=staged(y->stats[special?4:2],ds);
+    /* fn_80232110's ability terms on the raw stats (before the stages) and
+     * the power: Huge Power / Pure Power x2 Attack; Thick Fat halves a Fire
+     * or Ice attacker's Sp. Atk; Hustle x1.5 Attack; Plus / Minus x1.5
+     * Sp. Atk while a Minus / Plus Pokemon is out; Guts x1.5 Attack with a
+     * status; Marvel Scale x1.5 Defense with a status; Overgrow, Blaze,
+     * Torrent, Swarm x1.5 power to Grass, Fire, Water, Bug at max HP/3 or
+     * less (pokemonIsNokoriHpFollowing); Explosion / Selfdestruct (effect
+     * 7) halve the Defense. */
+    unsigned sa=x->stats[special?3:1],sd=y->stats[special?4:2];
+    if(!special&&(x->ability==AB_HUGE_POWER||x->ability==AB_PURE_POWER))sa=(sa&0x7FFFu)<<1;
+    if(special&&y->ability==AB_THICK_FAT&&(type==10||type==15))sa/=2u;
+    if(!special&&x->ability==AB_HUSTLE)sa=sa*150u/100u;
+    if(special&&((x->ability==AB_PLUS&&ability_out(b,AB_MINUS))||(x->ability==AB_MINUS&&ability_out(b,AB_PLUS))))sa=sa*150u/100u;
+    if(!special&&x->ability==AB_GUTS&&x->status)sa=sa*150u/100u;
+    if(!special&&y->ability==AB_MARVEL_SCALE&&y->status)sd=sd*150u/100u;
+    {static const uint8_t pinch[][2]={{AB_OVERGROW,12},{AB_BLAZE,10},{AB_TORRENT,11},{AB_SWARM,6}};
+     for(unsigned k=0;k<4;++k)if(x->ability==pinch[k][0]&&type==pinch[k][1]&&x->max_hp/3u>=x->hp)power=power*150u/100u;}
+    if(!special&&be16(mv+26)==E_EXPLOSION)sd>>=1;
+    unsigned atk=staged(sa,as),def=staged(sd,ds);
     if(!def)def=1;
     /* fn_80232110: staged attack * power * (2L/5+2) / staged defense / 50,
-     * then burn /2 (physical), the screen (/3*2 with two Pokemon on the
-     * defender's side in a double battle, else /2; not on a critical hit),
-     * the both-foes halving (range 4, two defenders), at least 1, +2. */
+     * then burn /2 (physical, not with Guts), the screen (/3*2 with two
+     * Pokemon on the defender's side in a double battle, else /2; not on a
+     * critical hit), the both-foes halving (range 4, two defenders), at
+     * least 1, +2. */
     uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
-    if(!special&&x->status==C3_GB_BURN)v/=2u;
+    if(!special&&x->status==C3_GB_BURN&&x->ability!=AB_GUTS)v/=2u;
     unsigned side=d/2,defenders=0;
     for(unsigned i=0;i<b->active_count;++i)defenders+=alive(b,side*2+i)!=0;
     int doubles=b->active_count==2;
@@ -778,6 +809,8 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(w==W_RAIN){if(type==10)v/=2u;else if(type==11)v=v*15u/10u;}
     if(id==MOVE_SOLARBEAM&&(w==W_RAIN||w==W_SAND||w==W_HAIL))v/=2u;
     if(w==W_SUN){if(type==10)v=v*15u/10u;else if(type==11)v/=2u;}
+    /* Flash Fire's boost (status 0x3A on the attacker): Fire x1.5. */
+    if(x->flash_fire&&type==10)v=v*15u/10u;
     if(!v)v=1;
     v+=2u;
     if(*critical)v*=2u;
@@ -787,6 +820,34 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     v=v*(85u+r)/100u;
     if(!v)v=1;
     *out=v;return 1;
+}
+/* fn_8022DCB8, run after the hit check (not for "????", 0x165): Volt
+ * Absorb (0x0A) takes a damaging Electric move and Water Absorb (0x0B) a
+ * damaging Water move, restoring max HP/4 (fightOutPokemonMaxHpWaruValue,
+ * at least 1), or at full HP only saying so; Flash Fire (0x12) takes any
+ * Fire move unless its holder is frozen and sets the boost (status 0x3A).
+ * The move then does nothing else to that Pokemon. Its battle scripts'
+ * texts are not decoded: these are Ruby/Sapphire's. Returns 1 when the move
+ * was absorbed, -1 when the log is full. */
+static int absorbs(C3GeneralBattle *b,const C3BattlePack *p,unsigned d,uint16_t id,const uint8_t *mv,unsigned power)
+{
+    C3GeneralMon *y=at(b,d);
+    if(!y||!y->hp||!id||id==C3_SHADOW_HIDDEN_MOVE)return 0;
+    unsigned type=mv[2],w=weather_now(b,1);
+    if(id==MOVE_WEATHER_BALL&&w){static const uint8_t ball[5]={0,10,11,5,15};type=ball[w];}
+    if(power&&((y->ability==AB_VOLT_ABSORB&&type==13)||(y->ability==AB_WATER_ABSORB&&type==11))){
+        const char *ab=y->ability==AB_VOLT_ABSORB?"Volt Absorb":"Water Absorb";
+        if(y->hp>=y->max_hp){char move[C3_GB_NAME];c3_battle_pack_move_name(p,id,move);
+            return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s useless!",who(b,d),ab,move)?1:-1;}
+        unsigned v=y->hp+(y->max_hp/4u?y->max_hp/4u:1u);y->hp=(uint16_t)(v>y->max_hp?y->max_hp:v);
+        return say(b,C3_GB_EVENT_HP,d,d,0,"%s","")&&
+               say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s restored HP using its %s!",who(b,d),ab)?1:-1;
+    }
+    if(y->ability==AB_FLASH_FIRE&&type==10&&y->status!=C3_GB_FREEZE){
+        int first=!y->flash_fire;y->flash_fire=1;
+        return say(b,C3_GB_EVENT_MESSAGE,d,d,0,first?"%s's Flash Fire raised its FIRE power!":"%s's Flash Fire made it ineffective!",who(b,d))?1:-1;
+    }
+    return 0;
 }
 /* fn_8022B2CC on the move's range ID (+3): 0 and 1 one chosen Pokemon,
  * 3 a random foe, 4 both foes, 6 every other Pokemon, 2/5/7 the user or
@@ -1113,11 +1174,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             int st=x->stages[5]-y->stages[6];st=st<-6?-6:st>6?6:st;
             unsigned base=effect==E_THUNDER&&hw==W_SUN?50u:mv[4];
             unsigned chance=base*num[st+6]/100u;
+            /* fn_802284B0: Compound Eyes x1.3, then Sand Veil, then Hustle
+             * x0.8 on a physical move. */
+            if(x->ability==AB_COMPOUND_EYES)chance=chance*130u/100u;
             if(hw==W_SAND&&y->ability==AB_SAND_VEIL)chance=chance*80u/100u;
+            if(x->ability==AB_HUSTLE&&mv[2]<10)chance=chance*80u/100u;
             if(effect==E_OHKO)chance=x->level<y->level?0:30u+x->level-y->level;
             if(!roll(b,100,&r))return 0;
             if(r>=chance){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
         }
+        {int ab=absorbs(b,p,d,id,mv,power);if(ab<0)return 0;if(ab)continue;}
         if(!power){
             if(is_stat&&!self){if(!change_stage(b,d,effect_stage[s],delta))return 0;continue;}
             switch(effect){
@@ -2059,7 +2125,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
         if(!alive(b,pos)){acted[pos]=1;continue;}
         if(cmd[pos].kind==1){
             say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
-            C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;old->charge=0;old->vanish=0;}
+            C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;old->charge=0;old->vanish=0;old->flash_fire=0;}
             b->active[pos/2][pos%2]=cmd[pos].slot;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);
         }else if(cmd[pos].kind==2){if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}
@@ -2139,8 +2205,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[10]=m->flinch;buf[11]=m->protect;buf[12]=m->recharge;buf[13]=m->level;
         memcpy(buf+14,m->stages,7);memcpy(buf+21,m->pp,4);
         for(unsigned k=0;k<4;++k)put16(buf+25+2*k,m->moves[k]);
-        buf[33]=m->charge;buf[34]=m->charge_target;buf[35]=m->vanish;
-        n=36;MIX(n);
+        buf[33]=m->charge;buf[34]=m->charge_target;buf[35]=m->vanish;buf[36]=m->flash_fire;
+        n=37;MIX(n);
     }
 #undef MIX
     return h;
