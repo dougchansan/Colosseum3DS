@@ -452,8 +452,37 @@ enum {
     E_DEFENSE_UP_HIT=138,E_ATTACK_UP_HIT=139,E_ALL_STATS_UP_HIT=140,E_SOFTBOILED=157,
     E_WILL_O_WISP=167,E_FACADE=169,E_DOUBLE_EDGE=198,E_BLAZE_KICK=200,E_POISON_FANG=202,
     E_POISON_TAIL=209,E_BULK_UP=208,E_CALM_MIND=211,E_DRAGON_DANCE=212,E_COSMIC_POWER=206,
-    E_TICKLE=205,E_OVERHEAT=204,E_SUPERPOWER=182
+    E_TICKLE=205,E_OVERHEAT=204,E_SUPERPOWER=182,
+    /* Two-turn moves (#102) and the effects that reach a hidden Pokemon. */
+    E_RAZOR_WIND=39,E_SKY_ATTACK=75,E_SKULL_BASH=145,E_SOLARBEAM=151,E_SEMI_INVULNERABLE=155,
+    E_LOCK_ON=94,E_TWISTER=146,E_EARTHQUAKE=147,E_GUST=149,E_THUNDER=152,E_SKY_UPPERCUT=207
 };
+#define MOVE_FLY 19u
+#define MOVE_SURF 57u
+#define MOVE_DIG 91u
+#define MOVE_WHIRLPOOL 250u
+#define MOVE_DIVE 291u
+#define MOVE_BOUNCE 340u
+static int two_turn(uint16_t e)
+{return e==E_RAZOR_WIND||e==E_SKY_ATTACK||e==E_SKULL_BASH||e==E_SOLARBEAM||e==E_SEMI_INVULNERABLE;}
+/* fn_80216874's move dispatch: Fly / Bounce set status 0x1F, Dig 0x20, Dive 0x21. */
+static unsigned vanish_of(uint16_t id)
+{return id==MOVE_FLY||id==MOVE_BOUNCE?1u:id==MOVE_DIG?2u:id==MOVE_DIVE?3u:0u;}
+/* fightTrainerAiCheckJoutaiKieWazaHitWazaDataId (fight_trainer_ai2): in the
+ * air only effects 0x92 Twister, 0x95 Gust, 0x98 Thunder and 0xCF Sky
+ * Uppercut reach; underground only 0x93 Earthquake; underwater only Surf and
+ * Whirlpool; effect 0x5E (Lock-On) always. */
+static int reaches(unsigned vanish,uint16_t id,uint16_t e)
+{
+    if(!vanish||e==E_LOCK_ON)return 1;
+    if(vanish==1)return e==E_TWISTER||e==E_GUST||e==E_THUNDER||e==E_SKY_UPPERCUT;
+    if(vanish==2)return e==E_EARTHQUAKE;
+    return id==MOVE_SURF||id==MOVE_WHIRLPOOL;
+}
+/* fightTrainerAiWazaDamage149 / 146 (Gust, Twister on status 0x1F), 147
+ * (Earthquake on 0x20), 209 / 042 (Surf, Whirlpool on 0x21): double. */
+static int doubled_on(unsigned vanish,uint16_t id,uint16_t e)
+{return (vanish==1&&(e==E_GUST||e==E_TWISTER))||(vanish==2&&e==E_EARTHQUAKE)||(vanish==3&&(id==MOVE_SURF||id==MOVE_WHIRLPOOL));}
 static int stat_effect(uint16_t e,int *stat,int *delta,int *self,int *hit)
 {
     *hit=0;
@@ -482,7 +511,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_FRUSTRATION:case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:case E_SONICBOOM:
     case E_ALL_STATS_UP_HIT:case E_SOFTBOILED:case E_WILL_O_WISP:case E_FACADE:case E_DOUBLE_EDGE:
     case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_BULK_UP:case E_CALM_MIND:
-    case E_DRAGON_DANCE:case E_COSMIC_POWER:case E_TICKLE:case E_OVERHEAT:case E_SUPERPOWER:return 1;
+    case E_DRAGON_DANCE:case E_COSMIC_POWER:case E_TICKLE:case E_OVERHEAT:case E_SUPERPOWER:
+    case E_RAZOR_WIND:case E_SKY_ATTACK:case E_SKULL_BASH:case E_SOLARBEAM:case E_SEMI_INVULNERABLE:return 1;
     default:return 0;
     }
 }
@@ -608,7 +638,7 @@ static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok
     if(b->event_count>logged)b->events[logged].damage=(uint16_t)(amount>0xFFFFu?0xFFFFu:amount);
     if(!m->hp){
         if(announce&&!faint_message(b,pos))return 0;
-        m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);
+        m->status=0;m->confusion=0;memset(m->stages,0,sizeof m->stages);m->charge=0;m->vanish=0;
     }
     return 1;
 }
@@ -901,6 +931,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     C3GeneralMon *x=at(b,a);unsigned r;
     if(!x||!x->hp)return 1;
     if(x->recharge){x->recharge=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
+    /* The attack turn of a two-turn move (#102) runs the stored move at its
+     * stored target, with no PP and no Hyper Mode check. The hidden state
+     * ends as the Pokemon acts: sleep, a flinch, confusion or paralysis
+     * that stops it here loses the attack, as in Ruby / Sapphire. */
+    unsigned charged=x->charge;
+    if(charged){c.kind=0;c.slot=(uint8_t)(charged-1u);c.target=x->charge_target;}
+    x->charge=0;x->vanish=0;
     if(x->status==C3_GB_SLEEP){
         if(x->status_turns&&--x->status_turns)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a));
         x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",who(b,a)))return 0;
@@ -924,14 +961,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!roll(b,4,&r))return 0;
         if(!r)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is paralyzed! It can't move!",who(b,a));
     }
-    {int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
+    if(!charged){int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
     uint16_t id=c.slot==4?STRUGGLE:x->moves[c.slot];
     const uint8_t *mv=move_row(p,id);
     if(!mv)return 0;
     /* A stand-in slot reads its 5 PP again next time: the decrement lands
      * in the Pokemon's own slot (pokemonBiosSetPokemonWazaPp, mode 0, at
      * most that move's maximum). */
-    if(c.slot<4){if(!x->pp[c.slot])id=STRUGGLE,mv=move_row(p,id);
+    if(c.slot<4&&!charged){if(!x->pp[c.slot])id=STRUGGLE,mv=move_row(p,id);
         else if(x->hidden>>c.slot&1u){unsigned left=x->pp[c.slot]-1u;x->own_pp[c.slot]=(uint8_t)(left<x->own_pp_max[c.slot]?left:x->own_pp_max[c.slot]);}
         else --x->pp[c.slot];}
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
@@ -940,6 +977,25 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(id==STRUGGLE)effect=E_RECOIL;
     int s=0,delta=0,self=0,hit_stat=0;
     int is_stat=stat_effect(effect,&s,&delta,&self,&hit_stat);
+    /* The charge turn: the move's PP is spent now, the attack comes next
+     * turn. Skull Bash raises Defense; Fly, Dig, Dive and Bounce hide the
+     * Pokemon (fn_80216874). Solar Beam always charges: there is no sun. */
+    if(two_turn(effect)&&!charged&&c.slot<4){
+        int ok;const char *n=who(b,a);
+        x->charge=(uint8_t)(c.slot+1u);x->charge_target=c.target;x->vanish=(uint8_t)vanish_of(id);
+        switch(effect){
+        case E_RAZOR_WIND:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s whipped up a whirlwind!",n);break;
+        case E_SKY_ATTACK:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is glowing!",n);break;
+        case E_SKULL_BASH:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s lowered its head!",n)&&change_stage(b,a,1,1);break;
+        case E_SOLARBEAM:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s took in sunlight!",n);break;
+        default:
+            if(x->vanish==2)ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s dug a hole!",n);
+            else if(x->vanish==3)ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s hid underwater!",n);
+            else if(id==MOVE_BOUNCE)ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sprang up!",n);
+            else ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flew up high!",n);
+        }
+        return ok;
+    }
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -972,6 +1028,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
         if(!y||!y->hp)continue;
         if(y->protect==1&&mv[7]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;continue;}
+        /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
+         * accuracy roll, never-miss moves included, unless the move reaches it. */
+        if(y->vanish&&!reaches(y->vanish,id,effect)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
         /* Accuracy: Gen-3 stage table over accuracy minus evasion. */
         if(mv[4]&&effect!=E_ALWAYS_HIT){
             static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
@@ -1014,6 +1073,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_RETURN)pw=x->friendship*10u/25u;
             if(effect==E_FRUSTRATION)pw=(255u-(x->friendship>255?255:x->friendship))*10u/25u;
             if(effect==E_FACADE&&x->status&&x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE)pw*=2u;
+            if(doubled_on(y->vanish,id,effect))pw*=2u;
             if(!pw)pw=1;
             if(!damage(b,p,a,d,id,mv,pw,&v,&critical,&num,&den))return 0;
             if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}
@@ -1042,7 +1102,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned chance=mv[5]?mv[5]:100u;
         int secondary=0;
         switch(effect){case E_POISON_HIT:case E_BURN_HIT:case E_FREEZE_HIT:case E_PARALYZE_HIT:case E_FLINCH_HIT:
-            case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:secondary=1;break;
+            case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
+            case E_SKY_ATTACK:secondary=1;break;   /* Sky Attack: a 30% flinch */
+            case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
         if(secondary&&(y->hp||(is_stat&&self))){
             if(!roll(b,100,&r))return 0;
@@ -1053,8 +1115,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 case E_POISON_FANG:if(!inflict(b,d,C3_GB_TOXIC))return 0;break;
                 case E_BURN_HIT:case E_BLAZE_KICK:if(!inflict(b,d,C3_GB_BURN))return 0;break;
                 case E_FREEZE_HIT:if(!inflict(b,d,C3_GB_FREEZE))return 0;break;
-                case E_PARALYZE_HIT:if(!inflict(b,d,C3_GB_PARALYSIS))return 0;break;
-                case E_FLINCH_HIT:if(!acted[d])y->flinch=1;break;
+                case E_PARALYZE_HIT:case E_SEMI_INVULNERABLE:if(!inflict(b,d,C3_GB_PARALYSIS))return 0;break;
+                case E_FLINCH_HIT:case E_SKY_ATTACK:if(!acted[d])y->flinch=1;break;
                 case E_CONFUSE_HIT:if(!y->confusion){if(!roll(b,4,&r))return 0;y->confusion=(uint8_t)(2+r);
                     if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}break;
                 case E_ALL_STATS_UP_HIT:for(unsigned k=0;k<5;++k)if(!change_stage(b,a,k,1))return 0;break;
@@ -1648,6 +1710,7 @@ static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C
 {
     if(!alive(b,pos))return 1;
     if(at(b,pos)->recharge)return 1;   /* its turn goes on recharging: no command is asked for (#106) */
+    if(at(b,pos)->charge)return 1;     /* nor on a two-turn move's attack turn (#102) */
     if(c.kind==1){
         unsigned s=pos/2;
         if(c.slot>=b->party_count[s]||!b->party[s][c.slot].hp)return 0;
@@ -1875,7 +1938,10 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             else if(r<0&&!c3_general_battle_choose(b,p,pos,&cmd[pos]))goto failed;
             /* A recharging Pokemon neither switches nor uses an item: it
              * only recharges, whatever came in for it. */
-            if(at(b,pos)->recharge)memset(&cmd[pos],0,sizeof cmd[pos]);}}
+            if(at(b,pos)->recharge)memset(&cmd[pos],0,sizeof cmd[pos]);
+            /* A two-turn move's attack turn: the stored move, whatever came in. */
+            {const C3GeneralMon *m=at(b,pos);
+             if(m->charge){cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->charge-1u);cmd[pos].target=m->charge_target;}}}}
     if(!order_actors(b,p,cmd,1,order))goto failed;
     count=4;
     for(unsigned i=0;i<count;++i){unsigned pos=order[i];
@@ -1883,7 +1949,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
         if(!alive(b,pos)){acted[pos]=1;continue;}
         if(cmd[pos].kind==1){
             say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
-            C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;}
+            C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;old->charge=0;old->vanish=0;}
             b->active[pos/2][pos%2]=cmd[pos].slot;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);intimidate(b,pos);
         }else if(cmd[pos].kind==2){if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}
@@ -1962,7 +2028,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[10]=m->flinch;buf[11]=m->protect;buf[12]=m->recharge;buf[13]=m->level;
         memcpy(buf+14,m->stages,7);memcpy(buf+21,m->pp,4);
         for(unsigned k=0;k<4;++k)put16(buf+25+2*k,m->moves[k]);
-        n=33;MIX(n);
+        buf[33]=m->charge;buf[34]=m->charge_target;buf[35]=m->vanish;
+        n=36;MIX(n);
     }
 #undef MIX
     return h;
@@ -1974,6 +2041,7 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
     if(out!=in)*out=*in;
     C3GeneralMon tmp[C3_GB_PARTY];
     memcpy(tmp,out->party[0],sizeof tmp);memcpy(out->party[0],out->party[1],sizeof tmp);memcpy(out->party[1],tmp,sizeof tmp);
+    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i)if(out->party[s][i].charge)out->party[s][i].charge_target=flip(out->party[s][i].charge_target);
     uint8_t t;
     t=out->party_count[0];out->party_count[0]=out->party_count[1];out->party_count[1]=t;
     for(unsigned k=0;k<2;++k){t=out->active[0][k];out->active[0][k]=out->active[1][k];out->active[1][k]=t;

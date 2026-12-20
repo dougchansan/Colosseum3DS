@@ -247,6 +247,115 @@ static void check_abilities(C3GeneralBattle *b)
     }
 }
 
+/* #102: two-turn moves. The charge turn spends the PP; the attack turn runs
+ * the stored move with no command (fn_80216874 hides Fly / Dig users);
+ * fightTrainerAiCheckJoutaiKieWazaHitWazaDataId says what reaches a hidden
+ * Pokemon and fightTrainerAiWazaDamage149 doubles Gust on one in the air. */
+static void effect_row(unsigned id, unsigned effect, unsigned power)
+{
+    uint8_t *m = pack.bytes + 128 + id * 56;
+    memset(m, 0, 56);
+    m[1] = 30; m[4] = 100; p16(m + 22, power); p16(m + 26, effect);
+}
+static void foes_use(C3GeneralBattle *b, uint16_t move)
+{
+    for (unsigned i = 0; i < b->party_count[1]; ++i) {
+        b->party[1][i].moves[0] = move;
+        for (unsigned k = 0; k < 4; ++k) b->party[1][i].pp[k] = k == 0 ? 30 : 0;
+    }
+}
+static void check_two_turn(C3GeneralBattle *b)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    effect_row(76, 151, 40);  /* SOLARBEAM */
+    effect_row(19, 155, 40);  /* FLY */
+    effect_row(91, 155, 40);  /* DIG */
+    effect_row(130, 145, 40); /* SKULL BASH */
+    effect_row(16, 149, 40);  /* GUST */
+    {   /* Solar Beam: charge, then the attack turn ignores the command given (a switch). */
+        setup(b, 41, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 76;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "HERO took in sunlight!", 0) == 1);
+        CHECK(hp_lost(b, 2) == 0 && h->charge == 1 && h->charge_target == 2 && h->pp[0] == 29 && !h->vanish);
+        C3GeneralCommand bogus = {1, 5, 0};
+        CHECK(c3_general_battle_command_valid(b, &pack, 0, bogus));
+        C3GeneralCommand c2[2] = {bogus, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c2, error));
+        CHECK(count_text(b, "took in sunlight", -1) == 0 && count_text(b, "come back", -1) == 0);
+        CHECK(hp_lost(b, 2) > 0 && h->charge == 0 && h->pp[0] == 29 && b->active[0][0] == 0);
+    }
+    {   /* Fly: the foes' ordinary moves miss the Pokemon in the air; next turn it lands its hit. */
+        setup(b, 42, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 19; b->party[0][b->active[0][1]].hp = 0;
+        C3GeneralCommand c[2] = {{0, 0, 3}, {0, 0, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "HERO flew up high!", 0) == 1 && h->vanish == 1);
+        CHECK(count_text(b, "attack missed!", 0) == 2 && hp_lost(b, 0) == 0);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(hp_lost(b, 3) > 0 && !h->vanish && !h->charge && hp_lost(b, 0) > 0);
+    }
+    {   /* Gust reaches the Pokemon in the air at double power: 40 -> 80,
+         * 100*80*22/100/50 = 35, +2, STAB x1.5 = 55, 85..100% = 46..55. */
+        for (uint32_t seed = 43; seed < 53; ++seed) {
+            setup(b, seed, sp, 2);
+            C3GeneralMon *h = &b->party[0][b->active[0][0]];
+            h->moves[0] = 19; b->party[0][b->active[0][1]].hp = 0;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 0}};
+            foes_use(b, 16);
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(count_text(b, "attack missed!", 0) == 0);
+            unsigned hits = 0;
+            for (uint32_t i = 0; i < b->event_count; ++i)
+                if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 0 && b->events[i].damage) {
+                    CHECK(b->events[i].damage >= 46 && b->events[i].damage <= 55); ++hits;
+                }
+            CHECK(hits == 2);
+        }
+    }
+    {   /* Dig: Gust does not reach underground. */
+        setup(b, 54, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 91; b->party[0][b->active[0][1]].hp = 0;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 0}};
+        foes_use(b, 16);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "HERO dug a hole!", 0) == 1 && h->vanish == 2);
+        CHECK(count_text(b, "attack missed!", 0) == 2 && hp_lost(b, 0) == 0);
+    }
+    {   /* Razor Wind (range 4): charges, then hits both foes. */
+        effect_row(13, 39, 40); pack.bytes[128 + 13 * 56 + 3] = 4;
+        setup(b, 56, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 13;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "HERO whipped up a whirlwind!", 0) == 1 && hp_lost(b, 2) == 0 && hp_lost(b, 3) == 0);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(hp_lost(b, 2) > 0 && hp_lost(b, 3) > 0 && !h->charge);
+        move_row(13, 0, 0, 1);
+    }
+    {   /* Skull Bash raises Defense on the charge turn; sleep on the attack turn loses the move. */
+        setup(b, 55, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 130;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "HERO lowered its head!", 0) == 1 && h->stages[1] == 1 && h->charge == 1);
+        h->status = C3_GB_SLEEP; h->status_turns = 3;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "is fast asleep", 0) == 1 && hp_lost(b, 2) == 0 && !h->charge);
+    }
+    move_row(16, 0, 0, 1); move_row(19, 0, 0, 1); move_row(76, 0, 0, 1); move_row(91, 0, 0, 1); move_row(130, 0, 0, 1);
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -374,7 +483,8 @@ int main(void)
     }
     check_replacement(&b);
     check_abilities(&b);
+    check_two_turn(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement and abilities ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities and two-turn moves ok");
     return 0;
 }

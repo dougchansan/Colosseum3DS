@@ -115,6 +115,12 @@ typedef struct C3GeneralMon {
      * during the battle (a drop that opens a move shows it at once). */
     uint16_t own_moves[4];
     uint8_t own_pp[4], own_pp_max[4], trainer, hidden;
+    /* A two-turn move (#102): charge is its slot + 1 from the charge turn
+     * until the attack turn, which runs without a command at charge_target
+     * (a battle position); vanish is the hidden state while it charges, as
+     * the original's Pokemon status 0x1F (1: in the air, Fly / Bounce), 0x20
+     * (2: underground, Dig) and 0x21 (3: underwater, Dive). */
+    uint8_t charge, charge_target, vanish;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {
