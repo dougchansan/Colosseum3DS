@@ -182,6 +182,71 @@ static void check_replacement(C3GeneralBattle *b)
     }
 }
 
+static unsigned count_text(const C3GeneralBattle *b, const char *s, int target)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i)
+        if (strstr(b->events[i].text, s) && (target < 0 || b->events[i].target == (unsigned)target)) ++n;
+    return n;
+}
+/* #107: Levitate (fn_802274F0) and Intimidate (fn_8022DCB8 case 0x16,
+ * WS_IKAKU) in the general battle. */
+static void check_abilities(C3GeneralBattle *b)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    uint8_t *hero_ability = pack.bytes + 128 + MOVES * 56 + 1 * 284 + 0x32;
+    uint8_t *move4_type = pack.bytes + 128 + 4 * 56 + 2;
+    {   /* A Ground move on both foes: the Levitate foe is missed, the other is hit. */
+        setup(b, 31, sp, 2);
+        b->party[1][b->active[1][0]].ability = 0x1A;
+        *move4_type = 4;
+        C3GeneralCommand c[2] = {{0, 3, 2}, {0, 0, 0}};
+        for (unsigned i = 0; i < 2; ++i) for (unsigned k = 0; k < 4; ++k) b->party[1][i].pp[k] = k == 0 ? 30 : 0;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        *move4_type = 0;
+        CHECK(count_text(b, "makes Ground moves miss with Levitate!", 2) == 1);
+        CHECK(hp_lost(b, 2) == 0 && hp_lost(b, 3) > 0);
+    }
+    {   /* At the start both hero leads intimidate both foes: -2 each, four lines after the send-outs. */
+        *hero_ability = 0x16;
+        setup(b, 32, sp, 2);
+        *hero_ability = 0;
+        CHECK(b->party[1][b->active[1][0]].stages[0] == -2 && b->party[1][b->active[1][1]].stages[0] == -2);
+        CHECK(b->party[0][b->active[0][0]].stages[0] == 0 && b->party[0][b->active[0][1]].stages[0] == 0);
+        CHECK(count_text(b, "'s Intimidate cuts ", -1) == 4);
+        int last_send = -1, first_cut = -1;
+        for (uint32_t i = 0; i < b->event_count; ++i) {
+            if (b->events[i].kind == C3_GB_EVENT_SWITCH) last_send = (int)i;
+            if (strstr(b->events[i].text, "Intimidate cuts") && first_cut < 0) first_cut = (int)i;
+        }
+        CHECK(first_cut > last_send);
+        for (uint32_t i = 0; i < b->event_count; ++i)
+            if (strstr(b->events[i].text, "Intimidate cuts")) CHECK(b->events[i].stat == 0 && b->events[i].stat_delta == -1 && b->events[i].actor >= 2);
+    }
+    {   /* Switched in mid-battle: Clear Body stops it with a message, the other foe falls one stage. */
+        setup(b, 33, sp, 3);
+        b->party[0][2].ability = 0x16;
+        b->party[1][b->active[1][0]].ability = 0x1D;
+        C3GeneralCommand c[2] = {{1, 2, 0}, {0, 0, 2}};
+        for (unsigned i = 0; i < 2; ++i) for (unsigned k = 0; k < 4; ++k) b->party[1][i].pp[k] = k == 0 ? 30 : 0;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(b->active[0][0] == 2);
+        CHECK(b->party[1][b->active[1][0]].stages[0] == 0 && b->party[1][b->active[1][1]].stages[0] == -1);
+        CHECK(count_text(b, "'s Clear Body prevented HERO's Intimidate from working!", 2) == 1);
+        CHECK(count_text(b, "HERO's Intimidate cuts Foe FOE's Attack!", 3) == 1);
+    }
+    {   /* A foe already at -6 is passed over without a line. */
+        setup(b, 34, sp, 3);
+        b->party[0][2].ability = 0x16;
+        b->party[1][b->active[1][1]].stages[0] = -6;
+        C3GeneralCommand c[2] = {{1, 2, 0}, {0, 0, 2}};
+        for (unsigned i = 0; i < 2; ++i) for (unsigned k = 0; k < 4; ++k) b->party[1][i].pp[k] = k == 0 ? 30 : 0;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(b->party[1][b->active[1][1]].stages[0] == -6 && b->party[1][b->active[1][0]].stages[0] == -1);
+        CHECK(count_text(b, "Intimidate cuts", 3) == 0 && count_text(b, "Intimidate cuts", 2) == 1);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -308,7 +373,8 @@ int main(void)
         CHECK(b.party[1][b.active[1][1]].hp == 999 - 62);
     }
     check_replacement(&b);
+    check_abilities(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn and replacement ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement and abilities ok");
     return 0;
 }

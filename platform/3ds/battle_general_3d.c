@@ -326,6 +326,12 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
         uint32_t now_shown = count ? first + cursor : UINT32_MAX;
         /* fn_8022E6F0 opens the partner's window only after her cut-in. */
         int cutin = c3_battle_general_stage_cutin(stage);
+        /* Each message as it comes up, so a console run can be read against
+         * the engine's log (#107; also what #103 and #105 lack). */
+        if (trace && now_shown != shown && now_shown < b->event_count && b->events[now_shown].text[0]) {
+            fprintf(trace, "general_battle_text turn=%lu event=%lu text=\"%s\"\n", (unsigned long)b->turn, (unsigned long)now_shown, b->events[now_shown].text);
+            fflush(trace);
+        }
         if (now_shown != shown || ui.page != drawn_page || cutin != drawn_cutin) { shown = now_shown; dirty = 1; }
         if (dirty) {
             const C3GeneralEvent *at = shown < b->event_count ? &b->events[shown] : NULL;

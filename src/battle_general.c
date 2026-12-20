@@ -352,6 +352,7 @@ static int next_healthy(const C3GeneralBattle *b,unsigned side,unsigned slot)
     return -1;
 }
 static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsigned index);
+static void intimidate_at_start(C3GeneralBattle *b);
 int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t id,
     const void *party_bytes,uint32_t seed,char *e)
 {
@@ -390,6 +391,7 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     else say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s would like to battle!",info.title,info.trainer);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[1][a]!=NO_MON)announce_send(b,1,a,&b->party[1][b->active[1][a]]);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]!=NO_MON)announce_send(b,0,a,&b->party[0][b->active[0][a]]);
+    intimidate_at_start(b);
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
 
@@ -431,6 +433,7 @@ int c3_general_battle_begin_link(C3GeneralBattle *out,const C3BattleEncounterInf
     unsigned foe=1-viewer;
     for(unsigned a=0;a<b->active_count;++a)if(b->active[foe][a]!=NO_MON)announce_send(b,foe,a,&b->party[foe][b->active[foe][a]]);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[viewer][a]!=NO_MON)announce_send(b,viewer,a,&b->party[viewer][b->active[viewer][a]]);
+    intimidate_at_start(b);
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
 
@@ -519,6 +522,47 @@ static unsigned effectiveness(const C3BattlePack *p,unsigned type,const C3Genera
     }
     return 1;
 }
+/* Ability IDs (pokemonTokuseiData, the Gen-3 numbering fn_8022DCB8 and
+ * fn_802274F0 switch on). */
+enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34,AB_WHITE_SMOKE=0x49};
+/* fn_802274F0: a Levitate defender takes no Ground (type 4) move; the
+ * move misses with miss message 4 (lbl_80478D78[6]) instead of the type
+ * table's "doesn't affect". */
+static int levitates(const C3GeneralMon *d,unsigned type){return d->ability==AB_LEVITATE&&type==4;}
+/* Intimidate on each appearance: fn_8022DCB8 case 0x16 marks it with
+ * DoIkakuFlag (status 0x116, cleared on every send-out by fn_80206A04), and
+ * WS_IKAKU (fn_80214CB0 / fn_80214CFC) runs the drop on every Pokemon out
+ * that is not the user's ally. The drop itself is the sub-script at
+ * 0x8037960A, not decoded here; this follows Ruby/Sapphire's
+ * BattleScript_IntimidateActivates, which Colosseum's engine derives from:
+ * Clear Body, Hyper Cutter and White Smoke stop it with a message, a
+ * Pokemon already at -6 is passed over without one, Mist does not stop it.
+ * The caller runs it after the send-out lines. */
+static int intimidate(C3GeneralBattle *b,unsigned pos)
+{
+    C3GeneralMon *m=at(b,pos);
+    if(!m||!m->hp||m->ability!=AB_INTIMIDATE)return 1;
+    for(unsigned i=0;i<b->active_count;++i){unsigned d=(1u-pos/2u)*2u+i;C3GeneralMon *y=at(b,d);
+        if(!y||!y->hp)continue;
+        const char *guard=y->ability==AB_CLEAR_BODY?"Clear Body":y->ability==AB_HYPER_CUTTER?"Hyper Cutter":
+                          y->ability==AB_WHITE_SMOKE?"White Smoke":NULL;
+        if(guard){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevented %s's Intimidate from working!",who(b,d),guard,who(b,pos)))return 0;continue;}
+        if(y->stages[0]<=-6)continue;
+        --y->stages[0];
+        /* The stat event names the Pokemon whose stage fell (the view's
+         * stage tracking reads the actor). */
+        unsigned before=b->event_count;
+        if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's Intimidate cuts %s's Attack!",who(b,pos),who(b,d)))return 0;
+        if(b->event_count>before){b->events[before].stat=0;b->events[before].stat_delta=-1;}
+    }
+    return 1;
+}
+/* At the battle's start, after every send-out line: battler order as Ruby/
+ * Sapphire's ABILITYEFFECT_INTIMIDATE1 loop (hero left, foe left, hero
+ * right, foe right). say() never fails (a full log stops recording and the
+ * battle goes on), so nothing is lost by ignoring the result here. */
+static void intimidate_at_start(C3GeneralBattle *b)
+{static const uint8_t order[4]={0,2,1,3};for(unsigned i=0;i<4;++i)if(order[i]%2u<b->active_count)(void)intimidate(b,order[i]);}
 static const char *const stat_names[7]={"Attack","Defense","Sp. Atk","Sp. Def","Speed","accuracy","evasiveness"};
 static int change_stage(C3GeneralBattle *b,unsigned pos,unsigned stage,int delta)
 {
@@ -950,6 +994,12 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             case E_TICKLE:if(!change_stage(b,d,0,-1)||!change_stage(b,d,1,-1))return 0;break;
             default:if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But nothing happened!"))return 0;
             }
+            continue;
+        }
+        /* Levitate (fn_802274F0: after accuracy, before the type table; not for Struggle or
+         * Shadow Rush): a damaging Ground move misses, Fissure included. */
+        if(id!=STRUGGLE&&id!=SHADOW_RUSH&&levitates(y,mv[2])){
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s makes Ground moves miss with Levitate!",who(b,d)))return 0;
             continue;
         }
         /* Fixed and special damage. */
@@ -1642,7 +1692,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
         int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s,NULL):next_healthy(b,s,a);
         if(n==-2)return 0;
         b->active[s][a]=n<0?NO_MON:(uint8_t)n;
-        if(n>=0){announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);dark_check_appear(b,s*2+a);}
+        if(n>=0){announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);dark_check_appear(b,s*2+a);intimidate(b,s*2+a);}
     }
     b->replace_pending=0;mark_faced(b);return 1;
 }
@@ -1835,7 +1885,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
             C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;}
             b->active[pos/2][pos%2]=cmd[pos].slot;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
-            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);
+            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);intimidate(b,pos);
         }else if(cmd[pos].kind==2){if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}
         else if(cmd[pos].kind==3){if(!call_pokemon(b,p,pos))goto failed;}
         else if(cmd[pos].kind==4){if(!use_bag_item(b,pos,cmd[pos]))goto failed;}
