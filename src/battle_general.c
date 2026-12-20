@@ -455,8 +455,28 @@ enum {
     E_TICKLE=205,E_OVERHEAT=204,E_SUPERPOWER=182,
     /* Two-turn moves (#102) and the effects that reach a hidden Pokemon. */
     E_RAZOR_WIND=39,E_SKY_ATTACK=75,E_SKULL_BASH=145,E_SOLARBEAM=151,E_SEMI_INVULNERABLE=155,
-    E_LOCK_ON=94,E_TWISTER=146,E_EARTHQUAKE=147,E_GUST=149,E_THUNDER=152,E_SKY_UPPERCUT=207
+    E_LOCK_ON=94,E_TWISTER=146,E_EARTHQUAKE=147,E_GUST=149,E_THUNDER=152,E_SKY_UPPERCUT=207,
+    /* Weather (#102). */
+    E_SANDSTORM=115,E_RAIN_DANCE=136,E_SUNNY_DAY=137,E_HAIL=164,E_WEATHER_BALL=203
 };
+/* fightFloorGetNowTenkouDataId's weather codes. */
+enum{W_NONE=0,W_SUN=1,W_RAIN=2,W_SAND=3,W_HAIL=4};
+/* Weather abilities (pokemonTokuseiData IDs). */
+enum{AB_DRIZZLE=0x02,AB_SAND_VEIL=0x08,AB_CLOUD_NINE=0x0D,AB_SWIFT_SWIM=0x21,AB_CHLOROPHYLL=0x22,
+     AB_RAIN_DISH=0x2C,AB_SAND_STREAM=0x2D,AB_DROUGHT=0x46,AB_AIR_LOCK=0x4D};
+/* fightFloorGetNowTenkouDataId(floor, check): floor states 0x4F-0x51 (an
+ * ability's weather) and 0x52-0x55 (a move's) give sun, rain, sand, hail;
+ * with check set, a Cloud Nine (13) or Air Lock (0x4D) Pokemon out makes it
+ * none. Damage, accuracy, speed, Solar Beam and Weather Ball check; the end
+ * of turn's countdown does not. */
+static unsigned weather_now(const C3GeneralBattle *b,int check)
+{
+    if(check)for(unsigned pos=0;pos<4;++pos){const C3GeneralMon *m=cat(b,pos);
+        if(m&&m->hp&&(m->ability==AB_CLOUD_NINE||m->ability==AB_AIR_LOCK))return W_NONE;}
+    return b->weather<=W_HAIL?b->weather:W_NONE;
+}
+#define MOVE_SOLARBEAM 76u
+#define MOVE_WEATHER_BALL 311u
 #define MOVE_FLY 19u
 #define MOVE_SURF 57u
 #define MOVE_DIG 91u
@@ -512,7 +532,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_ALL_STATS_UP_HIT:case E_SOFTBOILED:case E_WILL_O_WISP:case E_FACADE:case E_DOUBLE_EDGE:
     case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_BULK_UP:case E_CALM_MIND:
     case E_DRAGON_DANCE:case E_COSMIC_POWER:case E_TICKLE:case E_OVERHEAT:case E_SUPERPOWER:
-    case E_RAZOR_WIND:case E_SKY_ATTACK:case E_SKULL_BASH:case E_SOLARBEAM:case E_SEMI_INVULNERABLE:return 1;
+    case E_RAZOR_WIND:case E_SKY_ATTACK:case E_SKULL_BASH:case E_SOLARBEAM:case E_SEMI_INVULNERABLE:
+    case E_SANDSTORM:case E_RAIN_DANCE:case E_SUNNY_DAY:case E_HAIL:case E_WEATHER_BALL:case E_THUNDER:return 1;
     default:return 0;
     }
 }
@@ -528,11 +549,14 @@ static unsigned staged(unsigned v,int s)
 /* fightOutPokemonGetNowNimbleness (fight_out_pokemon.c:455): Speed, the
  * stage multiplier, Macho Brace >>1, paralysis >>2, and Quick Claw wins
  * outright (0xFFFFFFFF) when the turn's shared roll is under buff*0xFFFF/100.
- * Swift Swim / Chlorophyll (no weather here) and the badge bonus (floor
- * 0x1D, unused by story fights) do not apply. */
+ * Swift Swim (0x21) in rain and Chlorophyll (0x22) in sun double Speed
+ * before the stage. The badge bonus (floor 0x1D, unused by story fights)
+ * does not apply. */
 static uint32_t speed_of(const C3GeneralBattle *b,const C3GeneralMon *m)
 {
-    uint32_t v=staged(m->stats[5],m->stages[4]);
+    unsigned w=weather_now(b,1),base=m->stats[5];
+    if((m->ability==AB_SWIFT_SWIM&&w==W_RAIN)||(m->ability==AB_CHLOROPHYLL&&w==W_SUN))base<<=1;
+    uint32_t v=staged(base,m->stages[4]);
     if(m->held_item==ITEM_MACHO_BRACE)v>>=1;
     if(m->status==C3_GB_PARALYSIS)v>>=2;
     if(m->held_item==ITEM_QUICK_CLAW&&(int32_t)b->quick_claw_roll<(int32_t)(QUICK_CLAW_BUFF*0xFFFFu)/100)v=0xFFFFFFFFu;
@@ -591,8 +615,36 @@ static int intimidate(C3GeneralBattle *b,unsigned pos)
  * Sapphire's ABILITYEFFECT_INTIMIDATE1 loop (hero left, foe left, hero
  * right, foe right). say() never fails (a full log stops recording and the
  * battle goes on), so nothing is lost by ignoring the result here. */
+/* Weather (#102). Rain Dance, Sunny Day, Sandstorm and Hail write the
+ * floor's counted state (WS_WEATHER_CHANGE: 0x55 for a sandstorm, message
+ * 0x40 "But it failed!" when it cannot be written) for 5 turns. As in Ruby /
+ * Sapphire the move fails while the same weather is up and otherwise
+ * replaces any other. Texts follow Ruby / Sapphire. */
+static const char *const weather_start[5]={"","The sunlight got bright!","It started to rain!","A sandstorm brewed!","It started to hail!"};
+static int set_weather(C3GeneralBattle *b,unsigned a,unsigned w)
+{
+    if(b->weather==w)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+    b->weather=(uint8_t)w;b->weather_turns=5;b->weather_permanent=0;
+    return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s",weather_start[w]);
+}
+/* fn_8022E410 on a Pokemon's appearance: Drizzle (2) writes floor state
+ * 0x50, Sand Stream (0x2D) 0x51, Drought (0x46) 0x4F, each only when it
+ * can be written (not already up), and those states outrank a move's
+ * weather. */
+static void weather_ability(C3GeneralBattle *b,unsigned pos)
+{
+    C3GeneralMon *m=at(b,pos);
+    if(!m||!m->hp)return;
+    unsigned w=m->ability==AB_DRIZZLE?W_RAIN:m->ability==AB_SAND_STREAM?W_SAND:m->ability==AB_DROUGHT?W_SUN:W_NONE;
+    if(!w||(b->weather==w&&b->weather_permanent))return;
+    b->weather=(uint8_t)w;b->weather_turns=0;b->weather_permanent=1;
+    (void)say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,w==W_RAIN?"%s's Drizzle made it rain!":
+              w==W_SAND?"%s's Sand Stream whipped up a sandstorm!":"%s's Drought intensified the sun's rays!",who(b,pos));
+}
+/* A Pokemon's appearance abilities: weather, then Intimidate. */
+static int on_entry(C3GeneralBattle *b,unsigned pos){weather_ability(b,pos);return intimidate(b,pos);}
 static void intimidate_at_start(C3GeneralBattle *b)
-{static const uint8_t order[4]={0,2,1,3};for(unsigned i=0;i<4;++i)if(order[i]%2u<b->active_count)(void)intimidate(b,order[i]);}
+{static const uint8_t order[4]={0,2,1,3};for(unsigned i=0;i<4;++i)if(order[i]%2u<b->active_count)(void)on_entry(b,order[i]);}
 static const char *const stat_names[7]={"Attack","Defense","Sp. Atk","Sp. Def","Speed","accuracy","evasiveness"};
 static int change_stage(C3GeneralBattle *b,unsigned pos,unsigned stage,int delta)
 {
@@ -688,7 +740,12 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
                   unsigned power,uint32_t *out,int *critical,unsigned *num,unsigned *den)
 {
     C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r;
-    unsigned type=mv[2],special=type>=10;
+    unsigned w=weather_now(b,1);
+    /* Weather Ball: Water in rain, Rock in a sandstorm, Fire in sun, Ice in
+     * hail (fn_80234A0C's type table) and double power in any weather. */
+    unsigned type=mv[2];
+    if(id==MOVE_WEATHER_BALL&&w){static const uint8_t ball[5]={0,10,11,5,15};type=ball[w];power*=2u;}
+    unsigned special=type>=10;
     /* fn_802274F0 skips STAB, Levitate, type effectiveness and Wonder Guard
      * for Struggle and Shadow Rush: neutral, no effectiveness message. */
     int typeless=id==STRUGGLE||id==SHADOW_RUSH;
@@ -714,6 +771,13 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     int doubles=b->active_count==2;
     if(!*critical&&b->screens[side][special]&&a/2!=d/2)v=doubles&&defenders>=2?v/3u*2u:v/2u;
     if(doubles&&mv[3]==4&&defenders>=2)v/=2u;
+    /* fn_80232110 (special side, where Fire and Water fall): rain halves
+     * Fire and makes Water x1.5; Solar Beam (move 0x4C) is halved whenever
+     * tenkouDataBiosGetSolarFlag is 0 (rain, sandstorm, hail); sun makes
+     * Fire x1.5 and halves Water. */
+    if(w==W_RAIN){if(type==10)v/=2u;else if(type==11)v=v*15u/10u;}
+    if(id==MOVE_SOLARBEAM&&(w==W_RAIN||w==W_SAND||w==W_HAIL))v/=2u;
+    if(w==W_SUN){if(type==10)v=v*15u/10u;else if(type==11)v/=2u;}
     if(!v)v=1;
     v+=2u;
     if(*critical)v*=2u;
@@ -979,8 +1043,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     int is_stat=stat_effect(effect,&s,&delta,&self,&hit_stat);
     /* The charge turn: the move's PP is spent now, the attack comes next
      * turn. Skull Bash raises Defense; Fly, Dig, Dive and Bounce hide the
-     * Pokemon (fn_80216874). Solar Beam always charges: there is no sun. */
-    if(two_turn(effect)&&!charged&&c.slot<4){
+     * Pokemon (fn_80216874). Solar Beam (effect 0x97) fires at once in sun
+     * (fn_802128D0: the weather 1 test before fn_8022B2CC picks its target). */
+    if(two_turn(effect)&&!charged&&c.slot<4&&!(effect==E_SOLARBEAM&&weather_now(b,1)==W_SUN)){
         int ok;const char *n=who(b,a);
         x->charge=(uint8_t)(c.slot+1u);x->charge_target=c.target;x->vanish=(uint8_t)vanish_of(id);
         switch(effect){
@@ -1005,9 +1070,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_REFLECT:case E_LIGHT_SCREEN:{unsigned k=effect==E_LIGHT_SCREEN;
             if(b->screens[a/2][k])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             b->screens[a/2][k]=5;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s raised its team's %s!",who(b,a),k?"Sp. Def":"Defense");}
-        case E_RESTORE_HP:case E_SOFTBOILED:case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:
+        case E_RESTORE_HP:case E_SOFTBOILED:case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:{
             if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's HP is full!",who(b,a));
-            heal(b,a,x->max_hp/2u);return 1;
+            /* Morning Sun, Synthesis, Moonlight: half in clear weather, 2/3
+             * in sun, a quarter in other weather (Ruby / Sapphire's
+             * recoverbasedonsunlight; Colosseum's sub-script is not decoded). */
+            unsigned amount=x->max_hp/2u,w=weather_now(b,1);
+            if((effect==E_MORNING_SUN||effect==E_SYNTHESIS||effect==E_MOONLIGHT)&&w)amount=w==W_SUN?x->max_hp*20u/30u:x->max_hp/4u;
+            heal(b,a,amount?amount:1u);return 1;}
+        case E_RAIN_DANCE:case E_SUNNY_DAY:case E_SANDSTORM:case E_HAIL:
+            return set_weather(b,a,effect==E_SUNNY_DAY?W_SUN:effect==E_RAIN_DANCE?W_RAIN:effect==E_SANDSTORM?W_SAND:W_HAIL);
         case E_REST:if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->status=C3_GB_SLEEP;x->status_turns=3;heal(b,a,x->max_hp);
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s slept and became healthy!",who(b,a));
@@ -1031,11 +1103,17 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
         if(y->vanish&&!reaches(y->vanish,id,effect)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
-        /* Accuracy: Gen-3 stage table over accuracy minus evasion. */
-        if(mv[4]&&effect!=E_ALWAYS_HIT){
+        /* Accuracy: Gen-3 stage table over accuracy minus evasion. Weather
+         * (WS_HITCHECK's helpers): Thunder never misses in rain
+         * (fn_80229B70) and has 50 accuracy in sun; Sand Veil (8) takes
+         * the chance to 80% in a sandstorm. */
+        unsigned hw=weather_now(b,1);
+        if(mv[4]&&effect!=E_ALWAYS_HIT&&!(effect==E_THUNDER&&hw==W_RAIN)){
             static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
             int st=x->stages[5]-y->stages[6];st=st<-6?-6:st>6?6:st;
-            unsigned chance=mv[4]*num[st+6]/100u;
+            unsigned base=effect==E_THUNDER&&hw==W_SUN?50u:mv[4];
+            unsigned chance=base*num[st+6]/100u;
+            if(hw==W_SAND&&y->ability==AB_SAND_VEIL)chance=chance*80u/100u;
             if(effect==E_OHKO)chance=x->level<y->level?0:30u+x->level-y->level;
             if(!roll(b,100,&r))return 0;
             if(r>=chance){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
@@ -1103,7 +1181,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         int secondary=0;
         switch(effect){case E_POISON_HIT:case E_BURN_HIT:case E_FREEZE_HIT:case E_PARALYZE_HIT:case E_FLINCH_HIT:
             case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
-            case E_SKY_ATTACK:secondary=1;break;   /* Sky Attack: a 30% flinch */
+            case E_SKY_ATTACK:case E_THUNDER:secondary=1;break;   /* Sky Attack: a 30% flinch; Thunder: 30% paralysis */
             case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
         if(secondary&&(y->hp||(is_stat&&self))){
@@ -1115,7 +1193,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 case E_POISON_FANG:if(!inflict(b,d,C3_GB_TOXIC))return 0;break;
                 case E_BURN_HIT:case E_BLAZE_KICK:if(!inflict(b,d,C3_GB_BURN))return 0;break;
                 case E_FREEZE_HIT:if(!inflict(b,d,C3_GB_FREEZE))return 0;break;
-                case E_PARALYZE_HIT:case E_SEMI_INVULNERABLE:if(!inflict(b,d,C3_GB_PARALYSIS))return 0;break;
+                case E_PARALYZE_HIT:case E_SEMI_INVULNERABLE:case E_THUNDER:if(!inflict(b,d,C3_GB_PARALYSIS))return 0;break;
                 case E_FLINCH_HIT:case E_SKY_ATTACK:if(!acted[d])y->flinch=1;break;
                 case E_CONFUSE_HIT:if(!y->confusion){if(!roll(b,4,&r))return 0;y->confusion=(uint8_t)(2+r);
                     if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}break;
@@ -1748,6 +1826,9 @@ static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b)
 static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_t choice[2])
 {
     award_fainted(p,b);
+    /* Side order is the same on both consoles of a link battle (sides are
+     * absolute there; c3_general_battle_mirror only flips the view), so the
+     * last weather ability sent in wins identically on both. */
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){
         uint8_t i=b->active[s][a];
         if(i!=NO_MON&&b->party[s][i].hp)continue;
@@ -1755,7 +1836,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
         int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s,NULL):next_healthy(b,s,a);
         if(n==-2)return 0;
         b->active[s][a]=n<0?NO_MON:(uint8_t)n;
-        if(n>=0){announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);dark_check_appear(b,s*2+a);intimidate(b,s*2+a);}
+        if(n>=0){announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);dark_check_appear(b,s*2+a);on_entry(b,s*2+a);}
     }
     b->replace_pending=0;mark_faced(b);return 1;
 }
@@ -1810,8 +1891,37 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p)
     for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);if(m){m->flinch=0;m->protect=0;}}
     uint8_t ary[4];
     if(!order_actors(b,p,NULL,0,ary))return 0;
+    /* fn_802317E4's weather block, after the side counters: rain, then
+     * sandstorm, sun, hail (only one is ever up). A move's weather counts
+     * up to its 5 turns and ends with a message; an ability's goes on. A
+     * sandstorm or hail that goes on hurts each Pokemon out in speed order
+     * by max HP/16 (Ruby / Sapphire's weatherdamage: not Rock, Ground or
+     * Steel in a sandstorm, not Ice in hail, not a Pokemon underground or
+     * underwater, not while Cloud Nine / Air Lock is out). */
+    if(b->weather&&b->weather<=W_HAIL){
+        static const char *const goes_on[5]={"","The sunlight is strong.","Rain continues to fall.","The sandstorm rages.","Hail continues to fall."};
+        static const char *const stops[5]={"","The sunlight faded.","The rain stopped.","The sandstorm subsided.","The hail stopped."};
+        unsigned w=b->weather;
+        int ends=!b->weather_permanent&&(!b->weather_turns||!--b->weather_turns);
+        if(!say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s",ends?stops[w]:goes_on[w]))return 0;
+        if(ends){b->weather=0;b->weather_turns=0;}
+        else if((w==W_SAND||w==W_HAIL)&&weather_now(b,1))for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
+            if(!m||!m->hp||m->vanish==2||m->vanish==3)continue;
+            int immune=0;for(unsigned i=0;i<2;++i){unsigned t=m->types[i];
+                immune|=w==W_SAND?(t==4||t==5||t==8):t==15;}
+            if(immune)continue;
+            if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,w==W_SAND?"%s is buffeted by the sandstorm!":"%s is pelted by HAIL!",who(b,pos))||
+               !hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u,0))return 0;
+        }
+    }
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
         if(!m||!m->hp)continue;
+        /* fn_80230568 -> fn_8022DF08: Rain Dish (0x2C) restores max HP/16
+         * in rain, before the status damage. */
+        if(m->ability==AB_RAIN_DISH&&weather_now(b,1)==W_RAIN&&m->hp<m->max_hp){
+            unsigned v=m->hp+(m->max_hp/16u?m->max_hp/16u:1u);m->hp=(uint16_t)(v>m->max_hp?m->max_hp:v);
+            if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's Rain Dish restored its HP a little!",who(b,pos))||
+               !say(b,C3_GB_EVENT_HP,pos,pos,0,"%s",""))return 0;}
         if(m->status==C3_GB_POISON||m->status==C3_GB_BURN){
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by its %s!",who(b,pos),m->status==C3_GB_BURN?"burn":"poison")||
                !hurt(b,pos,m->max_hp/8u,0))return 0;}
@@ -1951,7 +2061,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
             C3GeneralMon *old=at(b,pos);if(old){memset(old->stages,0,sizeof old->stages);old->confusion=0;old->charge=0;old->vanish=0;}
             b->active[pos/2][pos%2]=cmd[pos].slot;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
-            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);intimidate(b,pos);
+            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);
         }else if(cmd[pos].kind==2){if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}
         else if(cmd[pos].kind==3){if(!call_pokemon(b,p,pos))goto failed;}
         else if(cmd[pos].kind==4){if(!use_bag_item(b,pos,cmd[pos]))goto failed;}
@@ -2020,7 +2130,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
     n=0;put32(buf,b->turn);put32(buf+4,(uint32_t)b->outcome);put32(buf+8,b->rng.seed);
     put32(buf+12,(uint32_t)(b->rng.draws>>32));put32(buf+16,(uint32_t)b->rng.draws);
     buf[20]=b->active_count;buf[21]=b->party_count[0];buf[22]=b->party_count[1];
-    memcpy(buf+23,b->active,4);memcpy(buf+27,b->screens,4);n=31;MIX(n);
+    memcpy(buf+23,b->active,4);memcpy(buf+27,b->screens,4);
+    buf[31]=b->weather;buf[32]=b->weather_turns;buf[33]=b->weather_permanent;n=34;MIX(n);
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<b->party_count[s]&&i<C3_GB_PARTY;++i){
         const C3GeneralMon *m=&b->party[s][i];
         put16(buf,m->species);put16(buf+2,m->hp);put16(buf+4,m->max_hp);

@@ -17,6 +17,7 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
 static char error[256];
+#define C3_FIXTURE_MOVES 312 /* Weather Ball (311) */
 #include "battle_pack_fixture.h"
 
 static C3BattlePack pack;
@@ -356,6 +357,253 @@ static void check_two_turn(C3GeneralBattle *b)
     move_row(16, 0, 0, 1); move_row(19, 0, 0, 1); move_row(76, 0, 0, 1); move_row(91, 0, 0, 1); move_row(130, 0, 0, 1);
 }
 
+/* #102: weather. fn_80232110 (rain / sun on Water and Fire, Solar Beam
+ * halved), fn_802128D0 (Solar Beam in sun), fn_80229B70 (Thunder in rain),
+ * fightOutPokemonGetNowNimbleness (Swift Swim), fn_802317E4 (the end-of-turn
+ * countdown and sandstorm / hail damage), fn_8022E410 (Drizzle),
+ * fn_8022DF08 (Rain Dish) and fightFloorGetNowTenkouDataId (Cloud Nine). */
+static void typed_row(unsigned id, unsigned effect, unsigned power, unsigned type, unsigned range, unsigned accuracy)
+{
+    effect_row(id, effect, power);
+    uint8_t *m = pack.bytes + 128 + id * 56;
+    m[2] = (uint8_t)type; m[3] = (uint8_t)range; m[4] = (uint8_t)accuracy;
+}
+/* The hero lead hits the lone foe at position 2 with `move`; HP it took. */
+static unsigned lone_hit(C3GeneralBattle *b, uint32_t seed, uint16_t move, unsigned weather)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2);
+    b->weather = (uint8_t)weather; b->weather_turns = 5;
+    b->party[0][b->active[0][0]].moves[0] = move;
+    b->party[1][b->active[1][1]].hp = 0;
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    foes_use(b, 1);
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    return hp_lost(b, 2);
+}
+/* Solar Beam in rain: it still charges, then hits halved; the hit's HP. */
+static unsigned lone_solar(C3GeneralBattle *b, uint32_t seed)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2);
+    b->weather = 2; b->weather_turns = 5;
+    b->party[0][b->active[0][0]].moves[0] = 76;
+    b->party[1][b->active[1][1]].hp = 0;
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    foes_use(b, 1);
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    CHECK(count_text(b, "HERO took in sunlight!", 0) == 1 && hp_lost(b, 2) == 0);
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    return hp_lost(b, 2);
+}
+static void check_weather(C3GeneralBattle *b)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    uint8_t *hero_ability = pack.bytes + 128 + MOVES * 56 + 1 * 284 + 0x32;
+    typed_row(150, 136, 0, 11, 5, 0);   /* RAIN DANCE (stand-in id) */
+    typed_row(151, 115, 0, 5, 5, 0);    /* SANDSTORM (stand-in id) */
+    typed_row(5, 0, 40, 11, 0, 100);    /* a Water hit */
+    typed_row(6, 0, 40, 10, 0, 100);    /* a Fire hit */
+    typed_row(76, 151, 40, 12, 0, 100); /* SOLARBEAM */
+    typed_row(87, 152, 40, 13, 0, 1);   /* THUNDER at accuracy 1 */
+    typed_row(152, 132, 0, 0, 5, 0);    /* MORNING SUN (stand-in id) */
+    {   /* Rain Dance: rain for 5 turns (4 "continues", then it stops); a second one fails. */
+        setup(b, 61, sp, 2);
+        b->party[0][b->active[0][0]].moves[0] = 150;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "It started to rain!", 0) == 1 && count_text(b, "Rain continues to fall.", -1) == 1);
+        CHECK(b->weather == 2 && b->weather_turns == 4 && !b->weather_permanent);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But it failed!", 0) == 1 && b->weather_turns == 3);
+        C3GeneralCommand t[2] = {{0, 1, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, t, error) && b->weather == 2);
+        CHECK(c3_general_battle_turn(b, &pack, t, error) && b->weather == 2 && b->weather_turns == 1);
+        CHECK(c3_general_battle_turn(b, &pack, t, error));
+        CHECK(count_text(b, "The rain stopped.", -1) == 1 && count_text(b, "continues", -1) == 0 && b->weather == 0);
+    }
+    {   /* Damage: base 100*40*22/100/50 = 17, no STAB. Rain: Water 17*1.5 = 25 +2 = 27
+         * (22..27), Fire 8 +2 = 10, x2 (the fixture's Fire vs Normal) 17..20; clear Water 19 (16..19);
+         * sun: Water 10 (8..10), Fire 27 x2 = 54 (45..54).
+         * Solar Beam (charged) in rain: 8 +2 = 10. */
+        unsigned lo[6], hi[6];
+        for (unsigned k = 0; k < 6; ++k) { lo[k] = 999; hi[k] = 0; }
+        for (uint32_t seed = 62; seed < 82; ++seed) {
+            unsigned v[6] = {lone_hit(b, seed, 5, 2), lone_hit(b, seed, 6, 2), lone_hit(b, seed, 5, 0),
+                             lone_hit(b, seed, 5, 1), lone_hit(b, seed, 6, 1), lone_solar(b, seed)};
+            for (unsigned k = 0; k < 6; ++k) { if (v[k] < lo[k]) lo[k] = v[k]; if (v[k] > hi[k]) hi[k] = v[k]; }
+        }
+        printf("battle-turn-rules: weather water/rain %u..%u fire/rain %u..%u water %u..%u water/sun %u..%u fire/sun %u..%u solar/rain %u..%u\n",
+               lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[3], hi[3], lo[4], hi[4], lo[5], hi[5]);
+        CHECK(lo[0] >= 22 && hi[0] <= 27 && lo[1] >= 17 && hi[1] <= 20 && lo[2] >= 16 && hi[2] <= 19);
+        CHECK(lo[3] >= 8 && hi[3] <= 10 && lo[4] >= 45 && hi[4] <= 54 && lo[5] >= 8 && hi[5] <= 10);
+    }
+    {   /* Sun: Solar Beam fires the same turn. */
+        CHECK(lone_hit(b, 83, 76, 1) > 0);
+        CHECK(count_text(b, "took in sunlight", -1) == 0 && !b->party[0][b->active[0][0]].charge);
+    }
+    {   /* Cloud Nine on the field: no rain boost (16..19). */
+        for (uint32_t seed = 84; seed < 94; ++seed) {
+            setup(b, seed, sp, 2);
+            b->weather = 2; b->weather_turns = 5;
+            b->party[0][b->active[0][0]].moves[0] = 5;
+            b->party[0][b->active[0][1]].ability = 0x0D;
+            b->party[1][b->active[1][1]].hp = 0;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            foes_use(b, 1);
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(hp_lost(b, 2) >= 16 && hp_lost(b, 2) <= 19);
+        }
+    }
+    {   /* Thunder at accuracy 1 never misses in rain, and its paralysis
+         * (secondary chance 0 = always) lands. */
+        for (uint32_t seed = 95; seed < 105; ++seed) {
+            CHECK(lone_hit(b, seed, 87, 2) > 0);
+            CHECK(b->party[1][b->active[1][0]].status == C3_GB_PARALYSIS);
+        }
+        unsigned missed = 0;
+        for (uint32_t seed = 95; seed < 105; ++seed) missed += lone_hit(b, seed, 87, 0) == 0;
+        CHECK(missed >= 8);
+    }
+    {   /* Sandstorm: Rock is spared, the others lose 999/16 = 62 after the
+         * "rages" line; the move itself starts it for 5 turns. */
+        setup(b, 106, sp, 2);
+        b->party[0][b->active[0][0]].moves[0] = 151;
+        b->party[1][b->active[1][1]].types[0] = b->party[1][b->active[1][1]].types[1] = 5;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "A sandstorm brewed!", 0) == 1 && count_text(b, "The sandstorm rages.", -1) == 1);
+        CHECK(count_text(b, "is buffeted by the sandstorm!", -1) == 3 && count_text(b, "buffeted", 3) == 0);
+        unsigned buffet = 0;
+        for (uint32_t i = 0; i < b->event_count; ++i)
+            if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].damage == 62) ++buffet;
+        CHECK(buffet == 3);
+    }
+    {   /* Hail spares Ice. */
+        setup(b, 107, sp, 2);
+        b->weather = 4; b->weather_turns = 5;
+        b->party[1][b->active[1][0]].types[0] = 15;
+        turn_all(b, 1, 2);
+        CHECK(count_text(b, "Hail continues to fall.", -1) == 1 && count_text(b, "is pelted by HAIL!", -1) == 3 && count_text(b, "pelted", 2) == 0);
+    }
+    {   /* Swift Swim doubles Speed in rain: 30 -> 60 passes 40 and 50. */
+        const unsigned s2[4] = {30, 1, 40, 50};
+        setup(b, 108, s2, 2);
+        b->party[0][b->active[0][0]].ability = 0x21;
+        turn_all(b, 1, 2);
+        uint8_t o[4];
+        CHECK(order_of(b, o) == 4 && o[0] == 3);
+        setup(b, 108, s2, 2);
+        b->party[0][b->active[0][0]].ability = 0x21; b->weather = 2; b->weather_turns = 5;
+        turn_all(b, 1, 2);
+        CHECK(order_of(b, o) == 4 && o[0] == 0);
+    }
+    {   /* Drizzle at the start: permanent rain that never stops. */
+        *hero_ability = 0x02;
+        setup(b, 109, sp, 2);
+        *hero_ability = 0;
+        /* Both leads have it; the second finds the rain already up and stays quiet. */
+        CHECK(b->weather == 2 && b->weather_permanent && count_text(b, "HERO's Drizzle made it rain!", -1) == 1);
+        for (unsigned t = 0; t < 7; ++t) { turn_all(b, 1, 2); CHECK(count_text(b, "Rain continues to fall.", -1) == 1); }
+        CHECK(b->weather == 2);
+    }
+    {   /* Rain Dish restores 999/16 = 62 in rain before the turn's poison. */
+        setup(b, 110, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->ability = 0x2C; h->hp = 500; h->status = C3_GB_POISON;
+        b->weather = 2; b->weather_turns = 5;
+        turn_all(b, 1, 2);
+        int dish = -1, poison = -1;
+        for (uint32_t i = 0; i < b->event_count; ++i) {
+            if (strstr(b->events[i].text, "HERO's Rain Dish restored its HP a little!") && dish < 0) dish = (int)i;
+            if (strstr(b->events[i].text, "hurt by its poison") && b->events[i].actor == 0 && poison < 0) poison = (int)i;
+        }
+        CHECK(dish >= 0 && poison > dish);
+        CHECK(h->hp <= 500 + 62 - 124 && h->hp >= 500 + 62 - 124 - 12);
+    }
+    {   /* Morning Sun: 2/3 in sun (666), a quarter in rain (249). */
+        setup(b, 111, sp, 2);
+        C3GeneralMon *h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 152; h->hp = 1; b->weather = 1; b->weather_turns = 5;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 2}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(h->hp >= 667 - 12 && h->hp <= 667);
+        setup(b, 111, sp, 2);
+        h = &b->party[0][b->active[0][0]];
+        h->moves[0] = 152; h->hp = 1; b->weather = 2; b->weather_turns = 5;
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(h->hp >= 250 - 12 && h->hp <= 250);
+    }
+    {   /* Weather Ball: Normal 50 in clear weather (22 +2, STAB 36: 30..36), Water at
+         * 100 in rain (44 x1.5 = 66 +2 = 68: 57..68), Normal again under Cloud Nine. */
+        typed_row(311, 203, 50, 0, 0, 100);
+        unsigned lo[3] = {999, 999, 999}, hi[3] = {0, 0, 0};
+        for (uint32_t seed = 113; seed < 123; ++seed) for (unsigned k = 0; k < 3; ++k) {
+            setup(b, seed, sp, 2);
+            b->weather = k ? 2 : 0; b->weather_turns = 5;
+            b->party[0][b->active[0][0]].moves[0] = 311;
+            if (k == 2) b->party[0][b->active[0][1]].ability = 0x0D;
+            b->party[1][b->active[1][1]].hp = 0;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            foes_use(b, 1);
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            unsigned v = hp_lost(b, 2); if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v;
+        }
+        CHECK(lo[0] >= 30 && hi[0] <= 36 && lo[1] >= 57 && hi[1] <= 68 && lo[2] >= 30 && hi[2] <= 36);
+        move_row(311, 0, 0, 1);
+    }
+    {   /* Chlorophyll doubles Speed in sun, not in rain. */
+        const unsigned s2[4] = {30, 1, 40, 50};
+        uint8_t o[4];
+        setup(b, 124, s2, 2);
+        b->party[0][b->active[0][0]].ability = 0x22; b->weather = 1; b->weather_turns = 5;
+        turn_all(b, 1, 2);
+        CHECK(order_of(b, o) == 4 && o[0] == 0);
+        setup(b, 124, s2, 2);
+        b->party[0][b->active[0][0]].ability = 0x22; b->weather = 2; b->weather_turns = 5;
+        turn_all(b, 1, 2);
+        CHECK(order_of(b, o) == 4 && o[0] == 3);
+    }
+    {   /* Sand Veil: a 100-accuracy hit misses some of the time in a sandstorm, never without it. */
+        unsigned veiled = 0, plain = 0;
+        for (uint32_t seed = 125; seed < 165; ++seed) for (unsigned k = 0; k < 2; ++k) {
+            setup(b, seed, sp, 2);
+            b->weather = 3; b->weather_turns = 5;
+            b->party[0][b->active[0][0]].moves[0] = 5;
+            if (k) b->party[1][b->active[1][0]].ability = 0x08;
+            b->party[1][b->active[1][1]].hp = 0;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            foes_use(b, 1);
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            unsigned m = count_text(b, "HERO's attack missed!", 2);
+            if (k) veiled += m; else plain += m;
+        }
+        CHECK(plain == 0 && veiled >= 2 && veiled <= 20);
+    }
+    {   /* Another weather replaces the current one with a fresh 5 turns. */
+        setup(b, 166, sp, 2);
+        b->weather = 2; b->weather_turns = 2;
+        b->party[0][b->active[0][0]].moves[0] = 151;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        foes_use(b, 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "A sandstorm brewed!", 0) == 1 && b->weather == 3 && b->weather_turns == 4);
+        CHECK(count_text(b, "rain", -1) == 0);
+    }
+    {   /* The weather is part of the battle's hash. */
+        setup(b, 112, sp, 2);
+        uint32_t h = c3_general_battle_hash(b);
+        b->weather = 2; CHECK(c3_general_battle_hash(b) != h);
+        b->weather = 0; CHECK(c3_general_battle_hash(b) == h);
+    }
+    move_row(5, 0, 0, 1); move_row(6, 0, 0, 1); move_row(76, 0, 0, 1); move_row(87, 0, 0, 1);
+    move_row(150, 0, 0, 1); move_row(151, 0, 0, 1); move_row(152, 0, 0, 1);
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -484,7 +732,8 @@ int main(void)
     check_replacement(&b);
     check_abilities(&b);
     check_two_turn(&b);
+    check_weather(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities and two-turn moves ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves and weather ok");
     return 0;
 }

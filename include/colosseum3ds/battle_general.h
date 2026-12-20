@@ -206,6 +206,11 @@ typedef struct C3GeneralBattle {
     uint8_t active_count, party_count[2];
     uint8_t active[2][2];          /* party index per position, 255 = empty */
     uint8_t screens[2][2];         /* Reflect, Light Screen turns per side */
+    /* Weather (#102; fightFloorGetNowTenkouDataId): 0 none, 1 sun, 2 rain,
+     * 3 sandstorm, 4 hail. weather_turns counts down from 5 for a move's
+     * weather; weather_permanent marks an ability's (Drizzle, Sand Stream,
+     * Drought), which never ends by itself. */
+    uint8_t weather, weather_turns, weather_permanent;
     C3GeneralMon party[2][C3_GB_PARTY];
     uint8_t player_order[C3_GB_PARTY];
     /* Link battles (src/link_battle.c, docs/link-play.md): both sides are
