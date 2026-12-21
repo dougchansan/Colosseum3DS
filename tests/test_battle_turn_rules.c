@@ -17,7 +17,7 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
 static char error[256];
-#define C3_FIXTURE_MOVES 312 /* Weather Ball (311) */
+#define C3_FIXTURE_MOVES 357 /* Weather Ball (311), Shadow Rush (356) */
 #include "battle_pack_fixture.h"
 
 static C3BattlePack pack;
@@ -234,7 +234,7 @@ static void check_abilities(C3GeneralBattle *b)
         CHECK(b->active[0][0] == 2);
         CHECK(b->party[1][b->active[1][0]].stages[0] == 0 && b->party[1][b->active[1][1]].stages[0] == -1);
         CHECK(count_text(b, "'s Clear Body prevented HERO's Intimidate from working!", 2) == 1);
-        CHECK(count_text(b, "HERO's Intimidate cuts Foe FOE's Attack!", 3) == 1);
+        CHECK(count_text(b, "HERO's Intimidate cuts Foe FOE's ATTACK!", 3) == 1);
     }
     {   /* A foe already at -6 is passed over without a line. */
         setup(b, 34, sp, 3);
@@ -486,7 +486,7 @@ static void check_weather(C3GeneralBattle *b)
         b->weather = 4; b->weather_turns = 5;
         b->party[1][b->active[1][0]].types[0] = 15;
         turn_all(b, 1, 2);
-        CHECK(count_text(b, "Hail continues to fall.", -1) == 1 && count_text(b, "is pelted by HAIL!", -1) == 3 && count_text(b, "pelted", 2) == 0);
+        CHECK(count_text(b, "Hail continues to fall.", -1) == 1 && count_text(b, "is stricken by HAIL!", -1) == 3 && count_text(b, "stricken", 2) == 0);
     }
     {   /* Swift Swim doubles Speed in rain: 30 -> 60 passes 40 and 50. */
         const unsigned s2[4] = {30, 1, 40, 50};
@@ -749,10 +749,10 @@ static void check_damage_abilities(C3GeneralBattle *b)
     }
     {   /* Flash Fire: the first Fire move raises its power, the next is ineffective; no damage. */
         hit_with(b, 404, 156, p_flash);
-        CHECK(mark(b)->flash_fire && mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire raised its FIRE power!", 2) == 1);
+        CHECK(mark(b)->flash_fire && mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire raised its Fire power!", 2) == 1);
         C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
         CHECK(c3_general_battle_turn(b, &pack, c, error));
-        CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire made it ineffective!", 2) == 1);
+        CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE's Flash Fire made ", 2) == 1 && count_text(b, " ineffective!", 2) == 1);
         /* The boost is part of the hash and ends when it is switched out. */
         uint32_t h = c3_general_battle_hash(b);
         mark(b)->flash_fire = 0; CHECK(c3_general_battle_hash(b) != h);
@@ -767,6 +767,226 @@ static void check_damage_abilities(C3GeneralBattle *b)
         CHECK(hit_with(b, 406, 156, p_flash_frozen) > 0 && count_text(b, "Flash Fire", -1) == 0);
     }
     for (unsigned id = 153; id <= 162; ++id) move_row(id, 0, 0, 1);
+}
+
+/* #107: the status, stat-drop, contact and end-of-turn abilities
+ * (fn_802249B8, fn_8021B910, fn_80224820, fn_8022D6BC, fn_8022D20C /
+ * fn_8022D2CC, fn_8022DF08, fn_80214C04) and recoil. guard/other set the
+ * foe's and the hero's ability for the next hit_with. */
+static uint8_t guard, other;
+static void p_pair(C3GeneralBattle *b) { mark(b)->ability = guard; lead(b)->ability = other; }
+static uint32_t spread(uint32_t k) { return k * 2654435761u + 300u; }
+static void secondary_row(unsigned id, unsigned effect, unsigned chance, int contact)
+{
+    typed_row(id, effect, 1, 1, 0, 0);
+    pack.bytes[128 + id * 56 + 5] = (uint8_t)chance; pack.bytes[128 + id * 56 + 6] = (uint8_t)contact;
+}
+static void check_status_abilities(C3GeneralBattle *b)
+{
+    typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
+    typed_row(172, 66, 0, 3, 0, 0);   /* poison */
+    typed_row(173, 33, 0, 3, 0, 0);   /* bad poison */
+    typed_row(174, 67, 0, 13, 0, 0);  /* paralysis */
+    typed_row(175, 167, 0, 10, 0, 0); /* Will-O-Wisp */
+    typed_row(176, 49, 0, 0, 0, 0);   /* confusion */
+    other = 0;
+    {   /* Each status move, plain and against the ability that stops it. */
+        static const struct { uint16_t move; uint8_t ability, status; const char *text; } row[] = {
+            {171, 0x0F, C3_GB_SLEEP, "Foe FOE stayed awake using its Insomnia!"},
+            {171, 0x48, C3_GB_SLEEP, "Foe FOE stayed awake using its Vital Spirit!"},
+            {172, 0x11, C3_GB_POISON, "Foe FOE's Immunity prevents poisoning!"},
+            {173, 0x11, C3_GB_TOXIC, "Foe FOE's Immunity prevents poisoning!"},
+            {174, 0x07, C3_GB_PARALYSIS, "Foe FOE's Limber prevents paralysis!"},
+            {175, 0x29, C3_GB_BURN, "Foe FOE's Water Veil prevents burns!"}};
+        for (unsigned i = 0; i < sizeof row / sizeof row[0]; ++i) {
+            guard = 0; hit_with(b, 500 + i, row[i].move, p_pair);
+            CHECK(mark(b)->status == row[i].status);
+            guard = row[i].ability; hit_with(b, 500 + i, row[i].move, p_pair);
+            CHECK(mark(b)->status == 0 && count_text(b, row[i].text, 2) == 1);
+        }
+        guard = 0; hit_with(b, 510, 176, p_pair); CHECK(mark(b)->confusion);
+        guard = 0x14; hit_with(b, 510, 176, p_pair);
+        CHECK(!mark(b)->confusion && count_text(b, "Foe FOE's Own Tempo prevents confusion!", 2) == 1);
+    }
+    {   /* Side effects: chance 100 is certain and tells what stops it; 99 is
+         * stopped in silence, and Shield Dust stops both in silence. */
+        secondary_row(177, 6, 100, 0); secondary_row(178, 6, 99, 0);   /* paralysis */
+        secondary_row(179, 31, 100, 0);                                 /* flinch */
+        secondary_row(180, 5, 100, 0);                                  /* freeze */
+        guard = 0; hit_with(b, 520, 177, p_pair); CHECK(mark(b)->status == C3_GB_PARALYSIS);
+        guard = 0x07; hit_with(b, 520, 177, p_pair); CHECK(!mark(b)->status && count_text(b, "Limber prevents paralysis!", 2) == 1);
+        for (uint32_t k = 0; k < 20; ++k) { hit_with(b, spread(k), 178, p_pair); CHECK(!mark(b)->status && count_text(b, "Limber", -1) == 0); }
+        guard = 0x13; hit_with(b, 520, 177, p_pair); CHECK(!mark(b)->status && count_text(b, "Shield Dust", -1) == 0);
+        guard = 0; hit_with(b, 521, 179, p_pair); CHECK(count_text(b, "Foe FOE flinched!", -1) == 1);
+        guard = 0x27; hit_with(b, 521, 179, p_pair); CHECK(count_text(b, "flinched!", -1) == 0);
+        guard = 0; hit_with(b, 522, 180, p_pair); CHECK(mark(b)->status == C3_GB_FREEZE);
+        guard = 0x28; hit_with(b, 522, 180, p_pair); CHECK(!mark(b)->status && count_text(b, "Magma Armor", -1) == 0);
+    }
+    {   /* Serene Grace doubles a side effect's chance (50 is then certain); the
+         * draw meets the chance inclusively, so 99 always lands. */
+        secondary_row(181, 6, 50, 0);
+        unsigned plain = 0, grace = 0, high = 0;
+        guard = 0;
+        for (uint32_t k = 0; k < 100; ++k) {
+            other = 0; hit_with(b, spread(k), 181, p_pair); plain += mark(b)->status == C3_GB_PARALYSIS;
+            hit_with(b, spread(k), 178, p_pair); high += mark(b)->status == C3_GB_PARALYSIS;
+            other = 0x20; hit_with(b, spread(k), 181, p_pair); grace += mark(b)->status == C3_GB_PARALYSIS;
+        }
+        other = 0;
+        CHECK(plain >= 30 && plain <= 72 && grace == 100 && high == 100);
+    }
+    {   /* Foe-caused drops: Attack -1 (18), Attack -2 (58), accuracy -1 (23), a hit's Attack drop (68). */
+        typed_row(182, 18, 0, 0, 0, 0); typed_row(183, 58, 0, 0, 0, 0); typed_row(184, 23, 0, 0, 0, 0);
+        secondary_row(185, 68, 100, 0);
+        guard = 0; hit_with(b, 530, 183, p_pair);
+        CHECK(mark(b)->stages[0] == -2 && count_text(b, "Foe FOE's ATTACK harshly fell!", 2) == 1);
+        guard = 0x1D; hit_with(b, 530, 182, p_pair);
+        CHECK(!mark(b)->stages[0] && count_text(b, "Foe FOE's Clear Body prevents stat loss!", 2) == 1);
+        guard = 0x49; hit_with(b, 530, 184, p_pair);
+        CHECK(!mark(b)->stages[5] && count_text(b, "Foe FOE's White Smoke prevents stat loss!", 2) == 1);
+        guard = 0x34; hit_with(b, 530, 182, p_pair);
+        CHECK(!mark(b)->stages[0] && count_text(b, "Foe FOE's Hyper Cutter prevents ATTACK loss!", 2) == 1);
+        hit_with(b, 530, 184, p_pair); CHECK(mark(b)->stages[5] == -1);
+        guard = 0x33; hit_with(b, 530, 184, p_pair);
+        CHECK(!mark(b)->stages[5] && count_text(b, "Foe FOE's Keen Eye prevents accuracy loss!", 2) == 1);
+        hit_with(b, 530, 182, p_pair); CHECK(mark(b)->stages[0] == -1);
+        /* A hit's drop is stopped without a message. */
+        guard = 0; hit_with(b, 531, 185, p_pair); CHECK(mark(b)->stages[0] == -1);
+        guard = 0x1D; hit_with(b, 531, 185, p_pair); CHECK(!mark(b)->stages[0] && count_text(b, "Clear Body", -1) == 0);
+        guard = 0x13; hit_with(b, 531, 185, p_pair); CHECK(!mark(b)->stages[0] && count_text(b, "ATTACK", -1) == 0);
+        /* The sum is clamped: -2 at -5 lands on -6 and still says "harshly". */
+        guard = 0; hit_with(b, 532, 183, p_pair); mark(b)->stages[0] = -5;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(mark(b)->stages[0] == -6 && count_text(b, "ATTACK harshly fell!", 2) == 1);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(mark(b)->stages[0] == -6 && count_text(b, "ATTACK won't go lower!", 2) == 1);
+        /* A hit's drop at the floor is silent. */
+        lead(b)->moves[0] = 185;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(mark(b)->stages[0] == -6 && count_text(b, "ATTACK", 2) == 0);
+    }
+    {   /* Contact: 186 touches, 187 does not. */
+        secondary_row(186, 0, 0, 1); secondary_row(187, 0, 0, 0);
+        guard = 0x18; hit_with(b, 540, 186, p_pair);
+        CHECK(hp_lost(b, 0) >= 62 && lead(b)->hp <= 937 && count_text(b, "Foe FOE's Rough Skin hurt HERO!", 0) == 1);
+        hit_with(b, 540, 187, p_pair); CHECK(count_text(b, "Rough Skin", -1) == 0);
+        /* A double hit touches twice; the user fainting on the first strike ends the move. */
+        typed_row(190, 44, 1, 1, 0, 0); pack.bytes[128 + 190 * 56 + 6] = 1;
+        hit_with(b, 541, 190, p_pair); CHECK(count_text(b, "Rough Skin hurt HERO!", 0) == 2);
+        guard = 0; hit_with(b, 542, 187, p_pair); mark(b)->ability = 0x18; lead(b)->hp = 5; lead(b)->moves[0] = 190;
+        {   C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(count_text(b, "Rough Skin hurt HERO!", 0) == 1 && count_text(b, "HERO fainted!", 0) == 1 && count_text(b, "Hit 1 time(s)!", 2) == 1); }
+        static const struct { uint8_t ability, status; const char *text; } row[] = {
+            {0x26, C3_GB_POISON, "Foe FOE's Poison Point poisoned HERO!"},
+            {0x09, C3_GB_PARALYSIS, "Foe FOE's Static paralyzed HERO! It may be unable to move!"},
+            {0x31, C3_GB_BURN, "Foe FOE's Flame Body burned HERO!"}};
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned got = 0;
+            guard = row[i].ability;
+            for (uint32_t k = 0; k < 90; ++k) {
+                hit_with(b, spread(k), 186, p_pair);
+                CHECK(lead(b)->status == 0 || lead(b)->status == row[i].status);
+                CHECK((lead(b)->status != 0) == (count_text(b, row[i].text, 0) == 1));
+                got += lead(b)->status != 0;
+                hit_with(b, spread(k), 187, p_pair); CHECK(!lead(b)->status);
+            }
+            CHECK(got >= 15 && got <= 48); /* one in three */
+        }
+        /* Limber stops Static in silence. */
+        guard = 0x09; other = 0x07;
+        for (uint32_t k = 0; k < 30; ++k) { hit_with(b, spread(k), 186, p_pair); CHECK(!lead(b)->status && count_text(b, "Limber", -1) == 0); }
+        other = 0;
+        unsigned kinds = 0, spored = 0;
+        guard = 0x1B;
+        for (uint32_t k = 0; k < 400; ++k) { hit_with(b, spread(k), 186, p_pair); if (lead(b)->status) { ++spored; kinds |= 1u << lead(b)->status; } }
+        CHECK(spored >= 16 && spored <= 72); /* one in ten */
+        CHECK(kinds == ((1u << C3_GB_SLEEP) | (1u << C3_GB_POISON) | (1u << C3_GB_PARALYSIS)));
+    }
+    {   /* Synchronize passes the status back, bad poison as plain poison; never sleep. */
+        guard = 0x1C; hit_with(b, 550, 174, p_pair);
+        CHECK(mark(b)->status == C3_GB_PARALYSIS && lead(b)->status == C3_GB_PARALYSIS);
+        CHECK(count_text(b, "Foe FOE's Synchronize paralyzed HERO! It may be unable to move!", 0) == 1);
+        hit_with(b, 550, 173, p_pair); CHECK(mark(b)->status == C3_GB_TOXIC && lead(b)->status == C3_GB_POISON);
+        hit_with(b, 550, 171, p_pair); CHECK(mark(b)->status == C3_GB_SLEEP && !lead(b)->status);
+        /* Rest fails on an Insomnia holder. */
+        typed_row(191, 37, 0, 0, 7, 0); guard = 0; other = 0x0F; hit_with(b, 551, 191, p_pair); lead(b)->hp = 500;
+        {   C3GeneralCommand c[2] = {{0, 0, 0}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(!lead(b)->status && lead(b)->hp <= 500 && count_text(b, "HERO stayed awake using its Insomnia!", 0) == 1); }
+        guard = 0x1C; other = 0x07; hit_with(b, 550, 174, p_pair);
+        CHECK(!lead(b)->status && count_text(b, "HERO's Limber prevents Foe FOE's Synchronize from working!", 0) == 1);
+        other = 0;
+        /* A status it already had when hit is not passed on. */
+        hit_with(b, 551, 187, p_pair); mark(b)->status = C3_GB_BURN;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!lead(b)->status);
+        /* The user's own Synchronize answers Static. */
+        guard = 0x09; other = 0x1C; unsigned both = 0;
+        for (uint32_t k = 0; k < 40; ++k) { hit_with(b, spread(k), 186, p_pair); CHECK(lead(b)->status == mark(b)->status); both += lead(b)->status != 0; }
+        CHECK(both > 0); other = 0;
+    }
+    {   /* Sturdy stops a one-hit KO move outright. */
+        typed_row(188, 38, 1, 1, 0, 30);
+        guard = 0x05;
+        for (uint32_t k = 0; k < 30; ++k) { hit_with(b, spread(k), 188, p_pair); CHECK(mark(b)->hp > 900 && count_text(b, "Foe FOE was protected by Sturdy!", 2) == 1); }
+        guard = 0; unsigned ko = 0;
+        for (uint32_t k = 0; k < 30; ++k) { hit_with(b, spread(k), 188, p_pair); ko += b->party[1][0].hp == 0; }
+        CHECK(ko > 0);
+    }
+    {   /* Recoil: a quarter of the damage; Rock Head stops it, but not Shadow
+         * Rush's (0x164), which is max HP/16 -1..+1 (999: 61..63). */
+        typed_row(189, 48, 200, 1, 0, 0);
+        guard = 0; other = 0; hit_with(b, 560, 189, p_pair); CHECK(count_text(b, "HERO is hit with recoil!", 0) == 1);
+        other = 0x45; hit_with(b, 560, 189, p_pair); CHECK(count_text(b, "recoil", -1) == 0);
+        typed_row(0x164, 48, 200, 1, 0, 0);
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            other = k & 1u ? 0x45 : 0; hit_with(b, spread(k), 0x164, p_pair);
+            unsigned taken = 0;
+            for (uint32_t i = 0; i + 1 < b->event_count; ++i)
+                if (strstr(b->events[i].text, "HERO is hit with recoil!")) taken = b->events[i + 1].damage;
+            CHECK(taken >= 61 && taken <= 63); seen |= 1u << (taken - 61);
+        }
+        CHECK(seen == 7);
+        move_row(0x164, 0, 0, 1);
+        other = 0;
+    }
+    {   /* End of turn: Speed Boost, Shed Skin one time in three. */
+        guard = 0x03; hit_with(b, 570, 187, p_pair);
+        CHECK(mark(b)->stages[4] == 1 && count_text(b, "Foe FOE's Speed Boost raised its SPEED!", 2) == 1);
+        guard = 0x3D; unsigned cured = 0;
+        for (uint32_t k = 0; k < 90; ++k) {
+            hit_with(b, spread(k), 172, p_pair);
+            CHECK((mark(b)->status == 0) == (count_text(b, "Foe FOE's Shed Skin cured its poison problem!", 2) == 1));
+            if (!mark(b)->status) { ++cured; CHECK(mark(b)->hp == 999); }
+        }
+        CHECK(cured >= 15 && cured <= 48);
+        guard = 0;
+    }
+    {   /* Early Bird: 4 turns of sleep pass in two; asleep one turn, up the next. */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        for (unsigned bird = 0; bird < 2; ++bird) {
+            setup(b, 580, sp, 3); foes_use(b, 1);
+            lead(b)->ability = bird ? 0x30 : 0; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b)->status == C3_GB_SLEEP);
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK((lead(b)->status == 0) == (bird == 1));
+        }
+        /* Natural Cure on a switch; a Pokemon that came in gets no Speed Boost that turn. */
+        for (unsigned cure = 0; cure < 2; ++cure) {
+            setup(b, 581, sp, 3); foes_use(b, 1);
+            lead(b)->ability = cure ? 0x1E : 0; lead(b)->status = C3_GB_BURN;
+            b->party[0][2].ability = 0x03;
+            C3GeneralCommand c[2] = {{1, 2, 0}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(b->active[0][0] == 2 && b->party[0][0].status == (cure ? 0 : C3_GB_BURN) && b->party[0][2].stages[4] == 0);
+            C3GeneralCommand d[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, d, error)); CHECK(b->party[0][2].stages[4] == 1);
+        }
+    }
+    for (unsigned id = 171; id <= 191; ++id) move_row(id, 0, 0, 1);
 }
 
 int main(void)
@@ -899,7 +1119,8 @@ int main(void)
     check_two_turn(&b);
     check_weather(&b);
     check_damage_abilities(&b);
+    check_status_abilities(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather and damage abilities ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities ok");
     return 0;
 }
