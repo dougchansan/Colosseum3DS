@@ -36,7 +36,7 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
     p32(s, CODES); s += 4;
     static const struct { unsigned code; int value; } codes[] = {
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
-        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}};
+        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -204,7 +204,7 @@ int main(void)
          * Fake Out counts 0 (Damage158); Stomp (150) doubles on a minimized
          * target; Gust (149) on one in the air. Move 5: Normal 60. */
         static const struct { uint16_t effect, power; int minimized, vanish; uint16_t want; } cases[] = {
-            {158, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5},
+            {158, 200, 0, 0, 5}, {26, 200, 0, 0, 5}, {81, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5},
             /* Rollout (117): Damage117 doubles after the user's Defense Curl (minimized here means curled). */
             {117, 40, 2, 0, 4}, {117, 40, 0, 0, 5},
             /* Pursuit (128): Damage128 is the normal damage << 1, always: at
@@ -259,6 +259,31 @@ int main(void)
                 picks += foe_move(&b) == cases[i].move;
             }
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "sport score case %u: %u\n", i, picks);
+            CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+    }
+    {   /* Destiny Bond (194): +30, +20, +10 at 10, 30, 50% of the user's HP,
+         * against Mud Sport's +20 or a move that scores 0. */
+        static const struct { uint16_t other, hp; uint8_t value, want; } cases[] = {
+            {300, 10, 1, 2}, {300, 11, 1, 1}, {300, 30, 1, 1}, {300, 31, 1, 0}, {6, 50, 1, 2}, {6, 51, 1, 1}, {6, 10, 0, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            pack.bytes[pack.ai_at + 40 + 0x13] = cases[i].value;
+            static const struct { uint16_t id, effect; } rows[] = {{194, 98}, {300, 201}, {6, 85}};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[3] = 5; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 194; f->pp[0] = 10; f->moves[1] = cases[i].other; f->pp[1] = 10;
+                f->stats[5] = 999; f->max_hp = f->stats[0] = 100; f->hp = cases[i].hp;
+                C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+                CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                picks += foe_move(&b) == 194;
+            }
+            if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "bond score case %u: %u\n", i, picks);
             CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
         }
     }

@@ -3019,6 +3019,261 @@ static void check_sports(C3GeneralBattle *b)
     }
 }
 
+/* #120, eleventh batch: Bide (26), Destiny Bond (98), Rage (81), both sides
+ * out at once, recoil told before the target's faint. Move 150 does nothing. */
+static uint16_t d_store; static uint8_t d_count, d_by;
+static void d_biding(C3GeneralBattle *b) { p_alone(b); C3GeneralMon *m = lead(b); m->bide = 1; m->bide_count = d_count; m->bide_damage = d_store; m->bide_by = d_by; }
+static void d_biding_pair(C3GeneralBattle *b) { d_biding(b); partner(b)->hp = 999; }
+static void d_bide_flinch(C3GeneralBattle *b) { d_biding(b); lead(b)->flinch = 1; }
+static void d_bide_disabled(C3GeneralBattle *b) { d_biding(b); lead(b)->disabled_move = 117; lead(b)->disable_turns = 3; }
+static void d_bide_taunt(C3GeneralBattle *b) { d_biding(b); lead(b)->taunt = 2; }
+static void d_bide_confused(C3GeneralBattle *b) { d_biding(b); lead(b)->confusion = 5; }
+static void d_bide_ghost(C3GeneralBattle *b) { d_biding(b); p_ghost_foe(b); }
+static void d_bide_evade(C3GeneralBattle *b) { d_biding(b); mark(b)->stages[6] = 6; }
+static void d_bide_crit(C3GeneralBattle *b) { d_biding(b); b->info.critical = 1; }
+static void d_poisoned(C3GeneralBattle *b) { p_alone(b); lead(b)->status = C3_GB_POISON; }
+static void d_last_hp(C3GeneralBattle *b) { p_alone(b); lead(b)->hp = 1; }
+static void d_last_hp_draws(C3GeneralBattle *b) { d_last_hp(b); b->info.draws = 1; }
+static void d_last_hp_pair(C3GeneralBattle *b) { lead(b)->hp = 1; }
+static void d_last_hp_poison(C3GeneralBattle *b) { d_last_hp_pair(b); lead(b)->status = C3_GB_POISON; }
+static void d_bonded(C3GeneralBattle *b) { d_last_hp_pair(b); lead(b)->bond = 1; }
+static void d_bonded_slow(C3GeneralBattle *b) { d_bonded(b); lead(b)->stats[5] = 0; }
+static void d_bonded_asleep(C3GeneralBattle *b) { d_bonded(b); lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; }
+static void d_boosted(C3GeneralBattle *b) { d_last_hp_pair(b); lead(b)->stats[5] = 0; mark(b)->stages[0] = 2; }
+static void d_boosted_bond(C3GeneralBattle *b) { d_boosted(b); lead(b)->bond = 1; }
+static void d_bonded_frail(C3GeneralBattle *b) { d_bonded_slow(b); mark(b)->hp = 1; }
+static void d_foe_bonded(C3GeneralBattle *b) { mark(b)->bond = 1; mark(b)->hp = 1; }
+static void d_rage(C3GeneralBattle *b) { p_alone(b); lead(b)->rage = 1; }
+static void d_rage_slow(C3GeneralBattle *b) { d_rage(b); lead(b)->stats[5] = 0; }
+static void d_rage_top(C3GeneralBattle *b) { d_rage(b); lead(b)->stages[0] = 6; }
+static void d_rage_poison(C3GeneralBattle *b) { d_rage(b); lead(b)->status = C3_GB_POISON; }
+static void d_foe_one(C3GeneralBattle *b) { p_alone(b); mark(b)->hp = 1; }
+static void check_bide(C3GeneralBattle *b)
+{
+    typed_row(117, 26, 1, 0, 5, 100); pack.bytes[128 + 117 * 56 + 6] = pack.bytes[128 + 117 * 56 + 7] = 1;
+    typed_row(150, 85, 0, 0, 5, 0);
+    typed_row(1, 0, 40, 0, 0, 100);
+    typed_row(182, 111, 0, 0, 5, 0); pack.bytes[128 + 182 * 56] = 3;   /* Protect, priority +3 */
+    typed_row(79, 1, 0, 0, 0, 0);     /* a sure sleep move */
+    CHECK(c3_general_effect_modelled(26) && c3_general_effect_modelled(98) && c3_general_effect_modelled(81));
+    {   /* Use, store, release: one PP, no command, twice the foe's hits. */
+        own_turn(b, 5000, 117, 1, p_alone, idle);
+        unsigned one = lost_by(b, 0, 2);
+        CHECK(uses_of(b, 0, 117) == 1 && lead(b)->bide == 1 && one > 0 && lead(b)->bide_damage == one && lead(b)->bide_by == 3 && lead(b)->pp[0] == 29);
+        CHECK(hp_lost(b, 2) == 0);
+        C3GeneralCommand away[2] = {{1, 5, 0}, {0, 1, 0}};   /* whatever is given */
+        CHECK(c3_general_battle_turn(b, &pack, away, error));
+        unsigned two = lost_by(b, 0, 2);
+        CHECK(count_text(b, "HERO is storing energy!", 0) == 1 && two > 0 && lead(b)->bide_damage == one + two && uses_of(b, 0, 117) == 0);
+        vol_again(b, 2);
+        CHECK(count_text(b, "HERO unleashed energy!", 2) == 1 && uses_of(b, 0, 117) == 1 && first_damage(b) == 2 * (one + two));
+        CHECK(!lead(b)->bide && !lead(b)->bide_damage && lead(b)->pp[0] == 29 && count_text(b, " used BIDE", -1) == 0 && count_text(b, "effective", -1) == 0);
+        vol_again(b, 1);
+        CHECK(uses_of(b, 0, 2) == 1);
+    }
+    {   /* Poison is not stored; the partner's hits are, and it is then the
+         * one hit; nothing stored fails. */
+        own_turn(b, 5010, 117, 1, d_poisoned, idle);
+        CHECK((int)lead(b)->bide_damage == (int)b->events[first_hp_index(b, 0)].damage && lost_by(b, 0, 2) == lead(b)->bide_damage + 124u);
+        own_turn(b, 5011, 117, 150, NULL, idle);
+        CHECK(lead(b)->bide_by == 2 && lead(b)->bide_damage > 0);
+        vol_again(b, 0); vol_again(b, 0);
+        CHECK(count_text(b, "HERO unleashed energy!", 1) == 1 && lost_by(b, 1, 0) > 0 && hp_lost(b, 2) == 0);
+        d_count = 1; d_store = 0; d_by = 0;
+        own_turn(b, 5012, 117, 150, d_biding, idle);
+        CHECK(count_text(b, "HERO unleashed energy!", 0) == 1 && count_text(b, "But it failed!", 0) == 1 && !lead(b)->bide);
+        d_by = 3;   /* a hit of 0 */
+        own_turn(b, 5012, 117, 150, d_biding, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && hp_lost(b, 2) == 0);
+    }
+    {   /* The last hitter gone: a foe, with a partner beside it or alone. */
+        d_store = 50; d_by = 4;
+        own_turn(b, 5020, 117, 150, d_biding_pair, idle);
+        CHECK(first_damage(b) == 100);
+        d_by = 2;
+        own_turn(b, 5021, 117, 150, d_biding, idle);
+        CHECK(first_damage(b) == 100);
+        d_by = 1;   /* itself, after a confusion hit */
+        own_turn(b, 5022, 117, 150, d_biding, idle);
+        CHECK(lead(b)->hp == 899 && hp_lost(b, 2) == 0);
+    }
+    {   /* Protect, a Ghost and a miss spend it; no critical hit. */
+        d_by = 3;
+        own_turn(b, 5030, 117, 182, d_biding, idle);
+        CHECK(count_text(b, "Foe FOE protected itself!", 2) >= 1 && hp_lost(b, 2) == 0 && !lead(b)->bide);
+        own_turn(b, 5031, 117, 150, d_bide_ghost, idle);
+        CHECK(count_text(b, "It doesn't affect Foe FOE...", 2) == 1 && hp_lost(b, 2) == 0);
+        unsigned miss = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 5040, 117, 150, d_bide_evade, idle);
+            miss += count_text(b, "HERO's attack missed!", 2);
+            CHECK(!lead(b)->bide);
+            own_turn(b, spread(k) + 5040, 117, 150, d_bide_crit, idle);
+            CHECK(first_damage(b) == 100);
+        }
+        CHECK(miss > 5 && miss < 40);
+    }
+    {   /* What ends it, and what does not. */
+        d_count = 0; d_store = 50;
+        own_turn(b, 5050, 117, 79, d_biding, idle); CHECK(lead(b)->status == C3_GB_SLEEP && !lead(b)->bide && !lead(b)->bide_damage);
+        own_turn(b, 5051, 117, 150, d_bide_flinch, idle); CHECK(!lead(b)->bide && count_text(b, "energy", -1) == 0);
+        own_turn(b, 5052, 117, 150, d_bide_disabled, idle); CHECK(!lead(b)->bide && count_text(b, " is disabled!", 0) == 1);
+        own_turn(b, 5053, 117, 150, d_bide_taunt, idle); CHECK(lead(b)->bide == 1 && count_text(b, "is storing energy!", 0) == 1);
+        unsigned self = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 5060, 117, 150, d_bide_confused, idle);
+            unsigned hurt = count_text(b, "It hurt itself", 0); self += hurt;
+            CHECK(lead(b)->bide == 1 && lead(b)->bide_count == (hurt ? 0 : 1));
+            CHECK(hurt ? lead(b)->bide_by == 1 && lead(b)->bide_damage == 50 + 999 - lead(b)->hp : lead(b)->bide_damage == 50);
+        }
+        CHECK(self > 3 && self < 17);
+        d_store = 0x7FF0;
+        own_turn(b, 5080, 117, 1, d_biding, idle); CHECK(lead(b)->bide_damage == 0x7FFF);
+    }
+    {   /* The link view turns the position over; the hash sees each field. */
+        static C3GeneralBattle m; const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 5090, sp, 2); d_store = 50; d_by = 3; d_biding(b); lead(b)->bide = 1;
+        c3_general_battle_mirror(b, &m);
+        CHECK(m.party[1][b->active[0][0]].bide_by == 1);
+        uint32_t h = c3_general_battle_hash(b); C3GeneralMon *l = lead(b);
+        ++l->bide; CHECK(c3_general_battle_hash(b) != h); --l->bide;
+        ++l->bide_count; CHECK(c3_general_battle_hash(b) != h); --l->bide_count;
+        ++l->bide_by; CHECK(c3_general_battle_hash(b) != h); --l->bide_by;
+        ++l->bide_damage; CHECK(c3_general_battle_hash(b) != h); --l->bide_damage;
+        ++l->bond; CHECK(c3_general_battle_hash(b) != h); --l->bond;
+        ++l->rage; CHECK(c3_general_battle_hash(b) != h); --l->rage;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}
+static int taken(const C3GeneralBattle *b) { return text_at(b, "HERO took\nFoe FOE with it!"); }
+static void check_bond(C3GeneralBattle *b)
+{
+    /* A fainted Pokemon has left its slot: the party entries are read. */
+    typed_row(194, 98, 0, 7, 5, 0);
+    typed_row(36, 48, 40, 0, 0, 100);    /* a recoil hit */
+    typed_row(153, 7, 100, 0, 0, 100);   /* Explosion at one target */
+    typed_row(4, 0, 40, 0, 4, 100);      /* both foes */
+    {   /* The hit, the line, the foe's faint, the user's. With both sides
+         * out the hero has lost, unless the kind has draws. */
+        own_turn(b, 5100, 194, 1, d_last_hp, idle);
+        CHECK(count_text(b, "HERO is trying to take its\nfoe with it!", 0) == 1);
+        int line = taken(b), foe = event_at(b, C3_GB_EVENT_FAINT, 2, 0), own = event_at(b, C3_GB_EVENT_FAINT, 0, 0);
+        CHECK(line >= 0 && foe > line && own > foe && !b->party[1][0].hp && !b->party[0][0].hp);
+        CHECK(b->outcome == C3_GB_LOST && count_text(b, "whited out!", -1) == 1);
+        own_turn(b, 5100, 194, 1, d_last_hp_draws, idle);
+        CHECK(taken(b) >= 0 && b->outcome == C3_GB_DRAW);
+        C3BattleEncounterInfo info; uint8_t *k = pack.bytes + pack.entries_at + 88 + 7;
+        CHECK(c3_battle_pack_info(&pack, 0, &info) && !info.draws);
+        *k = 1; CHECK(c3_battle_pack_info(&pack, 0, &info) && info.draws == 1); *k = 0;
+    }
+    {   /* Only a foe's move: not the partner's, not poison. */
+        own_turn(b, 5110, 194, 150, d_last_hp_pair, idle);
+        CHECK(!b->party[0][0].hp && b->party[0][1].hp && b->party[1][0].hp && count_text(b, " took\n", -1) == 0);
+        const C3GeneralCommand away = {0, 1, 2};
+        own_turn(b, 5111, 194, 150, d_last_hp_poison, away);
+        CHECK(!b->party[0][0].hp && b->party[1][0].hp && count_text(b, " took\n", -1) == 0);
+    }
+    {   /* It holds until the user acts, even if only to sleep. */
+        const C3GeneralCommand away = {0, 1, 2};
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 5120, 2, 1, d_bonded_slow, away);
+            CHECK((b->party[0][0].hp == 0) == (taken(b) >= 0) && b->party[0][0].bond == (b->party[0][0].hp != 0 && uses_of(b, 0, 2) == 0));
+            own_turn(b, spread(k) + 5120, 2, 1, d_bonded, away);
+            CHECK(taken(b) < 0 && b->party[1][0].hp);
+            own_turn(b, spread(k) + 5120, 2, 1, d_bonded_asleep, away);
+            CHECK(taken(b) < 0 && !b->party[0][0].bond);
+        }
+    }
+    {   /* A spread move goes on to its other target, as strong as before. */
+        const C3GeneralCommand away = {0, 1, 2};
+        own_turn(b, 5140, 2, 4, d_boosted, away);
+        unsigned plain = lost_by(b, 1, 2);
+        CHECK(!b->party[0][0].hp && b->party[1][0].hp && plain > 0);
+        own_turn(b, 5140, 2, 4, d_boosted_bond, away);
+        CHECK(taken(b) >= 0 && !b->party[1][0].hp && lost_by(b, 1, 2) == plain && !b->party[1][0].stages[0]);
+        CHECK(event_at(b, C3_GB_EVENT_FAINT, 2, 0) > 0 && event_at(b, C3_GB_EVENT_FAINT, 2, (unsigned)event_at(b, C3_GB_EVENT_FAINT, 2, 0) + 1) < 0);
+    }
+    {   /* Recoil comes before the target's faint: a foe it kills is not
+         * taken as well; Explosion's user is down already. */
+        const C3GeneralCommand away = {0, 1, 2};
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 5150, 2, 36, d_bonded_frail, away);
+            if (b->party[0][0].hp) continue;
+            ++seen;
+            int recoil = text_at(b, "Foe FOE is hit with recoil!"), own = event_at(b, C3_GB_EVENT_FAINT, 0, 0);
+            CHECK(recoil >= 0 && own > recoil && !b->party[1][0].hp && taken(b) < 0);
+        }
+        CHECK(seen > 3);
+        seen = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 5170, 2, 153, d_bonded_slow, away);
+            if (b->party[0][0].hp) continue;
+            ++seen; CHECK(taken(b) < 0 && !b->party[1][0].hp);
+        }
+        CHECK(seen > 3);
+    }
+    {   /* The hero's Pokemon taken so gets no experience. */
+        const C3GeneralCommand away = {0, 1, 0};
+        own_turn(b, 5190, 1, 150, d_foe_bonded, away);
+        CHECK(text_at(b, "Foe FOE took\nHERO with it!") >= 0 && !b->party[0][0].hp && !b->party[1][0].hp);
+        CHECK(b->party[0][0].exp == 125000u && b->party[0][1].exp > 125000u);
+    }
+    {   /* A switch, or a ball, ends it first. */
+        chase_setup(b, 5200); b->party[0][0].bond = 1; b->party[0][0].hp = 1;
+        C3GeneralCommand go = {1, 2, 0}, hit = {0, 0, 0}, rest = {0, 1, 0};
+        chase_turn(b, go, rest, hit, rest);
+        CHECK(uses_of(b, 2, 228) == 1 && count_text(b, " took\n", -1) == 0 && count_text(b, "HERO fainted!", 0) == 1);
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 5201, sp, 2); foes_use(b, 150); b->party[1][b->active[1][1]].hp = 0;
+        b->snag = 1; b->balls[4] = 5; b->party[1][0].shadow = 1; b->party[0][0].bond = 1;
+        C3GeneralCommand c[2] = {{2, 4, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && !b->party[0][0].bond);
+    }
+}
+static unsigned builds(const C3GeneralBattle *b) { return count_text(b, "HERO's RAGE is building!", 0); }
+static void check_rage(C3GeneralBattle *b)
+{
+    typed_row(99, 81, 20, 0, 0, 100);
+    typed_row(3, 44, 10, 0, 0, 100);     /* a double hit */
+    {   /* A plain hit, then +1 for the foe's; chosen again it holds. */
+        own_turn(b, 5300, 99, 1, p_alone, idle);
+        CHECK(hp_lost(b, 2) > 0 && b->party[0][0].rage && builds(b) == 1 && b->party[0][0].stages[0] == 1);
+        CHECK(text_at(b, "RAGE is building!") > event_at(b, C3_GB_EVENT_HP, 0, 0));
+        own_turn(b, 5301, 99, 1, d_rage_slow, idle);
+        CHECK(builds(b) == 1 && b->party[0][0].rage);
+        own_turn(b, 5302, 2, 1, d_rage_slow, idle);
+        CHECK(builds(b) == 0 && !b->party[0][0].rage && !b->party[0][0].stages[0]);
+    }
+    {   /* Each strike of two; silent at +6; not from the partner, poison or
+         * a knock-out. */
+        own_turn(b, 5310, 99, 3, p_alone, idle); CHECK(builds(b) == 2 && b->party[0][0].stages[0] == 2);
+        own_turn(b, 5311, 99, 1, d_rage_top, idle); CHECK(builds(b) == 0 && b->party[0][0].stages[0] == 6);
+        own_turn(b, 5312, 99, 150, NULL, idle); CHECK(lost_by(b, 0, 1) > 0 && builds(b) == 0);
+        own_turn(b, 5313, 99, 150, d_rage_poison, idle); CHECK(hp_lost(b, 0) > 0 && builds(b) == 0);
+        own_turn(b, 5314, 99, 1, d_last_hp, idle); CHECK(!b->party[0][0].hp && builds(b) == 0 && !b->party[0][0].rage);
+    }
+    {   /* Set when the hit check passes, a Ghost's too; a miss neither sets
+         * nor ends it. */
+        own_turn(b, 5320, 99, 150, p_foe_ghost_alone, idle);
+        CHECK(b->party[0][0].rage && hp_lost(b, 2) == 0);
+        typed_row(99, 81, 20, 0, 0, 50);
+        unsigned miss = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 5330, 99, 150, p_alone, idle);
+            CHECK(b->party[0][0].rage == (hp_lost(b, 2) > 0)); miss += !b->party[0][0].rage;
+            own_turn(b, spread(k) + 5330, 99, 150, d_rage, idle);
+            CHECK(b->party[0][0].rage);
+        }
+        CHECK(miss > 5 && miss < 25);
+    }
+    {   /* False Swipe never takes the last HP. */
+        typed_row(206, 101, 40, 0, 0, 100);
+        own_turn(b, 5370, 206, 150, d_foe_one, idle);
+        CHECK(b->party[1][0].hp == 1 && b->outcome == C3_GB_RUNNING);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -3161,7 +3416,10 @@ int main(void)
     check_pursuit(&b);
     check_thief(&b);
     check_sports(&b);
+    check_bide(&b);
+    check_bond(&b);
+    check_rage(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage ok");
     return 0;
 }

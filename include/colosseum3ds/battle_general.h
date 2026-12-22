@@ -70,6 +70,9 @@ typedef struct C3BattleEncounterInfo {
      * story, colosseum and Mt. Battle kind) only the hero's Pokemon take
      * an item with Thief or Covet. */
     uint8_t hero_steals;
+    /* Kind byte 7 (floor status 0x23): both sides out at once is a draw;
+     * without it (every story kind) the hero has lost. */
+    uint8_t draws;
     /* doHizukiAiFlag (kind +15, floor status 0x2B): the partner notices an
      * opposing Shadow Pokemon when it first comes out (fn_8022E6F0). */
     uint8_t partner_aura;
@@ -145,6 +148,12 @@ typedef struct C3GeneralMon {
      * leaves the field; charged: Charge's count (0x24), 2 when used, less 1
      * at each turn's end (#120). */
     uint8_t mud_sport, water_sport, charged;
+    /* Bide: its slot + 1 while it stores energy (joutai 0x0C / 0x22), the
+     * turns stored, the damage taken (status 0xF5) and the last hitter's
+     * position + 1 (0xF6). bond: Destiny Bond (0x15), until the user next
+     * acts. rage: Rage (0x13), while Rage stays the chosen move (#120). */
+    uint8_t bide, bide_count, bide_by, bond, rage;
+    uint16_t bide_damage;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's
