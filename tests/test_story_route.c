@@ -101,6 +101,9 @@
  * C3_ROUTE_BATTLES=<battles.c3x> plays every battle on the general engine
  * as the field does (tests/route_battles.h); without it the result ID is
  * reported ("skipped_as_result=1") and the expect_battle lines pass. */
+/* The frame step of walks and runs: 1/60 s, or a route's "tick" (the
+ * console's frame time, e.g. 1/29 s, for timing defects such as #94). */
+static float route_tick = 1.0f / 60.0f;
 static char error[C3_STORY_ERROR];
 static FILE *report, *trace;
 static unsigned failures, steps;
@@ -340,7 +343,7 @@ static int load(uint32_t floor, uint32_t entrance, uint32_t previous)
     c3_field_story_enable_menu_floor(&scene->story, 0x387, 1); /* native CC's disc puzzle (dna_route.h) */
     if (!c3_field_story_prepare(&scene->story, error)) return 0;
     for (unsigned frame = 0; frame < 3600 && !c3_field_story_view(&scene->story)->prepared; ++frame)
-        if (!c3_field_story_tick(&scene->story, 1.0f/60.0f, 0, error)) return 0;
+        if (!c3_field_story_tick(&scene->story, route_tick, 0, error)) return 0;
     if (!c3_field_story_view(&scene->story)->prepared) { snprintf(error, sizeof error, "preparation did not finish"); return 0; }
     if (!c3_field_story_enter(&scene->story, error)) return 0;
     fprintf(report, "route_floor floor=%03lx entrance=%lu previous=%03lx actors=%lu links=%lu\n", (unsigned long)floor,
@@ -478,7 +481,7 @@ static int run(unsigned frames, int until_control)
         if (v->name_entry && !c3_field_story_name_result(&scene->story, "RUI", error)) return 0;
         if (v->menu_floor == 0x387 && !dna_route_answer(&scene->story, report, "route", scene->floor, error)) return 0;
         if (v->relive_pick && !c3_field_story_relive_pick(&scene->story, -1, error)) return 0;
-        if (!c3_field_story_tick(&scene->story, 1.0f/60.0f, pressed, error) || !c3_field_story_sample(&scene->story, error)) return 0;
+        if (!c3_field_story_tick(&scene->story, route_tick, pressed, error) || !c3_field_story_sample(&scene->story, error)) return 0;
         if (v->blocked[0] && !c3_field_story_battle_pending(&scene->story, NULL)) { snprintf(error, sizeof error, "blocked: %.160s", v->blocked); return 0; }
     }
     if (until_control) { char waits[512]; c3_field_story_describe_waits(&scene->story, waits, sizeof waits);
@@ -628,6 +631,8 @@ static int step(char *line)
         return load(summary.floor, summary.spawn, summary.previous_floor);
     }
     if (!strcmp(word, "partner")) { with_partner = 1; return 1; }
+    /* "tick SECONDS": the frame step from here to the end of the route. */
+    if (!strcmp(word, "tick")) { CHECK(sscanf(line, "%f", &x) == 1 && x > 0 && x <= 0.1f); route_tick = x; return 1; }
     if (!strcmp(word, "floor")) {
         unsigned long previous = 0;
         int fields = sscanf(line, "%li %li %li", (long *)&a, (long *)&b, (long *)&previous);
@@ -639,7 +644,7 @@ static int step(char *line)
         CHECK(sscanf(line, "%li", (long *)&a) == 1);
         c3_field_story_set_move_input(&scene->story, (uint16_t)a, 0, 0);
         for (unsigned held = 0; held < 10 && scene->loaded; ++held)
-            if (!c3_field_story_tick(&scene->story, 1.0f/60.0f, (uint16_t)a, error) || !c3_field_story_sample(&scene->story, error)) return 0;
+            if (!c3_field_story_tick(&scene->story, route_tick, (uint16_t)a, error) || !c3_field_story_sample(&scene->story, error)) return 0;
         c3_field_story_set_move_input(&scene->story, 0, 0, 0);
         return run(30000, 1);
     }
@@ -703,16 +708,16 @@ static int step(char *line)
             if (distance < best - 0.05f) { best = distance; stalled = 0; } else if (++stalled > 120) break;
             if (v->control) {
                 float before[3]; memcpy(before, scene->hero.position, sizeof before);
-                if (!c3_field_move(&scene->map, &scene->hero, 0, 127, 0, yaw, 1.0f / 60.0f)) {
+                if (!c3_field_move(&scene->map, &scene->hero, 0, 127, 0, yaw, route_tick)) {
                     snprintf(error, sizeof error, "field movement failed"); return 0;
                 }
                 c3_field_story_collide(&scene->story, before);
             }
             C3FieldPlayer probe = scene->hero; float step[3] = {0, 0, 0};
-            if (c3_field_move(&scene->map, &probe, 0, 127, 0, yaw, 1.0f / 60.0f))
+            if (c3_field_move(&scene->map, &probe, 0, 127, 0, yaw, route_tick))
                 for (unsigned i = 0; i < 3; ++i) step[i] = probe.proposed[i] - scene->hero.position[i];
             c3_field_story_set_hero_step(&scene->story, step);
-            if (!c3_field_story_tick(&scene->story, 1.0f / 60.0f, 0, error)) return 0;
+            if (!c3_field_story_tick(&scene->story, route_tick, 0, error)) return 0;
         }
         c3_field_story_set_hero_step(&scene->story, still);
         snprintf(error, sizeof error, "%s to %.1f,%.1f stopped at %.1f,%.1f", word, x, z,
