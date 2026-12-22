@@ -436,6 +436,10 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
                 /* No move with PP left: FIGHT commits Struggle at once. */
                 if (!c3_general_battle_legal_moves(b, pack, ui->position)) {
                     c->kind = 0; c->slot = 4; c->target = n ? (uint8_t)foes[0] : 2; submit = 1;
+                } else if (c3_general_battle_encore_slot(b, ui->position)) {
+                    /* Encore (#120): fn_801FF1BC queues its slot, no menu. */
+                    c->kind = 0; c->slot = (uint8_t)(c3_general_battle_encore_slot(b, ui->position) - 1u);
+                    c->target = n ? (uint8_t)foes[0] : 2; submit = 1;
                 } else { ui->page = C3_GUI_MOVES; ui->cursor = 0; }
             } else if (ui->action_cursor == C3_GUI_ITEMS) {
                 /* SubMain result 1: floor status 0x20 (the fight kind's
@@ -458,7 +462,11 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             unsigned foes[2], n = living_foes(b, foes);
             c->kind = 0; c->target = n ? (uint8_t)foes[0] : 2;
             if (!legal) { c->slot = 4; submit = 1; }
-            else if (!(legal >> ui->cursor & 1u)) snprintf(ui->error, sizeof ui->error, "That move cannot be used.");
+            else if (!(legal >> ui->cursor & 1u)) {
+                /* Disable, Torment, Taunt (#120): fight_menu.c's 0x75FD-0x75FF. */
+                if (c3_general_battle_move_refusal(b, pack, ui->position, ui->cursor, ui->error, sizeof ui->error) > 3 || !ui->error[0])
+                    snprintf(ui->error, sizeof ui->error, "That move cannot be used.");
+            }
             else {
                 C3GeneralMoveInfo move;
                 c->slot = (uint8_t)ui->cursor;

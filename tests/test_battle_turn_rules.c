@@ -991,6 +991,306 @@ static void check_status_moves(C3GeneralBattle *b)
         b->safeguard[1] = 0; b->mist[0] = 2; CHECK(c3_general_battle_hash(b) != h);
     }
 }
+/* #120, second batch: Leech Seed, Disable, Encore, Attract, Torment, Taunt,
+ * Helping Hand, Yawn (fight_range_8021CA00, _candidate_80219838,
+ * _candidate_802192B4, _exact_8021A6CC, _80211A00_exact_80214450, the
+ * attack canceller at 80211A00 :18096-18360, the per-Pokemon end of turn
+ * at 80211A00 7136-7534, fn_801FFEC8's move checks). The foes use move 1
+ * unless a prep says otherwise (preps run after foes_use here). */
+static unsigned vol_hit(C3GeneralBattle *b, uint32_t seed, uint16_t move, Prep prep)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2);
+    lead(b)->moves[0] = move;
+    b->party[1][b->active[1][1]].hp = 0;
+    foes_use(b, 1);
+    if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    return first_damage(b);
+}
+static void vol_again(C3GeneralBattle *b, unsigned slot)
+{
+    C3GeneralCommand c[2] = {{0, (uint8_t)slot, 2}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static C3GeneralMon *partner(C3GeneralBattle *b) { return &b->party[0][b->active[0][1]]; }
+static unsigned foe_move_used(const C3GeneralBattle *b)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i)
+        if (b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == 2) return b->events[i].move;
+    return 0;
+}
+static void p_hurt_lead(C3GeneralBattle *b) { lead(b)->hp = 500; }
+static void p_grass(C3GeneralBattle *b) { mark(b)->types[1] = 12; }
+static void p_seeded(C3GeneralBattle *b) { mark(b)->seeded_by = 1; }
+static void p_seeded_gone(C3GeneralBattle *b) { mark(b)->seeded_by = 2; partner(b)->hp = 0; }
+static void p_ooze(C3GeneralBattle *b) { mark(b)->seeded_by = 1; mark(b)->ability = 0x40; }
+static void p_used1(C3GeneralBattle *b) { mark(b)->last_move = 1; }
+static void p_used_none(C3GeneralBattle *b) { mark(b)->last_move = 0; }
+static void p_used_dry(C3GeneralBattle *b) { mark(b)->last_move = 2; mark(b)->moves[1] = 2; mark(b)->pp[1] = 0; }
+static void p_disabled(C3GeneralBattle *b) { mark(b)->last_move = 1; mark(b)->disabled_move = 1; mark(b)->disable_turns = 4; }
+static void p_disable_ends(C3GeneralBattle *b) { mark(b)->disabled_move = 1; mark(b)->disable_turns = 1; }
+static void p_disable_gone(C3GeneralBattle *b) { mark(b)->disabled_move = 99; mark(b)->disable_turns = 3; }
+static void p_two_moves(C3GeneralBattle *b) { mark(b)->moves[1] = 2; mark(b)->pp[1] = 30; }
+static void p_encore_two(C3GeneralBattle *b) { p_two_moves(b); mark(b)->last_move = 2; }
+static void p_used_struggle(C3GeneralBattle *b) { mark(b)->last_move = 165; mark(b)->moves[2] = 165; mark(b)->pp[2] = 5; }
+static void p_encore_dry(C3GeneralBattle *b) { mark(b)->encore_move = 1; mark(b)->encore_slot = 0; mark(b)->encore_turns = 4; mark(b)->pp[0] = 1; mark(b)->hidden = 0; }
+static void p_encored(C3GeneralBattle *b) { mark(b)->last_move = 1; mark(b)->encore_move = 1; mark(b)->encore_turns = 3; }
+static void p_encore_ends(C3GeneralBattle *b) { mark(b)->encore_move = 1; mark(b)->encore_slot = 0; mark(b)->encore_turns = 1; }
+static void p_encore_partner(C3GeneralBattle *b) { mark(b)->moves[0] = 222; partner(b)->last_move = 1; }
+static void p_lovers(C3GeneralBattle *b) { lead(b)->gender = 0; mark(b)->gender = 1; }
+static void p_same(C3GeneralBattle *b) { lead(b)->gender = 1; mark(b)->gender = 1; }
+static void p_neuter(C3GeneralBattle *b) { lead(b)->gender = 0; mark(b)->gender = 2; }
+static void p_oblivious(C3GeneralBattle *b) { p_lovers(b); mark(b)->ability = 0x0C; }
+static void p_in_love(C3GeneralBattle *b) { p_lovers(b); mark(b)->love = 1; }
+static void p_tormented(C3GeneralBattle *b) { mark(b)->tormented = 1; }
+static void p_status_foe(C3GeneralBattle *b) { mark(b)->moves[0] = 202; }
+static void p_taunted(C3GeneralBattle *b) { mark(b)->taunt = 2; }
+static void p_helper(C3GeneralBattle *b) { partner(b)->moves[1] = 226; }
+static void p_alone(C3GeneralBattle *b) { partner(b)->hp = 0; }
+static void p_insomnia(C3GeneralBattle *b) { mark(b)->ability = 0x0F; }
+static void p_yawn_guard(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void p_yawn_status(C3GeneralBattle *b) { mark(b)->status = C3_GB_POISON; }
+static void p_drowsy(C3GeneralBattle *b) { mark(b)->yawn = 2; }
+static void p_yawn_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; }
+static void p_all_states(C3GeneralBattle *b)
+{
+    p_reserves(b); p_lovers(b);
+    C3GeneralMon *m = mark(b);
+    m->seeded_by = 1; m->love = 1; m->tormented = 1; m->taunt = 2; m->yawn = 2; m->last_move = 1;
+    m->disabled_move = 2; m->disable_turns = 3; m->encore_move = 1; m->encore_turns = 3;
+}
+static void check_volatile_moves(C3GeneralBattle *b)
+{
+    typed_row(202, 47, 0, 0, 5, 0);     /* Focus Energy: a move with no power */
+    typed_row(211, 0, 40, 0, 0, 0);     /* a Normal hit, never misses */
+    typed_row(220, 84, 0, 12, 0, 90);   /* Leech Seed */
+    typed_row(221, 86, 0, 0, 0, 0);     /* Disable */
+    typed_row(222, 90, 0, 0, 0, 0);     /* Encore */
+    typed_row(223, 120, 0, 0, 0, 0);    /* Attract */
+    typed_row(224, 165, 0, 17, 0, 0);   /* Torment */
+    typed_row(225, 175, 0, 17, 0, 0);   /* Taunt */
+    typed_row(226, 176, 0, 0, 5, 0);    /* Helping Hand, priority +5 */
+    pack.bytes[128 + 226 * 56] = 5;
+    typed_row(227, 187, 0, 0, 0, 100);  /* Yawn (accuracy 100, never rolled) */
+    typed_row(201, 28, 0, 0, 0, 100);   /* Roar */
+    {   /* Leech Seed: the foe is seeded and at the end of the turn loses
+         * 999/8 = 124 to the hero's lead, which gains it. */
+        vol_hit(b, 700, 220, p_hurt_lead);
+        CHECK(mark(b)->seeded_by == 1 && count_text(b, "Foe FOE was seeded!", 2) == 1);
+        CHECK(count_text(b, "Foe FOE's health is sapped by LEECH SEED!", 0) == 1);
+        CHECK(mark(b)->hp == 999 - 124 && lead(b)->hp >= 500 + 124 - 10 && lead(b)->hp <= 500 + 124);
+        int sap = text_index(b, "sapped"), hurt = -1;
+        for (uint32_t i = (uint32_t)sap; i < b->event_count; ++i) if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 2) { hurt = (int)i; break; }
+        CHECK(hurt > sap && b->events[hurt].damage == 124);
+        /* Missed: "evaded"; seeded already: "evaded"; a Grass target is not affected. */
+        unsigned evaded = 0, seeded = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            vol_hit(b, spread(k), 220, NULL);
+            evaded += count_text(b, "Foe FOE evaded the attack!", 2);
+            seeded += mark(b)->seeded_by == 1;
+            CHECK(count_text(b, "attack missed", -1) == 0);
+        }
+        CHECK(evaded + seeded == 60 && evaded > 0 && evaded < 15);
+        vol_hit(b, 701, 220, p_seeded);
+        CHECK(count_text(b, "Foe FOE evaded the attack!", 2) == 1 && count_text(b, "was seeded", -1) == 0);
+        vol_hit(b, 702, 220, p_grass);
+        CHECK(!mark(b)->seeded_by && count_text(b, "It doesn't affect Foe FOE...", 2) == 1);
+        /* The planter's position empty: no drain, the seed stays. */
+        vol_hit(b, 703, 211, p_seeded_gone);
+        CHECK(count_text(b, "sapped", -1) == 0 && mark(b)->seeded_by == 2 && mark(b)->hp < 999);
+        /* Liquid Ooze: the planter is hurt by what it would have gained. */
+        vol_hit(b, 704, 211, p_ooze);
+        CHECK(count_text(b, "It sucked up the LIQUID OOZE!", 0) == 1 && lead(b)->hp <= 999 - 124);
+    }
+    {   /* Disable: the foe's last move (move 1, its only one with PP) for
+         * 3..5 turns; the foe, slower, is stopped before its move this turn
+         * and spends no PP; it then has only Struggle. */
+        unsigned seen[6] = {0};
+        for (uint32_t k = 0; k < 40; ++k) {
+            vol_hit(b, spread(k) + 7, 221, p_used1);
+            CHECK(count_text(b, "was disabled!", 2) == 1 && count_text(b, "is disabled!", 2) == 1 && moves_by(b, 2) == 0);
+            CHECK(mark(b)->disabled_move == 1 && mark(b)->disable_turns >= 2 && mark(b)->disable_turns <= 4 && mark(b)->pp[0] == 30);
+            ++seen[mark(b)->disable_turns + 1];
+        }
+        CHECK(seen[3] && seen[4] && seen[5]);
+        CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 0);
+        CHECK(c3_general_battle_move_refusal(b, &pack, 2, 0, NULL, 0) == 1);
+        vol_hit(b, 710, 221, p_used_none); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->disable_turns);
+        vol_hit(b, 711, 221, p_used_dry); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->disable_turns);
+        vol_hit(b, 712, 221, p_disabled); CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->disable_turns == 3);
+        /* The last turn: still stopped, then 0x75B6; a move gone from its slot ends quietly. */
+        vol_hit(b, 713, 211, p_disable_ends);
+        CHECK(count_text(b, "Foe FOE is disabled no more!", 2) == 1 && !mark(b)->disable_turns && !mark(b)->disabled_move);
+        CHECK(text_index(b, "is disabled!") < text_index(b, "is disabled no more!"));
+        vol_hit(b, 714, 211, p_disable_gone);
+        CHECK(!mark(b)->disable_turns && count_text(b, "disabled", -1) == 0 && moves_by(b, 2) == 1);
+    }
+    {   /* Encore: the foe's last move (2, in slot 1) for 3..6 turns; chosen
+         * before the Encore, its move this turn becomes move 2 all the same. */
+        unsigned seen[7] = {0}, other = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            vol_hit(b, spread(k) + 11, 222, p_encore_two);
+            CHECK(count_text(b, "Foe FOE got an ENCORE!", 2) == 1 && foe_move_used(b) == 2);
+            CHECK(mark(b)->encore_move == 2 && mark(b)->encore_slot == 1 && mark(b)->encore_turns >= 2 && mark(b)->encore_turns <= 5);
+            ++seen[mark(b)->encore_turns + 1];
+            CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 2 && c3_general_battle_encore_slot(b, 2) == 2);
+            vol_hit(b, spread(k) + 11, 211, p_two_moves);
+            other += foe_move_used(b) == 1;
+        }
+        CHECK(seen[3] && seen[4] && seen[5] && seen[6] && other > 5);
+        /* The hero's partner, aimed at its own lead with move 2, is Encored
+         * into move 1 by the faster foe first: that goes at a foe instead. */
+        unsigned landed = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            vol_hit(b, spread(k) + 23, 211, p_encore_partner);
+            if (!partner(b)->encore_turns) continue;
+            ++landed;
+            for (uint32_t i = 0; i < b->event_count; ++i)
+                if (b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == 1) CHECK(b->events[i].move == 1 && b->events[i].target == 2);
+        }
+        CHECK(landed > 3);
+        vol_hit(b, 720, 222, p_used_none); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->encore_turns);
+        vol_hit(b, 721, 222, p_used_struggle); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->encore_turns);
+        vol_hit(b, 722, 222, p_used_dry); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->encore_turns);
+        vol_hit(b, 723, 222, p_encored); CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->encore_turns == 2);
+        vol_hit(b, 724, 211, p_encore_ends);
+        CHECK(count_text(b, "Foe FOE's ENCORE ended!", 2) == 1 && !mark(b)->encore_turns && !c3_general_battle_encore_slot(b, 2));
+        /* Its slot out of PP ends it too; the hero's encored lead is held to that slot. */
+        vol_hit(b, 726, 211, p_encore_dry);
+        CHECK(mark(b)->pp[0] == 0 && count_text(b, "Foe FOE's ENCORE ended!", 2) == 1 && !mark(b)->encore_turns);
+        vol_hit(b, 725, 211, p_encore_ends);
+        lead(b)->encore_move = 2; lead(b)->encore_slot = 1; lead(b)->encore_turns = 3; lead(b)->moves[1] = 2;
+        CHECK(c3_general_battle_legal_moves(b, &pack, 0) == 2);
+        C3GeneralCommand bad = {0, 0, 2}, good = {0, 1, 2};
+        CHECK(!c3_general_battle_command_valid(b, &pack, 0, bad) && c3_general_battle_command_valid(b, &pack, 0, good));
+        lead(b)->pp[1] = 0;
+        CHECK(c3_general_battle_legal_moves(b, &pack, 0) == 0);
+    }
+    {   /* Attract: the foe falls in love and, every move after, half the
+         * time is immobilized (one draw, rand & 1). */
+        unsigned stuck = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            vol_hit(b, spread(k) + 13, 223, p_lovers);
+            CHECK(mark(b)->love == 1 && count_text(b, "Foe FOE fell in love!", 2) == 1);
+            CHECK(count_text(b, "Foe FOE is in love with HERO!", -1) == 1);
+            stuck += count_text(b, "Foe FOE is immobilized by love!", -1);
+            CHECK(moves_by(b, 2) + count_text(b, "immobilized", -1) == 1);
+        }
+        CHECK(stuck > 15 && stuck < 45);
+        vol_hit(b, 730, 223, p_same); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->love);
+        vol_hit(b, 731, 223, p_neuter); CHECK(count_text(b, "But it failed!", 0) == 1 && !mark(b)->love);
+        vol_hit(b, 732, 223, p_in_love); CHECK(count_text(b, "But it failed!", 0) == 1);
+        vol_hit(b, 733, 223, p_oblivious);
+        CHECK(count_text(b, "Foe FOE's Oblivious prevents romance!", 2) == 1 && !mark(b)->love);
+        /* It ends when the one it loves leaves the field. */
+        vol_hit(b, 734, 223, p_lovers);
+        b->party_count[0] = 3; b->party[0][2] = b->party[0][0]; b->party[0][2].love = 0;
+        C3GeneralCommand sw[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, sw, error));
+        CHECK(!mark(b)->love && count_text(b, "in love", -1) == 0);
+    }
+    {   /* Torment: the last move can't be chosen again (Struggle can). */
+        vol_hit(b, 740, 224, p_two_moves);
+        CHECK(mark(b)->tormented && count_text(b, "Foe FOE was subjected to TORMENT!", 2) == 1);
+        unsigned used = foe_move_used(b);
+        CHECK((used == 1 || used == 2) && mark(b)->last_move == used);
+        CHECK(c3_general_battle_legal_moves(b, &pack, 2) == (used == 1 ? 2 : 1));
+        vol_again(b, 0);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && foe_move_used(b) != used);
+        vol_hit(b, 741, 224, p_tormented); CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->tormented);
+        mark(b)->last_move = 165; mark(b)->moves[2] = 165; mark(b)->pp[2] = 5;
+        CHECK(c3_general_battle_legal_moves(b, &pack, 2) & 4);
+        char text[128];
+        lead(b)->tormented = 1; lead(b)->last_move = lead(b)->moves[1];
+        CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 2);
+        CHECK(!strcmp(text, "HERO can't use the same move twice in a row due to the TORMENT!"));
+    }
+    {   /* Taunt: 2 turns; a move with no power is stopped at its use
+         * (the foe chose it before) and can't be chosen. */
+        vol_hit(b, 750, 225, p_status_foe);
+        CHECK(count_text(b, "Foe FOE fell for the TAUNT!", 2) == 1 && mark(b)->taunt == 1);
+        CHECK(count_text(b, "after the TAUNT!", 2) == 1 && count_text(b, "pumped", -1) == 0 && moves_by(b, 2) == 0 && mark(b)->pp[0] == 30);
+        CHECK(mark(b)->last_move == 0xFFFFu);   /* stopped before its move: no last move */
+        CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 0 && c3_general_battle_move_refusal(b, &pack, 2, 0, NULL, 0) == 3);
+        vol_again(b, 0);
+        CHECK(mark(b)->taunt == 0 && c3_general_battle_legal_moves(b, &pack, 2) == 1);
+        vol_hit(b, 751, 225, p_taunted); CHECK(count_text(b, "But it failed!", 0) == 1);
+        /* The menu's lines, and the code order: no PP wins over Taunt. */
+        char text[128];
+        vol_hit(b, 752, 211, NULL);
+        lead(b)->taunt = 1; lead(b)->moves[1] = 202;
+        CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 3 && strstr(text, "HERO can't use ") && strstr(text, " after the TAUNT!"));
+        CHECK(c3_general_battle_move_refusal(b, &pack, 0, 0, text, sizeof text) == 0 && !text[0]);
+        lead(b)->pp[1] = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 6);
+        lead(b)->pp[1] = 5; lead(b)->disabled_move = 202; lead(b)->disable_turns = 2;
+        CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 3);
+        lead(b)->taunt = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 1 && strstr(text, " is disabled!"));
+    }
+    {   /* Helping Hand: the partner (priority +5) goes first; the lead's
+         * hit has x1.5 power (40 -> 60). Alone, it fails; it lasts the turn. */
+        unsigned lo = 999, hi = 0, hlo = 999, hhi = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            unsigned v = vol_hit(b, spread(k) + 17, 211, NULL);
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            v = vol_hit(b, spread(k) + 17, 211, p_helper);
+            CHECK(count_text(b, "HERO is ready to help HERO!", 0) == 1);
+            CHECK(partner(b)->helping == 0 && b->events[0].actor == 1);
+            if (v < hlo) hlo = v;
+            if (v > hhi) hhi = v;
+            for (unsigned i = 0; i < 2; ++i) CHECK(!b->party[0][i].helping);
+        }
+        /* 23..28 with STAB; power 60: 35..42. */
+        CHECK(lo >= 23 && hi <= 28 && hlo >= 35 && hhi <= 42);
+        vol_hit(b, 760, 226, p_alone);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "ready to help", -1) == 0);
+    }
+    {   /* Yawn: no accuracy roll; at the second end of turn the foe falls
+         * asleep for 2..5 turns. */
+        for (uint32_t k = 0; k < 20; ++k) {
+            vol_hit(b, spread(k) + 19, 227, p_yawn_blind);
+            CHECK(count_text(b, "HERO made Foe FOE drowsy!", 2) == 1 && mark(b)->yawn == 1 && !mark(b)->status);
+        }
+        vol_again(b, 1);
+        CHECK(mark(b)->status == C3_GB_SLEEP && !mark(b)->yawn && count_text(b, "Foe FOE fell asleep!", 2) == 1);
+        CHECK(mark(b)->status_turns >= 2 && mark(b)->status_turns <= 5);
+        vol_hit(b, 770, 227, p_insomnia);
+        CHECK(count_text(b, "Foe FOE's Insomnia made it ineffective!", 2) == 1 && !mark(b)->yawn);
+        vol_hit(b, 771, 227, p_yawn_guard);
+        CHECK(count_text(b, "Foe FOE is protected by SAFEGUARD!", 2) == 1 && !mark(b)->yawn);
+        vol_hit(b, 772, 227, p_yawn_status); CHECK(count_text(b, "But it failed!", 2) == 1 && !mark(b)->yawn);
+        vol_hit(b, 773, 227, p_drowsy); CHECK(count_text(b, "But it failed!", 2) == 1 && mark(b)->yawn == 1 && !mark(b)->status);
+        /* Statused before it comes due: no sleep. */
+        vol_hit(b, 774, 211, p_drowsy);
+        mark(b)->status = C3_GB_POISON; vol_again(b, 1);
+        CHECK(mark(b)->status == C3_GB_POISON && !mark(b)->yawn && count_text(b, "fell asleep", -1) == 0);
+    }
+    {   /* Leaving the field (Roar) clears them all; the newcomer has none. */
+        vol_hit(b, 780, 201, p_all_states);
+        CHECK(count_text(b, "was dragged out!", -1) == 1);
+        const C3GeneralMon *old = &b->party[1][0];
+        CHECK(!old->seeded_by && !old->love && !old->tormented && !old->taunt && !old->yawn && !old->last_move &&
+              !old->disable_turns && !old->disabled_move && !old->encore_turns && !old->encore_move);
+        CHECK(!mark(b)->seeded_by && !mark(b)->love && count_text(b, "sapped", -1) == 0);
+    }
+    {   /* Hash and mirror. */
+        vol_hit(b, 790, 211, p_lovers);
+        mark(b)->love = 1; mark(b)->seeded_by = 1;
+        uint32_t h = c3_general_battle_hash(b);
+        static C3GeneralBattle m;
+        c3_general_battle_mirror(b, &m);
+        CHECK(m.party[0][m.active[0][0]].seeded_by == 3 && m.party[0][m.active[0][0]].love == 3);
+        C3GeneralMon *y = mark(b);
+        y->love = 2; CHECK(c3_general_battle_hash(b) != h); y->love = 1;
+        y->taunt = 1; CHECK(c3_general_battle_hash(b) != h); y->taunt = 0;
+        y->encore_move = 9; CHECK(c3_general_battle_hash(b) != h); y->encore_move = 0;
+        y->last_move ^= 1; CHECK(c3_general_battle_hash(b) != h); y->last_move ^= 1;
+        y->gender ^= 1; CHECK(c3_general_battle_hash(b) != h); y->gender ^= 1;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}
 static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
@@ -1331,7 +1631,8 @@ int main(void)
     check_damage_abilities(&b);
     check_status_abilities(&b);
     check_status_moves(&b);
+    check_volatile_moves(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves ok");
     return 0;
 }

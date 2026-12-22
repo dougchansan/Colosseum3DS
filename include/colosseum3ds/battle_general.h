@@ -132,6 +132,18 @@ typedef struct C3GeneralMon {
      * (Foresight / Odor Sleuth: evasion ignored, Normal and Fighting moves
      * hit a Ghost). */
     uint8_t trapped_by, focus_energy, curled, minimized, identified;
+    /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
+     * field. last_move: the move it last used (0 none yet, 0xFFFF when its
+     * last action was stopped before the move, as Ruby / Sapphire's
+     * MOVEEND); Disable (disabled_move for disable_turns, 3..5), Encore
+     * (encore_move in encore_slot for encore_turns, 3..6), seeded_by
+     * (Leech Seed: the planter's battle position + 1, which the drain
+     * heals), love (Attract: the position + 1 it loves, cleared when that
+     * Pokemon leaves), tormented, taunt (turns left, 2), yawn (turns to
+     * sleep, 2), helping (Helping Hand this turn: power x1.5). gender: 0
+     * male, 1 female, 2 none (pokemonGetSex). */
+    uint16_t last_move, disabled_move, encore_move;
+    uint8_t disable_turns, encore_slot, encore_turns, seeded_by, love, tormented, taunt, yawn, helping, gender;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {
@@ -485,6 +497,14 @@ int c3_general_effect_modelled(uint16_t effect);
  * Block, Spider Web: fightFloorCheckFightActionFightOutPokemonIrekaeSelect,
  * fight_common 0x76FB "{0d} can't be switched out!"). */
 int c3_general_battle_trapped(const C3GeneralBattle *battle, unsigned position);
+/* Why the Pokemon at position can't pick the move in slot (fn_801FFEC8):
+ * 0 usable, 1 Disable, 2 Torment, 3 Taunt, 6 no PP, 7 no move. For 1-3 the
+ * menu's refusal (fight_common 0x75FD / 0x75FE / 0x75FF) goes to text. */
+int c3_general_battle_move_refusal(const C3GeneralBattle *battle, const C3BattlePack *pack, unsigned position,
+                                   unsigned slot, char *text, size_t size);
+/* Encore's slot + 1 for the Pokemon at position, 0 when it has none: its
+ * menu is skipped (fn_801FF1BC queues the slot). */
+unsigned c3_general_battle_encore_slot(const C3GeneralBattle *battle, unsigned position);
 
 /* The gift Pokemon of fn_801CADA8 (script native D9) kind 1..6, built as
  * heroPokemonGet* (hero_pokemon.c, retail 80130660..80130CD8) does:
