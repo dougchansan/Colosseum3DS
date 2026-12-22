@@ -1,0 +1,19 @@
+# Defect 94: Lab B1 (0x43) south shutter, then the Peon ambush at the
+# console's frame time, for build/test_story_route. Start: the DOWN ST. KEY
+# save (private: playtest run-deploy35/test-save-lab-down-st-key-66.gci) with
+# a boot folder holding f043 (private/world/boot).
+# The floor's main loop (function 4) tests a 2-unit strip (z 22.6..24.6) once
+# per pass and waits two frames a pass. With each wait taking its own tick
+# at ~29 fps the hero moved ~2.6 units between tests and could step over the
+# strip; a wait's overrun now carries into the next one in the same tick.
+partner
+floor 0x43 0 0x42
+at 0 -10
+menu_use 0x1ff
+expect 0xaef 1
+tick 0.0345
+# 10.4 and 10.0 were the start points the strip was missed from.
+at 0 10.4
+approach 0 40
+run 120
+expect 0xaa3 1

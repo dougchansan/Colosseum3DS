@@ -18,6 +18,9 @@
 #define SCENE_MODEL_MARKER 0x4333534Du
 #define MAX_WAYPOINTS 64u /* Phenac actor 24 allocates 36 points (bank 013E0E00 fn 34). */
 
+/* At most this much of a tick's overrun carries into the next timed wait, so
+ * a long stall does not let a script race through its waits. */
+#define C3_STORY_WAIT_CARRY (4.0f/60.0f)
 typedef enum { W_NONE, W_SECONDS, W_TASK, W_MOTION, W_MOVE, W_CAMERA,
                W_ASIDE, /* native E8: the follower steps aside */
                W_CAMERA_MOVE, W_FADE, W_MESSAGE, W_CHOICE, W_BATTLE, W_NAME, W_ITEM, W_DOOR, W_SHOP, W_MENU_FLOOR, W_JINGLE, W_DIALOG,
@@ -27,6 +30,9 @@ typedef struct {
     C3StoryCall call;
     Wait wait;
     float remaining;
+    /* Time a finished timed wait overran by in this tick: the next timed
+     * wait of the same tick starts that much spent (see the task loop). */
+    float credit;
     uint32_t value, stage;
     int child_finished;
     uint32_t pending_message; const char *pending_speaker; /* W_DIALOG */
@@ -2204,6 +2210,7 @@ static int wait_task(Impl *s,RunTask *t,float seconds,uint16_t *pressed,char *er
     case W_NONE:return 1;
     case W_SECONDS:
         t->remaining-=seconds;if(t->remaining>0)return 1;
+        t->credit=fminf(-t->remaining,C3_STORY_WAIT_CARRY);
         return resume(s,t,0,error);
     case W_JINGLE:
         if(jingle_playing(s,t,seconds))return 1;
@@ -3188,7 +3195,8 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
         if(!t->key||!c3_story_active(&s->vm,t->key))continue;
         if(t->key==s->talk_held)continue;
         if(!wait_task(s,t,seconds,&pressed,error))return 0;
-        if(t->wait!=W_NONE)continue;
+        /* A wait resumed into a new one (a menu program's) keeps no carry. */
+        if(t->wait!=W_NONE){t->credit=0;continue;}
         for(unsigned calls=0;calls<128;++calls){
             C3StoryStatus status=c3_story_step(&s->vm,t->key,1024,&t->call,error);
             if(status==C3_STORY_FAILED)return 0;
@@ -3203,9 +3211,20 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
             }
             if(status==C3_STORY_RUNNING)break;
             if(!run_native(s,t,error))return 0;
+            /* The original counts waits in 60 Hz frames. At a lower frame
+             * rate one tick spans several of them, so a timed wait the
+             * overrun already covers ends in this tick: a loop that waits a
+             * frame or two per pass still tests the hero once a tick (#94:
+             * Lab B1's 2-unit ambush strip, stepped over at ~29 fps when
+             * each wait took its own tick). */
+            if(t->wait==W_SECONDS&&t->credit>0){
+                t->remaining-=t->credit;t->credit=0;
+                if(t->remaining<=0){t->credit=fminf(-t->remaining,C3_STORY_WAIT_CARRY);if(!resume(s,t,0,error))return 0;continue;}
+            }
             if(t->wait!=W_NONE)break;
             if(calls==127)return fail(error,"Story task exceeded one-frame native budget");
         }
+        t->credit=0;
     }
     if(s->talk_key&&!c3_story_active(&s->vm,s->talk_key)){
         log_line(s,"story_talk_complete task=%u",s->talk_key);
