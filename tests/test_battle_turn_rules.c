@@ -2411,6 +2411,194 @@ static void check_uproar(C3GeneralBattle *b)
     for (unsigned id = 171; id <= 191; ++id) move_row(id, 0, 0, 1);
 }
 
+/* #120, seventh batch: the battle terrain's moves, by the battle floor's
+ * tikeiDataId (encounter record +64; tikeiData 0x80363C00). Secret Power
+ * (effect 197, WS_HIMITUNOTIKARA then EffectHit) and Nature Power (effect
+ * 173, callterrainattack fn_80216410). */
+static void set_terrain(unsigned t) { pack.bytes[128 + MOVES * 56 + SPECIES * 284 + 18 * 44 + 8 * 0x194 + 64] = (uint8_t)t; }
+static void t_foe_dust(C3GeneralBattle *b) { p_alone(b); mark(b)->ability = 0x13; }
+static void t_foe_clear(C3GeneralBattle *b) { p_alone(b); mark(b)->ability = 0x1D; }
+static void t_foe_floor(C3GeneralBattle *b) { p_alone(b); mark(b)->stages[5] = -6; }
+static void t_foe_paralyzed(C3GeneralBattle *b) { p_alone(b); mark(b)->status = C3_GB_PARALYSIS; }
+static void t_foe_guarded(C3GeneralBattle *b) { p_alone(b); b->safeguard[1] = 5; }
+static void t_serene(C3GeneralBattle *b) { p_alone(b); lead(b)->ability = 0x20; }
+static void t_lead_taunted(C3GeneralBattle *b) { p_alone(b); lead(b)->taunt = 2; }
+/* Which Secret Power side effects the lone foe shows, one bit per terrain row. */
+static unsigned sp_marks(const C3GeneralBattle *b)
+{
+    const C3GeneralMon *m = &b->party[1][b->active[1][0]];
+    unsigned v = 0;
+    if (m->status == C3_GB_POISON) v |= 1u << 0;
+    if (m->status == C3_GB_SLEEP) v |= 1u << 1;
+    if (m->stages[5] == -1) v |= 1u << 2;
+    if (m->stages[1] == -1) v |= 1u << 3;
+    if (m->stages[0] == -1) v |= 1u << 4;
+    if (m->stages[4] == -1) v |= 1u << 5;
+    if (count_text(b, "became confused!", 2)) v |= 1u << 6;
+    if (count_text(b, "Foe FOE flinched!", -1)) v |= 1u << 7;
+    if (m->status == C3_GB_PARALYSIS) v |= 1u << 8;
+    return v;
+}
+static unsigned sp_texts(const C3GeneralBattle *b)
+{
+    return count_text(b, "poisoned", -1) + count_text(b, "asleep", -1) + count_text(b, "fell", -1) + count_text(b, "lower", -1) +
+           count_text(b, "confused", -1) + count_text(b, "flinch", -1) + count_text(b, "may be unable", -1) +
+           count_text(b, "prevents", -1) + count_text(b, "SAFEGUARD", -1);
+}
+static void check_terrain_moves(C3GeneralBattle *b)
+{
+    uint8_t *terrain_byte = pack.bytes + 128 + MOVES * 56 + SPECIES * 284 + 18 * 44 + 8 * 0x194 + 64, saved = *terrain_byte;
+    typed_row(290, 197, 70, 0, 0, 0); pack.bytes[128 + 290 * 56 + 5] = 30;   /* Secret Power, no accuracy roll */
+    typed_row(267, 173, 0, 0, 1, 1);   /* Nature Power: accuracy 1 that is never rolled */
+    typed_row(129, 17, 40, 0, 4, 0);  pack.bytes[128 + 129 * 56 + 7] = 1;    /* Swift (building) */
+    typed_row(56, 0, 40, 11, 0, 0);   pack.bytes[128 + 56 * 56 + 7] = 1;     /* Hydro Pump (underwater) */
+    typed_row(89, 147, 40, 4, 6, 0);  pack.bytes[128 + 89 * 56 + 7] = 1;     /* Earthquake (sand) */
+    typed_row(78, 67, 0, 12, 0, 0);   pack.bytes[128 + 78 * 56 + 7] = 1;     /* Stun Spore (grass) */
+    typed_row(251, 111, 0, 0, 7, 0);  pack.bytes[128 + 251 * 56] = 3;        /* Protect */
+    {   /* The terrain is the encounter's battle floor byte. */
+        C3BattleEncounterInfo info;
+        set_terrain(7);
+        CHECK(c3_battle_pack_info(&pack, 0, &info) && info.terrain == 7);
+        own_turn(b, 1100, 202, 202, p_alone, idle);
+        CHECK(b->info.terrain == 7);
+    }
+    {   /* Each terrain's side effect, and no other; never certain. Past the
+         * table reads as building (paralysis). */
+        for (unsigned t = 0; t < 10; ++t) {
+            unsigned want = 1u << (t < 9 ? t : 8), seen = 0, landed = 0;
+            set_terrain(t);
+            for (uint32_t k = 0; k < 60; ++k) {
+                own_turn(b, spread(k) + 1101 + t * 97, 290, 202, p_alone, idle);
+                unsigned v = sp_marks(b);
+                CHECK((v & ~want) == 0);
+                seen |= v; landed += v != 0;
+                CHECK(uses_of(b, 0, 290) == 1 && hp_lost(b, 2) > 0);
+            }
+            CHECK(seen == want && landed < 60);
+        }
+    }
+    {   /* One draw % 100 met at <= 30 (31%); Serene Grace 60 (61%). */
+        unsigned plain = 0, serene = 0;
+        set_terrain(8);
+        for (uint32_t k = 0; k < 200; ++k) {
+            own_turn(b, spread(k) + 1301, 290, 202, p_alone, idle);
+            plain += sp_marks(b) != 0;
+            own_turn(b, spread(k) + 1302, 290, 202, t_serene, idle);
+            serene += sp_marks(b) != 0;
+        }
+        CHECK(plain >= 40 && plain <= 85 && serene >= 95 && serene <= 150);
+    }
+    {   /* Silent failures: Shield Dust stops every row; Clear Body a drop; a
+         * stage at -6; a foe already paralyzed; Safeguard the status rows
+         * but not the drops. */
+        for (unsigned t = 0; t < 9; ++t) {
+            set_terrain(t);
+            for (uint32_t k = 0; k < 20; ++k) {
+                own_turn(b, spread(k) + 1401 + t * 31, 290, 202, t_foe_dust, idle);
+                CHECK(sp_marks(b) == 0 && sp_texts(b) == 0);
+            }
+        }
+        unsigned drops = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            set_terrain(3);
+            own_turn(b, spread(k) + 1501, 290, 202, t_foe_clear, idle);
+            CHECK(mark(b)->stages[1] == 0 && sp_texts(b) == 0);
+            set_terrain(2);
+            own_turn(b, spread(k) + 1502, 290, 202, t_foe_floor, idle);
+            CHECK(mark(b)->stages[5] == -6 && sp_texts(b) == 0);
+            set_terrain(8);
+            own_turn(b, spread(k) + 1503, 290, 202, t_foe_paralyzed, idle);
+            CHECK(count_text(b, "may be unable", -1) == 0);
+            set_terrain(0);
+            own_turn(b, spread(k) + 1504, 290, 202, t_foe_guarded, idle);
+            CHECK(!mark(b)->status && sp_texts(b) == 0);
+            set_terrain(1);
+            own_turn(b, spread(k) + 1506, 290, 202, t_foe_guarded, idle);
+            CHECK(!mark(b)->status && sp_texts(b) == 0);
+            set_terrain(3);
+            own_turn(b, spread(k) + 1505, 290, 202, t_foe_guarded, idle);
+            drops += mark(b)->stages[1] == -1;
+        }
+        CHECK(drops > 0);
+    }
+    {   /* Nature Power: its name, 0x75D7, then the terrain's move used in
+         * full; no accuracy roll of its own; one PP from its own slot; the
+         * last move stays Nature Power. */
+        set_terrain(8);
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 1601, 267, 202, p_alone, idle);
+            int first = -1, turned = -1, called = -1;
+            for (uint32_t i = 0; i < b->event_count; ++i) {
+                const C3GeneralEvent *e = &b->events[i];
+                if (e->kind == C3_GB_EVENT_MOVE && e->actor == 0 && e->move == 267 && first < 0) first = (int)i;
+                if (strstr(e->text, " turned into ") && turned < 0) turned = (int)i;
+                if (e->kind == C3_GB_EVENT_MOVE && e->actor == 0 && e->move == 129 && called < 0) called = (int)i;
+            }
+            CHECK(first >= 0 && turned == first + 1 && called == turned + 1);
+            CHECK(uses_of(b, 0, 267) == 1 && uses_of(b, 0, 129) == 1 && count_text(b, " turned into ", -1) == 1);
+            CHECK(hp_lost(b, 2) > 0 && count_text(b, "missed", -1) == 0);
+            CHECK(lead(b)->last_move == 267 && lead(b)->pp[0] == 29 && lead(b)->pp[1] == 30 && lead(b)->pp[2] == 30 && lead(b)->pp[3] == 30);
+        }
+    }
+    {   /* The called move's own accuracy (Hydro Pump at 1) and its status
+         * effect (Stun Spore). */
+        unsigned missed = 0;
+        set_terrain(3);
+        pack.bytes[128 + 56 * 56 + 4] = 1;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 1701, 267, 202, p_alone, idle);
+            missed += count_text(b, "attack missed!", -1);
+        }
+        pack.bytes[128 + 56 * 56 + 4] = 0;
+        CHECK(missed >= 15);
+        set_terrain(0);
+        own_turn(b, 1702, 267, 202, p_alone, idle);
+        CHECK(uses_of(b, 0, 78) == 1 && mark(b)->status == C3_GB_PARALYSIS);
+        /* Taunt sees Nature Power, a status move: the menu refuses it. */
+        set_terrain(8);
+        own_turn(b, 1703, 1, 202, t_lead_taunted, idle);
+        lead(b)->moves[1] = 267; lead(b)->pp[1] = 10;
+        CHECK(!(c3_general_battle_legal_moves(b, &pack, 0) >> 1 & 1u));
+    }
+    {   /* Protect is checked against the called move (Swift's flag), though
+         * Nature Power's own row has none. */
+        set_terrain(8);
+        own_turn(b, 1801, 267, 251, p_alone, idle);
+        CHECK(count_text(b, "protected itself!", 2) == 2 && hp_lost(b, 2) == 0 && uses_of(b, 0, 129) == 1);
+    }
+    {   /* A one-target move goes to a random foe whatever was chosen; one
+         * draw even against a lone foe. Spread moves draw none and reach
+         * as their range says (Earthquake: the partner too). */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        unsigned hit2 = 0, hit3 = 0;
+        set_terrain(3);
+        for (uint32_t k = 0; k < 40; ++k) {
+            setup(b, spread(k) + 1901, sp, 2);
+            lead(b)->moves[0] = 267; foes_use(b, 202);
+            C3GeneralCommand c[2] = {{0, 0, 2}, idle};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            for (uint32_t i = 0; i < b->event_count; ++i)
+                if (b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].move == 56) { hit2 += b->events[i].target == 2; hit3 += b->events[i].target == 3; }
+        }
+        CHECK(hit2 && hit3 && hit2 + hit3 == 40);
+        for (unsigned t = 3; t <= 8; t += 5) {
+            uint16_t direct = t == 3 ? 56 : 129;
+            own_turn(b, 1902, 267, 202, p_alone, idle);
+            uint64_t via = b->rng.draws;
+            own_turn(b, 1902, direct, 202, p_alone, idle);
+            CHECK(via == b->rng.draws + (t == 3 ? 1u : 0u));
+            set_terrain(8);
+        }
+        set_terrain(2);
+        setup(b, 1903, sp, 2);
+        lead(b)->moves[0] = 267; foes_use(b, 202);
+        {C3GeneralCommand c[2] = {{0, 0, 2}, idle};
+         CHECK(c3_general_battle_turn(b, &pack, c, error));}
+        CHECK(uses_of(b, 0, 89) == 1 && lost_by(b, 1, 0) > 0 && lost_by(b, 2, 0) > 0 && lost_by(b, 3, 0) > 0);
+    }
+    *terrain_byte = saved;
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -2549,7 +2737,8 @@ int main(void)
     check_rampage(&b);
     check_lock_moves(&b);
     check_uproar(&b);
+    check_terrain_moves(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves ok");
     return 0;
 }

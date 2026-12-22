@@ -154,7 +154,7 @@ int c3_battle_pack_info(const C3BattlePack *p,uint32_t id,C3BattleEncounterInfo 
     i.trainer_kind=be16(trainer+2);i.prize_base=be16(kind);i.party_count=r[2];
     i.bgm=be32(enc+12);if(!i.bgm)i.bgm=be32(floor+12);if(!i.bgm)i.bgm=be32(kind+8);if(!i.bgm)i.bgm=1;
     i.intro_wzx=be32(enc+20);if(!i.intro_wzx)i.intro_wzx=be32(floor+8);
-    i.environment_sound=be32(floor+16);
+    i.environment_sound=be32(floor+16);i.terrain=floor[0];
     {const uint8_t *k=r+88;i.back_save=k[0];i.use_item=k[4];i.can_run=k[6];i.get_exp=k[8];i.get_money=k[9];
      i.money_pool=k[10];i.critical=k[14];i.partner_aura=k[15];i.hyper_mode=k[22];}
     for(unsigned k=0;k<i.party_count;++k){const uint8_t *m=r+192+k*TRAINER_MON;
@@ -475,8 +475,20 @@ enum {
     E_ENDEAVOR=189,E_ERUPTION=190,E_LOW_KICK=196,
     /* Damaging moves' side effects (#120). */
     E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186,
-    E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159
+    E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
+    /* The battle terrain's moves (#120). */
+    E_NATURE_POWER=173,E_SECRET_POWER=197
 };
+/* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
+ * grass, long grass, sand, underwater, water, pond, mountain, cave,
+ * building. Secret Power's side effect (its FightKoukaId as the matching
+ * Gen-3 hit effect: poison, sleep, accuracy / Defense / Attack / Speed -1,
+ * confusion, flinch, paralysis) and the move Nature Power becomes. Story
+ * floors use grass, sand, underwater, mountain, cave and building; an id
+ * past the table (never used) reads as building here. */
+static const struct{uint8_t effect;uint16_t move;}terrain_table[9]={
+    {E_POISON_HIT,78},{E_SLEEP,75},{73,89},{69,56},{68,57},{70,61},{E_CONFUSE_HIT,157},{E_FLINCH_HIT,247},{E_PARALYZE_HIT,129}};
+static unsigned terrain_of(const C3GeneralBattle *b){return b->info.terrain<9?b->info.terrain:8u;}
 #define MOVE_MIRROR_MOVE 119u
 #define MOVE_ENCORE 227u
 /* fightFloorGetNowTenkouDataId's weather codes. */
@@ -561,7 +573,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_PSYWAVE:case E_COUNTER:case E_FLAIL:case E_PRESENT:case E_MAGNITUDE:case E_MIRROR_COAT:
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
-    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:return 1;
+    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
+    case E_NATURE_POWER:case E_SECRET_POWER:return 1;
     default:return 0;
     }
 }
@@ -1484,6 +1497,26 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     x->last_move=id;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
     if(id==STRUGGLE)effect=E_RECOIL;
+    /* Nature Power (script 0x80377E9E, callterrainattack fn_80216410): no
+     * accuracy or PP step of its own (the one PP its slot lost above is the
+     * called move's ppreduce); 0x75D7 names the terrain's move, whose
+     * script then runs from the start: its attack string, Protect,
+     * accuracy and effects. A one-target move goes to a random foe (one
+     * draw, a lone foe too) whatever was chosen; spread moves draw none.
+     * The last move stays Nature Power (Disable, Encore, Torment). */
+    if(effect==E_NATURE_POWER){uint16_t cid=terrain_table[terrain_of(b)].move;const uint8_t *cm=move_row(p,cid);char cn[C3_GB_NAME];
+        if(!cm)return 0;
+        c3_battle_pack_move_name(p,cid,cn);
+        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s turned into %s!",name,cn))return 0;
+        if(cm[3]==0){unsigned foes[2],nf=0;
+            for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-a/2u)*2u+i;if(alive(b,q))foes[nf++]=q;}
+            c.target=255;
+            if(nf){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
+        if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
+        id=cid;mv=cm;effect=be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+    /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
+     * effect at the row's chance, stopped silently by whatever stops it. */
+    if(effect==E_SECRET_POWER)effect=terrain_table[terrain_of(b)].effect;
     int s=0,delta=0,self=0,hit_stat=0;
     int is_stat=stat_effect(effect,&s,&delta,&self,&hit_stat);
     /* The charge turn: the move's PP is spent now, the attack comes next
@@ -1862,6 +1895,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         switch(effect){case E_POISON_HIT:case E_BURN_HIT:case E_FREEZE_HIT:case E_PARALYZE_HIT:case E_FLINCH_HIT:
             case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
             case E_SKY_ATTACK:case E_THUNDER:secondary=1;break;   /* Sky Attack: a 30% flinch; Thunder: 30% paralysis */
+            case E_SLEEP:secondary=power!=0;break;   /* Secret Power on long grass */
             case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:case E_UPROAR:secondary=1;break;
             case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
@@ -1880,10 +1914,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                  * freeze, paralysis, bad poison, confusion) without a message (#120). */
                 else if(b->safeguard[d/2]&&(effect==E_POISON_HIT||effect==E_TWINEEDLE||effect==E_POISON_TAIL||effect==E_POISON_FANG||
                         effect==E_BURN_HIT||effect==E_BLAZE_KICK||effect==E_FREEZE_HIT||effect==E_PARALYZE_HIT||
-                        effect==E_SEMI_INVULNERABLE||effect==E_THUNDER||effect==E_CONFUSE_HIT)){}
+                        effect==E_SEMI_INVULNERABLE||effect==E_THUNDER||effect==E_CONFUSE_HIT||effect==E_SLEEP)){}
                 else switch(effect){
                 case E_POISON_HIT:case E_TWINEEDLE:case E_POISON_TAIL:if(!inflict_by(b,d,C3_GB_POISON,NO_MON,certain))return 0;break;
                 case E_POISON_FANG:if(!inflict_by(b,d,C3_GB_TOXIC,NO_MON,certain))return 0;break;
+                case E_SLEEP:if(!inflict_by(b,d,C3_GB_SLEEP,NO_MON,certain))return 0;break;
                 case E_BURN_HIT:case E_BLAZE_KICK:if(!inflict_by(b,d,C3_GB_BURN,NO_MON,certain))return 0;break;
                 case E_FREEZE_HIT:if(!inflict(b,d,C3_GB_FREEZE))return 0;break;
                 case E_PARALYZE_HIT:case E_SEMI_INVULNERABLE:case E_THUNDER:if(!inflict_by(b,d,C3_GB_PARALYSIS,NO_MON,certain))return 0;break;

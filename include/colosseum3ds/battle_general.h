@@ -57,6 +57,10 @@ typedef struct C3BattleEncounterInfo {
     uint32_t bgm;
     uint32_t intro_wzx;      /* encounter row +20, else battle floor row +8 */
     uint32_t environment_sound; /* battle floor row +16 */
+    /* The battle floor row's tikeiDataId (byte 0; fight_floor.c:2618, floor
+     * status 0xF): the terrain that picks Secret Power's side effect and
+     * the move Nature Power becomes (tikeiData 0x80363C00). */
+    uint8_t terrain;
     /* FightKindData (encounter fightKind row): backSaveDataFlag (the hero
      * copy is written back to the save, fn_8020B... heroBiosCopy), useItem,
      * nigeru, getExp, getOkane, okanePool, doCriticalAttack and
