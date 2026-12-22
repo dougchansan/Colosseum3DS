@@ -139,6 +139,20 @@ int main(void)
             }
             CHECK(pct ? switched == 20 : switched == 0);
         }
+        /* #120: held by the hero's Mean Look (fn_80235BE4), it never switches. */
+        load(1, 1, 100);
+        for (uint32_t seed = 0; seed < 20; ++seed) {
+            make_party(party, 1, 50, 1, 0);
+            CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+            b.party[0][0].types[0] = b.party[0][0].types[1] = 7;
+            unsigned act = b.active[1][0], bench = 1 - act;
+            C3GeneralMon *f = &b.party[1][act], *g = &b.party[1][bench];
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10; f->trapped_by = 1;
+            memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+            CHECK(c3_general_battle_turn(&b, &pack, c, error));
+            CHECK(b.active[1][0] == act);
+        }
     }
     {   /* fightTrainerAiSelectIrekaeDasuFightPokemon after a faint: three foes,
          * the lead knocked out. Scored (row 1): the fastest reserve (0x21,

@@ -124,6 +124,14 @@ typedef struct C3GeneralMon {
     /* Flash Fire's boost (#107; the original's status 0x3A): set when the
      * Pokemon takes in a Fire move, until it faints or is switched out. */
     uint8_t flash_fire;
+    /* Status moves (#120), each cleared when the Pokemon leaves the field
+     * (fn_80232D28): trapped_by is the battle position + 1 of the Pokemon
+     * whose Mean Look / Block / Spider Web holds it (joutai 0x16; it ends
+     * when that Pokemon leaves), focus_energy joutai 0x0F (+2 critical
+     * stages), curled 0x1A (Defense Curl), minimized 0x23, identified 0x19
+     * (Foresight / Odor Sleuth: evasion ignored, Normal and Fighting moves
+     * hit a Ghost). */
+    uint8_t trapped_by, focus_energy, curled, minimized, identified;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {
@@ -209,6 +217,8 @@ typedef struct C3GeneralBattle {
     uint8_t active_count, party_count[2];
     uint8_t active[2][2];          /* party index per position, 255 = empty */
     uint8_t screens[2][2];         /* Reflect, Light Screen turns per side */
+    /* Safeguard (side joutai 0x4B) and Mist (0x4C) turns per side (#120). */
+    uint8_t safeguard[2], mist[2];
     /* Weather (#102; fightFloorGetNowTenkouDataId): 0 none, 1 sun, 2 rain,
      * 3 sandstorm, 4 hail. weather_turns counts down from 5 for a move's
      * weather; weather_permanent marks an ability's (Drizzle, Sand Stream,
@@ -218,6 +228,10 @@ typedef struct C3GeneralBattle {
      * for Synchronize (#107). Every move clears it first, so it is not part
      * of c3_general_battle_hash. */
     uint8_t sync_status;
+    /* Scratch within one turn: a bit per position a Pokemon was dragged
+     * into by Roar / Whirlwind (#120), for Speed Boost's first-turn rule.
+     * Every turn clears it first; not part of the hash. */
+    uint8_t dragged;
     C3GeneralMon party[2][C3_GB_PARTY];
     uint8_t player_order[C3_GB_PARTY];
     /* Link battles (src/link_battle.c, docs/link-play.md): both sides are
@@ -467,6 +481,10 @@ void c3_general_battle_mirror(const C3GeneralBattle *in, C3GeneralBattle *out);
 /* Whether the general engine models this move's effect exactly as listed
  * (1) or substitutes a plain hit / no effect (0). */
 int c3_general_effect_modelled(uint16_t effect);
+/* 1 when the Pokemon at `position` can't be switched out (Mean Look,
+ * Block, Spider Web: fightFloorCheckFightActionFightOutPokemonIrekaeSelect,
+ * fight_common 0x76FB "{0d} can't be switched out!"). */
+int c3_general_battle_trapped(const C3GeneralBattle *battle, unsigned position);
 
 /* The gift Pokemon of fn_801CADA8 (script native D9) kind 1..6, built as
  * heroPokemonGet* (hero_pokemon.c, retail 80130660..80130CD8) does:

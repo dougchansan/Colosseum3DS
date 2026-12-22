@@ -781,6 +781,216 @@ static void secondary_row(unsigned id, unsigned effect, unsigned chance, int con
     typed_row(id, effect, 1, 1, 0, 0);
     pack.bytes[128 + id * 56 + 5] = (uint8_t)chance; pack.bytes[128 + id * 56 + 6] = (uint8_t)contact;
 }
+/* #120: status moves the engine used to answer with "But nothing
+ * happened!" (fight_common texts; fn_802249B8 case 32, fn_8021B484,
+ * WS_CRITICAL_CHECK, WS_MIYABURU, WS_JIKOANJI, fn_802178F4, fn_8021A764,
+ * fn_802317E4, fn_80232D28). */
+static void p_reserves(C3GeneralBattle *b)
+{
+    b->party_count[1] = 4;
+    for (unsigned i = 2; i < 4; ++i) { b->party[1][i] = b->party[1][0]; b->party[1][i].hp = 999; b->party[1][i].party_slot = (uint8_t)i; }
+}
+static void p_suction(C3GeneralBattle *b) { p_reserves(b); mark(b)->ability = 0x15; }
+static void p_boosting(C3GeneralBattle *b) { p_reserves(b); for (unsigned i = 2; i < 4; ++i) b->party[1][i].ability = 0x03; }
+static void p_low(C3GeneralBattle *b) { p_reserves(b); lead(b)->level = 10; mark(b)->level = 100; }
+static void p_held(C3GeneralBattle *b) { p_reserves(b); lead(b)->trapped_by = 3; }
+static void p_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; }
+static void p_focus(C3GeneralBattle *b) { b->info.critical = 1; lead(b)->focus_energy = 1; }
+static void p_ghost(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 7; }
+static void p_seen_ghost(C3GeneralBattle *b) { p_ghost(b); mark(b)->identified = 1; }
+static void p_dodgy(C3GeneralBattle *b) { mark(b)->stages[6] = 6; }
+static void p_seen_dodgy(C3GeneralBattle *b) { p_dodgy(b); mark(b)->identified = 1; }
+static void p_staged(C3GeneralBattle *b) { static const int8_t s[7] = {2, -1, 3, 0, -2, 1, 6}; memcpy(mark(b)->stages, s, 7); }
+static void p_maxed(C3GeneralBattle *b) { mark(b)->stages[0] = 6; }
+static void p_maxed_confused(C3GeneralBattle *b) { mark(b)->stages[0] = 6; mark(b)->confusion = 3; }
+static void p_tempo(C3GeneralBattle *b) { mark(b)->ability = 0x14; }
+static void p_foe_guard(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void p_foe_mist(C3GeneralBattle *b) { b->mist[1] = 5; }
+static unsigned moves_by(const C3GeneralBattle *b, unsigned pos)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i) n += b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == pos;
+    return n;
+}
+static int text_index(const C3GeneralBattle *b, const char *s)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, s)) return (int)i;
+    return -1;
+}
+static void check_status_moves(C3GeneralBattle *b)
+{
+    typed_row(200, 106, 0, 0, 0, 100);  /* Mean Look */
+    typed_row(201, 28, 0, 0, 0, 100);   /* Roar */
+    typed_row(202, 47, 0, 0, 5, 0);     /* Focus Energy */
+    typed_row(203, 156, 0, 0, 5, 0);    /* Defense Curl */
+    typed_row(204, 108, 0, 0, 5, 0);    /* Minimize */
+    typed_row(205, 113, 0, 0, 0, 100);  /* Foresight */
+    typed_row(206, 143, 0, 0, 0, 0);    /* Psych Up */
+    typed_row(207, 118, 0, 0, 0, 0);    /* Swagger */
+    typed_row(208, 166, 0, 0, 0, 0);    /* Flatter */
+    typed_row(209, 124, 0, 0, 5, 0);    /* Safeguard */
+    typed_row(210, 46, 0, 0, 5, 0);     /* Mist */
+    typed_row(211, 0, 40, 0, 0, 0);     /* a Normal hit, never misses */
+    typed_row(212, 0, 40, 0, 0, 100);   /* a Normal hit, accuracy 100 */
+    typed_row(213, 43, 40, 0, 0, 0);    /* a high-critical hit */
+    typed_row(214, 1, 0, 0, 0, 0);      /* sleep */
+    secondary_row(215, 6, 100, 0);      /* a certain paralysis side effect */
+    typed_row(216, 18, 0, 0, 0, 0);     /* Attack -1 */
+    secondary_row(217, 68, 100, 0);     /* a hit's certain Attack drop */
+    {   /* Mean Look holds the foe (no accuracy roll: never misses even at -6
+         * accuracy), a second one fails, a held Pokemon can't switch, and
+         * the hold ends when its user leaves. */
+        for (uint32_t k = 0; k < 20; ++k) {
+            hit_with(b, spread(k), 200, p_blind);
+            CHECK(mark(b)->trapped_by == 1 && count_text(b, "Foe FOE can't escape now!", 2) == 1);
+        }
+        CHECK(c3_general_battle_trapped(b, 2) && !c3_general_battle_trapped(b, 0));
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But it failed!", -1) == 1 && mark(b)->trapped_by == 1);
+        /* The hero's lead held by the foe at 2: no switch while held. */
+        hit_with(b, 600, 211, p_held);
+        CHECK(c3_general_battle_trapped(b, 0));
+        C3GeneralCommand hero_sw = {1, 2, 0};
+        b->party_count[0] = 3; b->party[0][2] = b->party[0][0]; b->party[0][2].trapped_by = 0;
+        CHECK(!c3_general_battle_command_valid(b, &pack, 0, hero_sw));
+        lead(b)->trapped_by = 0; CHECK(c3_general_battle_command_valid(b, &pack, 0, hero_sw));
+        /* The holder is dragged out by Roar: the hold ends. */
+        lead(b)->trapped_by = 3; lead(b)->moves[0] = 201;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "was dragged out!", -1) == 1 && lead(b)->trapped_by == 0 && !c3_general_battle_trapped(b, 0));
+        /* A switch by the holder lets the held one go. */
+        hit_with(b, 601, 200, NULL);
+        CHECK(mark(b)->trapped_by == 1);
+        b->party_count[0] = 3; b->party[0][2] = b->party[0][0]; b->party[0][2].trapped_by = 0;
+        unsigned old = b->active[0][0];
+        b->party[0][old].focus_energy = 1; b->party[0][old].identified = 1;
+        C3GeneralCommand go[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(mark(b)->trapped_by == 0 && !b->party[0][old].focus_energy && !b->party[0][old].identified);
+    }
+    {   /* Roar drags a random reserve in; the newcomer takes no turn of its
+         * own; Suction Cups holds; without a reserve it fails; a lower-level
+         * user needs the level roll. */
+        unsigned seen[4] = {0};
+        for (uint32_t k = 0; k < 30; ++k) {
+            hit_with(b, spread(k), 201, p_reserves);
+            unsigned in = b->active[1][0];
+            CHECK(in == 2 || in == 3);
+            ++seen[in];
+            CHECK(count_text(b, "Foe FOE was dragged out!", -1) == 1 && moves_by(b, 2) == 0);
+        }
+        CHECK(seen[2] && seen[3]);
+        /* Speed Boost passes over a Pokemon dragged in this turn. */
+        hit_with(b, 612, 201, p_boosting);
+        CHECK(b->active[1][0] >= 2 && mark(b)->stages[4] == 0);
+        hit_with(b, 610, 201, p_suction);
+        CHECK(b->active[1][0] == 0 && count_text(b, "Foe FOE anchors itself with Suction Cups!", 2) == 1);
+        hit_with(b, 611, 201, NULL);
+        CHECK(b->active[1][0] == 0 && count_text(b, "But it failed!", 0) == 1);
+        unsigned won = 0;
+        for (uint32_t k = 0; k < 60; ++k) { hit_with(b, spread(k), 201, p_low); won += b->active[1][0] != 0; }
+        CHECK(won > 20 && won < 60);
+    }
+    {   /* Focus Energy: the message, a second one fails; +2 critical stages
+         * (1/16 -> 1/4), and with a high-critical move stage 3 (1/3). */
+        hit_with(b, 620, 202, NULL);
+        CHECK(lead(b)->focus_energy && count_text(b, "HERO is getting pumped!", -1) == 1);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But it failed!", 0) == 1);
+        unsigned plain = 0, focus = 0, high = 0;
+        for (uint32_t k = 0; k < 240; ++k) {
+            hit_with(b, spread(k), 211, p_crit); plain += count_text(b, "A critical hit!", 2);
+            hit_with(b, spread(k), 211, p_focus); focus += count_text(b, "A critical hit!", 2);
+            hit_with(b, spread(k), 213, p_focus); high += count_text(b, "A critical hit!", 2);
+        }
+        printf("battle-turn-rules: critical hits plain %u focus %u focus+high %u of 240\n", plain, focus, high);
+        CHECK(plain < 35 && focus > 40 && focus < 90 && high > 55 && high < 110);
+    }
+    {   /* Defense Curl and Minimize: their flags and +1. */
+        hit_with(b, 630, 203, NULL); CHECK(lead(b)->curled && lead(b)->stages[1] == 1 && count_text(b, "HERO's DEFENSE rose!", -1) == 1);
+        hit_with(b, 631, 204, NULL); CHECK(lead(b)->minimized && lead(b)->stages[6] == 1 && count_text(b, "HERO's evasiveness rose!", -1) == 1);
+    }
+    {   /* Foresight: the flag and message; a Normal move then hits a Ghost,
+         * and the target's evasion is ignored. */
+        hit_with(b, 640, 205, NULL);
+        CHECK(mark(b)->identified && count_text(b, "HERO identified Foe FOE!", -1) == 1);
+        CHECK(hit_with(b, 641, 211, p_ghost) == 0 && hit_with(b, 641, 211, p_seen_ghost) > 0);
+        unsigned missed = 0, hit = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            hit_with(b, spread(k), 212, p_dodgy); missed += count_text(b, "attack missed", -1);
+            hit_with(b, spread(k), 212, p_seen_dodgy); hit += count_text(b, "attack missed", -1) == 0;
+        }
+        CHECK(missed > 10 && hit == 30);
+    }
+    {   /* Psych Up copies all seven stages. */
+        hit_with(b, 650, 206, p_staged);
+        CHECK(!memcmp(lead(b)->stages, mark(b)->stages, 7) && lead(b)->stages[6] == 6);
+        CHECK(count_text(b, "HERO copied Foe FOE's stat changes!", -1) == 1);
+    }
+    {   /* Swagger / Flatter: the raise, then the confusion; at +6 the raise is
+         * silent and the confusion still lands; confused at +6 fails; Own
+         * Tempo and Safeguard stop only the confusion. */
+        hit_with(b, 660, 207, NULL);
+        CHECK(mark(b)->stages[0] == 2 && mark(b)->confusion && count_text(b, "Foe FOE's ATTACK sharply rose!", 2) == 1 &&
+              text_index(b, "sharply rose") < text_index(b, "Foe FOE became confused!"));
+        hit_with(b, 661, 208, NULL);
+        CHECK(mark(b)->stages[2] == 1 && mark(b)->confusion && count_text(b, "Foe FOE's SP. ATK rose!", 2) == 1);
+        hit_with(b, 662, 207, p_maxed);
+        CHECK(mark(b)->confusion && count_text(b, "won't go", -1) == 0 && count_text(b, "became confused!", 2) == 1);
+        hit_with(b, 663, 207, p_maxed_confused);
+        CHECK(count_text(b, "But it failed!", 2) == 1 && count_text(b, "rose", -1) == 0);
+        hit_with(b, 664, 207, p_tempo);
+        CHECK(mark(b)->stages[0] == 2 && !mark(b)->confusion && count_text(b, "Foe FOE's Own Tempo prevents confusion!", 2) == 1);
+        hit_with(b, 665, 207, p_foe_guard);
+        CHECK(mark(b)->stages[0] == 2 && !mark(b)->confusion && count_text(b, "Foe FOE is protected by SAFEGUARD!", 2) == 1);
+    }
+    {   /* Safeguard: the veil and a second one failing; it stops a status
+         * move with a message and a side effect in silence; it lasts 5
+         * turns' ends. Mist likewise for foe-caused drops. */
+        hit_with(b, 670, 209, NULL);
+        CHECK(b->safeguard[0] == 4 && count_text(b, "Ally covered by a veil!", -1) == 1);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But it failed!", 0) == 1);
+        hit_with(b, 671, 214, p_foe_guard);
+        CHECK(!mark(b)->status && count_text(b, "Foe FOE is protected by SAFEGUARD!", 2) == 1);
+        hit_with(b, 672, 215, p_foe_guard);
+        CHECK(!mark(b)->status && count_text(b, "SAFEGUARD", -1) == 0);
+        hit_with(b, 673, 215, NULL); CHECK(mark(b)->status == C3_GB_PARALYSIS);
+        hit_with(b, 674, 210, NULL);
+        CHECK(b->mist[0] == 4 && count_text(b, "Ally became shrouded in MIST!", -1) == 1);
+        {   C3GeneralCommand again[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, again, error));
+            CHECK(b->mist[0] == 3 && count_text(b, "But it failed!", 0) == 1); }
+        hit_with(b, 675, 216, p_foe_mist);
+        CHECK(!mark(b)->stages[0] && count_text(b, "Foe FOE is protected by MIST!", 2) == 1);
+        hit_with(b, 676, 217, p_foe_mist);
+        CHECK(!mark(b)->stages[0] && count_text(b, "MIST", -1) == 0);
+        hit_with(b, 677, 217, NULL); CHECK(mark(b)->stages[0] == -1);
+    }
+    {   /* The side counters end in fn_802317E4's order: Reflect, Light Screen, Mist, Safeguard. */
+        hit_with(b, 680, 211, NULL);
+        b->screens[1][0] = 1; b->screens[0][1] = 1; b->safeguard[1] = 1; b->mist[0] = 1;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        int r = text_index(b, "Foe's REFLECT wore off!"), l = text_index(b, "Ally's LIGHT SCREEN wore off!"),
+            m = text_index(b, "Ally's MIST wore off!"), s = text_index(b, "Foe's SAFEGUARD faded!");
+        CHECK(r >= 0 && l > r && m > l && s > m);
+        CHECK(!b->screens[1][0] && !b->screens[0][1] && !b->mist[0] && !b->safeguard[1]);
+    }
+    {   /* The state is part of the hash, and the mirror flips the holder. */
+        hit_with(b, 690, 200, NULL);
+        uint32_t h = c3_general_battle_hash(b);
+        static C3GeneralBattle m;
+        c3_general_battle_mirror(b, &m);
+        CHECK(m.party[0][m.active[0][0]].trapped_by == 3);
+        mark(b)->trapped_by = 2; CHECK(c3_general_battle_hash(b) != h);
+        mark(b)->trapped_by = 1; b->safeguard[1] = 3; CHECK(c3_general_battle_hash(b) != h);
+        b->safeguard[1] = 0; b->mist[0] = 2; CHECK(c3_general_battle_hash(b) != h);
+    }
+}
 static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
@@ -1120,7 +1330,8 @@ int main(void)
     check_weather(&b);
     check_damage_abilities(&b);
     check_status_abilities(&b);
+    check_status_moves(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves ok");
     return 0;
 }
