@@ -870,10 +870,12 @@ static int save_game(C3GameState *state,const char *path,FILE *trace,char *messa
     return ok;
 }
 
-/* Every stage renderer init of the field. Wes and the area's NPCs (bit per
- * model in `actors`) get a GPU skin stream; their supported batches are then
- * skinned and lit by the GPU on every frame field_story retains them. Map
- * packs are static and staged once; the TV and arrival parts stay on the CPU.
+/* Every stage renderer init of the field. Wes, the area's NPCs and the map
+ * packs that animate most of their vertices (bit per model in `actors`) get
+ * a GPU skin stream; their supported batches are then skinned and lit by the
+ * GPU on every frame they are retained. Other map packs are staged once and
+ * restaged only where their clip changes them; the TV and arrival parts stay
+ * on the CPU.
  * models[i] is storage+i for every field model. */
 static int field_renderer_init(C3Title *storage,const C3Title *const *models,uint32_t count,
                                uint64_t actors,char *error,size_t capacity)
@@ -1289,6 +1291,14 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     }
     skin_actors=UINT64_C(1)<<wes_index;
     for(uint32_t i=arrival_index+arrival_count;i<count&&i<64u;++i)if(!field_tv_slot(i))skin_actors|=UINT64_C(1)<<i;
+    /* A map pack whose clip moves most of its vertices (The Under's f02f_map4
+     * rewrote 7.7k a frame, #84) is skinned by the GPU too. Packs that move
+     * a few vertices of a large mesh stay on the CPU cache: the GPU stream
+     * costs 48 bytes for every vertex of the pack. */
+    for(uint32_t i=0;i<map.map_pack_count&&i<64u;++i){
+        uint32_t moving=c3_title_moving_vertices(storage+i,0);
+        if(!field_tv_slot(i)&&moving&&moving*2u>=storage[i].vertex_count)skin_actors|=UINT64_C(1)<<i;
+    }
     trace_stage(trace,"cameras_lights",-1,load_start_us,&fs_base);
     /* Room and people together: one renderer start, no mid-scene restart. */
     if(field_renderer_init(storage,models,count,skin_actors,error,capacity))goto done;

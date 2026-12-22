@@ -237,5 +237,9 @@ int c3_title_animate(C3Title *title, uint32_t clip, float seconds);
 /* One sampled bone of a clip at seconds, as c3_title_animate would sample
  * it (row-major 3x4, unplaced); the pose is not changed. 1 on success. */
 int c3_title_sample_bone(const C3Title *title, uint32_t clip, float seconds, uint32_t bone, float out[12]);
+/* Vertices of the batches whose bones or material rows differ between any
+ * two frames of clip: what c3_title_animate may rewrite while the clip
+ * plays. 0 for a still clip, a bad clip or an unloaded title. */
+uint32_t c3_title_moving_vertices(const C3Title *title, uint32_t clip);
 
 #endif
