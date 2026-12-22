@@ -301,8 +301,9 @@ static void check_two_turn(C3GeneralBattle *b)
         CHECK(c3_general_battle_turn(b, &pack, c, error));
         CHECK(hp_lost(b, 3) > 0 && !h->vanish && !h->charge && hp_lost(b, 0) > 0);
     }
-    {   /* Gust reaches the Pokemon in the air at double power: 40 -> 80,
-         * 100*80*22/100/50 = 35, +2, STAB x1.5 = 55, 85..100% = 46..55. */
+    {   /* Gust reaches the Pokemon in the air for double damage (the
+         * script's multiplier, fightWaza 0x2C, after the +2): 100*40*22/100/50
+         * = 17, +2 = 19, x2 = 38, STAB x1.5 = 57, 85..100% = 48..57. */
         for (uint32_t seed = 43; seed < 53; ++seed) {
             setup(b, seed, sp, 2);
             C3GeneralMon *h = &b->party[0][b->active[0][0]];
@@ -314,7 +315,7 @@ static void check_two_turn(C3GeneralBattle *b)
             unsigned hits = 0;
             for (uint32_t i = 0; i < b->event_count; ++i)
                 if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 0 && b->events[i].damage) {
-                    CHECK(b->events[i].damage >= 46 && b->events[i].damage <= 55); ++hits;
+                    CHECK(b->events[i].damage >= 48 && b->events[i].damage <= 57); ++hits;
                 }
             CHECK(hits == 2);
         }
@@ -1467,8 +1468,9 @@ static void check_damage_rules(C3GeneralBattle *b)
         static const unsigned want[11] = {0, 0, 0, 0, 100, 200, 400, 600, 400, 200, 100}, tol[11] = {0, 0, 0, 0, 35, 48, 63, 72, 63, 48, 35};
         for (unsigned g = 4; g <= 10; ++g) CHECK(seen[g] + tol[g] >= want[g] && seen[g] <= want[g] + tol[g]);
         for (unsigned g = 4; g <= 10; ++g) CHECK(seen[g] > 0);
-        /* Dug in: it reaches the foe, at double power. */
-        static const unsigned dlo[11] = {0, 0, 0, 0, 12, 35, 58, 79, 102, 124, 170}, dhi[11] = {0, 0, 0, 0, 15, 42, 69, 94, 121, 147, 201};
+        /* Dug in: it reaches the foe for double damage (x2 after the +2,
+         * before STAB): power 10 gives 4 + 2 = 6, x2 = 12, x1.5 = 18, 15..18. */
+        static const unsigned dlo[11] = {0, 0, 0, 0, 15, 38, 61, 81, 104, 127, 173}, dhi[11] = {0, 0, 0, 0, 18, 45, 72, 96, 123, 150, 204};
         for (uint32_t k = 0; k < 30; ++k) {
             own_turn(b, spread(k) + 9, 234, 202, p_dug, idle);
             CHECK(count_text(b, "attack missed", -1) == 0);
@@ -1534,6 +1536,229 @@ static void check_damage_rules(C3GeneralBattle *b)
     }
     p16(types + 1 * 44 + 8 + 7 * 2, 0x3f);
     p16(types + 14 * 44 + 8 + 17 * 2, 0x3f);
+}/* #120, fourth batch: damaging moves' side effects. Stomp, Astonish, Needle
+ * Arm, Extrasensory (effect 150), Twister (146), Tri Attack (36), Brick Break
+ * (186, fn_80214450), Fake Out (158, WS_NEKODAMASHI), the binding moves (42,
+ * fn_802249B8 case 13, fn_80230568) and Rapid Spin (129, fn_80217220). */
+static void p_minimized(C3GeneralBattle *b) { mark(b)->minimized = 1; }
+static void p_shield_dust(C3GeneralBattle *b) { mark(b)->ability = 0x13; }
+static void p_inner_focus(C3GeneralBattle *b) { mark(b)->ability = 0x27; }
+static void p_foe_fire(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 10; }
+static void p_foe_guarded(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void p_foe_burnt(C3GeneralBattle *b) { mark(b)->status = C3_GB_BURN; }
+static void p_walls(C3GeneralBattle *b) { b->screens[1][0] = b->screens[1][1] = 5; }
+static void p_walls_ghost(C3GeneralBattle *b) { p_walls(b); p_ghost_foe(b); }
+static void p_walls_blind(C3GeneralBattle *b) { p_walls(b); lead(b)->stages[5] = -6; }
+static void p_bound_lead(C3GeneralBattle *b)
+{
+    lead(b)->bound_by = 3; lead(b)->bound_move = 20; lead(b)->bound_turns = 5; lead(b)->seeded_by = 3;
+}
+static void p_bound_lead_ghost(C3GeneralBattle *b) { p_bound_lead(b); p_ghost_foe(b); }
+static void p_foe_low(C3GeneralBattle *b) { mark(b)->hp = 30; }
+static void p_burnt_focus(C3GeneralBattle *b) { mark(b)->status = C3_GB_BURN; mark(b)->ability = 0x27; }
+static void p_foe_one(C3GeneralBattle *b) { p_reserves(b); mark(b)->hp = 1; }
+static unsigned flinches(const C3GeneralBattle *b) { return count_text(b, "Foe FOE flinched!", -1); }
+static void check_side_effects(C3GeneralBattle *b)
+{
+    typed_row(241, 150, 40, 0, 0, 0);   pack.bytes[128 + 241 * 56 + 5] = 30;   /* Stomp (Normal 40 stand-in) */
+    typed_row(242, 146, 40, 16, 0, 0);  pack.bytes[128 + 242 * 56 + 5] = 20;   /* Twister */
+    typed_row(243, 36, 40, 0, 0, 0);    pack.bytes[128 + 243 * 56 + 5] = 20;   /* Tri Attack */
+    typed_row(244, 186, 40, 0, 0, 100); /* Brick Break (Normal stand-in) */
+    typed_row(245, 158, 40, 0, 0, 0);   pack.bytes[128 + 245 * 56] = 1;        /* Fake Out, priority +1 */
+    typed_row(246, 42, 15, 0, 0, 0);    pack.bytes[128 + 246 * 56 + 5] = 100;  /* a binding move: Sand Tomb's text */
+    typed_row(20, 42, 15, 0, 0, 0);     pack.bytes[128 + 20 * 56 + 5] = 100;   /* Bind */
+    typed_row(35, 42, 15, 0, 0, 0);     pack.bytes[128 + 35 * 56 + 5] = 100;   /* Wrap */
+    typed_row(83, 42, 15, 0, 0, 0);     pack.bytes[128 + 83 * 56 + 5] = 100;   /* Fire Spin (Normal stand-in) */
+    typed_row(128, 42, 15, 0, 0, 0);    pack.bytes[128 + 128 * 56 + 5] = 100;  /* Clamp */
+    typed_row(247, 129, 20, 0, 0, 0);   /* Rapid Spin */
+    typed_row(202, 47, 0, 0, 5, 0);     /* Focus Energy: no hit */
+    {   /* Stomp: a 30% flinch (draw % 100 <= 30) on a foe yet to act;
+         * Shield Dust and Inner Focus stop it silently; x2 on a minimized foe. */
+        unsigned n = 0;
+        for (uint32_t k = 0; k < 200; ++k) { own_turn(b, spread(k) + 21, 241, 1, p_alone, idle); n += flinches(b); }
+        CHECK(n > 40 && n < 85);
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 23, 241, 1, p_shield_dust, idle); CHECK(!flinches(b));
+            own_turn(b, spread(k) + 23, 241, 1, p_inner_focus, idle); CHECK(!flinches(b) && count_text(b, "Inner Focus", -1) == 0);
+        }
+        own_turn(b, 901, 241, 202, NULL, idle); CHECK(in_range(first_damage(b), 23, 28));
+        for (uint32_t k = 0; k < 20; ++k) { own_turn(b, spread(k) + 902, 241, 202, p_minimized, idle); CHECK(in_range(first_damage(b), 48, 57)); }
+        /* The foe acted first (Stomp at priority -1 here): no flinch to carry over. */
+        pack.bytes[128 + 241 * 56] = (uint8_t)-1;
+        for (uint32_t k = 0; k < 40; ++k) { own_turn(b, spread(k) + 25, 241, 1, p_alone, idle); CHECK(!mark(b)->flinch && !flinches(b)); }
+        pack.bytes[128 + 241 * 56] = 0;
+    }
+    {   /* Twister: a 20% flinch. */
+        unsigned n = 0;
+        for (uint32_t k = 0; k < 200; ++k) { own_turn(b, spread(k) + 27, 242, 1, p_alone, idle); n += flinches(b); }
+        CHECK(n > 22 && n < 65);
+    }
+    {   /* Tri Attack: 20%, then a draw % 3 for burn, freeze or paralysis;
+         * nothing on a statused foe; Safeguard and a Fire type stop it in silence. */
+        unsigned burn = 0, freeze = 0, para = 0;
+        for (uint32_t k = 0; k < 400; ++k) {
+            own_turn(b, spread(k) + 29, 243, 202, NULL, idle);
+            burn += mark(b)->status == C3_GB_BURN; freeze += mark(b)->status == C3_GB_FREEZE; para += mark(b)->status == C3_GB_PARALYSIS;
+            CHECK(mark(b)->status != C3_GB_BURN || count_text(b, "Foe FOE was burned!", -1) == 1);
+            CHECK(mark(b)->status != C3_GB_FREEZE || count_text(b, "Foe FOE was frozen solid!", -1) == 1);
+        }
+        CHECK(burn + freeze + para > 55 && burn + freeze + para < 115 && burn > 10 && freeze > 10 && para > 10);
+        unsigned fire = 0;
+        for (uint32_t k = 0; k < 200; ++k) {
+            own_turn(b, spread(k) + 29, 243, 202, p_foe_guarded, idle);
+            CHECK(!mark(b)->status && count_text(b, "SAFEGUARD", -1) == 0);
+            own_turn(b, spread(k) + 29, 243, 202, p_foe_burnt, idle);
+            CHECK(mark(b)->status == C3_GB_BURN);
+            own_turn(b, spread(k) + 29, 243, 202, p_foe_fire, idle);
+            CHECK(mark(b)->status != C3_GB_BURN && count_text(b, "burn", -1) == 0);
+            fire += mark(b)->status != 0;
+        }
+        CHECK(fire > 10);
+        /* A statused foe: no % 3 draw (the same draws as a flinch hit that Inner Focus stops). */
+        typed_row(248, 31, 40, 0, 0, 0); pack.bytes[128 + 248 * 56 + 5] = 100;
+        pack.bytes[128 + 243 * 56 + 5] = 100;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 30, 243, 202, p_burnt_focus, idle); uint64_t tri = b->rng.draws;
+            own_turn(b, spread(k) + 30, 248, 202, p_burnt_focus, idle); CHECK(b->rng.draws == tri);
+        }
+        pack.bytes[128 + 243 * 56 + 5] = 20;
+    }
+    {   /* Brick Break: the foes' Reflect and Light Screen go before the damage
+         * (not halved), against a Ghost too; a miss leaves them. */
+        own_turn(b, 911, 244, 202, p_walls, idle);
+        CHECK(count_text(b, "The wall shattered!", -1) == 1 && !b->screens[1][0] && !b->screens[1][1]);
+        CHECK(text_index(b, "The wall shattered!") < first_hp_index(b, 2) && in_range(first_damage(b), 23, 28));
+        own_turn(b, 912, 244, 202, NULL, idle);
+        CHECK(count_text(b, "shattered", -1) == 0);
+        own_turn(b, 913, 244, 202, p_walls_ghost, idle);
+        CHECK(count_text(b, "The wall shattered!", -1) == 1 && !b->screens[1][0] && count_text(b, "It doesn't affect Foe FOE...", -1) == 1);
+        unsigned missed = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 31, 244, 202, p_walls_blind, idle);
+            if (count_text(b, "attack missed", -1)) { ++missed; CHECK(b->screens[1][0] == 4 && b->screens[1][1] == 4 && !count_text(b, "shattered", -1)); }
+        }
+        CHECK(missed > 5);
+    }
+    {   /* Fake Out: on the user's first turn out, a certain flinch (no draw);
+         * after it "But it failed!" with no accuracy roll; Inner Focus says so. */
+        for (uint32_t k = 0; k < 20; ++k) { own_turn(b, spread(k) + 920, 245, 1, p_alone, idle); CHECK(flinches(b) == 1); }
+        own_turn(b, 921, 245, 1, p_alone, idle);
+        CHECK(flinches(b) == 1 && lost_by(b, 0, 2) == 0 && !lead(b)->fresh);
+        /* A foe that already acted (Fake Out at priority -1 here) is not left flinching. */
+        pack.bytes[128 + 245 * 56] = (uint8_t)-1;
+        for (uint32_t k = 0; k < 10; ++k) { own_turn(b, spread(k) + 925, 245, 1, p_alone, idle); CHECK(!mark(b)->flinch && !flinches(b)); }
+        pack.bytes[128 + 245 * 56] = 1;
+        lead(b)->stages[5] = -6;   /* no accuracy roll: never a miss, always the failure */
+        vol_again(b, 0);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "missed", -1) == 0 && lost_by(b, 2, 0) == 0 && !flinches(b));
+        CHECK(text_index(b, "HERO used") < text_index(b, "But it failed!"));
+        own_turn(b, 922, 245, 1, p_inner_focus, idle);
+        CHECK(count_text(b, "Foe FOE's Inner Focus prevents flinching!", 2) == 1 && !flinches(b));
+        /* The certain flinch takes no draw: the same draws as a plain hit (Inner Focus keeps the foe moving). */
+        typed_row(249, 0, 40, 0, 0, 0);
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 928, 245, 1, p_inner_focus, idle); uint64_t fo = b->rng.draws;
+            own_turn(b, spread(k) + 928, 249, 1, p_inner_focus, idle); CHECK(b->rng.draws == fo);
+        }
+        own_turn(b, 923, 245, 1, p_shield_dust, idle);
+        CHECK(!flinches(b) && count_text(b, "Shield Dust", -1) == 0);
+        /* Sent in during turn 1, the partner may Fake Out in turn 2 only. */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 924, sp, 3);
+        lead(b)->moves[0] = 202; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 1);
+        CHECK(lead(b)->fresh == 1 && b->party[0][2].fresh == 0);
+        C3GeneralCommand c1[2] = {{0, 0, 2}, {1, 2, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c1, error));
+        CHECK(b->active[0][1] == 2 && b->party[0][2].fresh == 1 && lead(b)->fresh == 0);
+        b->party[0][2].moves[0] = 245;
+        C3GeneralCommand c2[2] = {{0, 0, 2}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(b, &pack, c2, error));
+        CHECK(lost_by(b, 2, 1) > 0 && flinches(b) == 1 && b->party[0][2].fresh == 0);
+        CHECK(c3_general_battle_turn(b, &pack, c2, error));
+        CHECK(count_text(b, "But it failed!", 1) == 1 && lost_by(b, 2, 1) == 0);
+        /* A foe sent in after a faint may Fake Out in the next turn only. */
+        own_turn(b, 926, 1, 1, p_foe_one, idle);
+        CHECK(mark(b)->hp == 999 && mark(b)->fresh == 1);
+        for (unsigned i = 0; i < b->party_count[1]; ++i) b->party[1][i].moves[0] = 245;
+        vol_again(b, 1);
+        CHECK(count_text(b, "But it failed!", -1) == 0 && count_text(b, "Foe FOE used", -1) >= 1);   /* both foe positions refilled */
+        vol_again(b, 1);
+        CHECK(count_text(b, "But it failed!", 2) == 1);
+        /* So may one dragged in by Roar. */
+        {   C3GeneralCommand roar = {0, 0, 2};
+            own_turn(b, 927, 202, 202, p_roaring_partner, roar);
+            CHECK(count_text(b, "dragged out", -1) == 1 && mark(b)->fresh == 1);
+            for (unsigned i = 0; i < b->party_count[1]; ++i) b->party[1][i].moves[0] = 245;
+            vol_again(b, 1);
+            CHECK(count_text(b, "But it failed!", 2) == 0); }
+    }
+    {   /* Binding: 2..5 turns from one draw % 4, the move's own line, max HP/16
+         * each end of turn for those turns, then freed the turn after; the
+         * bound Pokemon can't switch; a second bind does nothing. */
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            own_turn(b, spread(k) + 33, 246, 202, NULL, idle);
+            CHECK(mark(b)->bound_by == 1 && mark(b)->bound_move == 246 && in_range(mark(b)->bound_turns, 2, 5));
+            seen |= 1u << mark(b)->bound_turns;
+        }
+        CHECK(seen == 0x3Cu);
+        /* Shield Dust does not stop a bind (0x0D is not below 0x0A). */
+        own_turn(b, 930, 246, 202, p_shield_dust, idle);
+        CHECK(mark(b)->bound_by == 1 && count_text(b, "trapped by SAND TOMB!", -1) == 1);
+        own_turn(b, 931, 246, 202, p_reserves, idle);
+        CHECK(count_text(b, "Foe FOE was trapped by SAND TOMB!", 2) == 1 && count_text(b, "Foe FOE is hurt by", 2) == 1);
+        CHECK(mark(b)->hp == 999 - lost_by(b, 2, 0) - 62 && mark(b)->bound_count == 1);
+        CHECK(c3_general_battle_trapped(b, 2));
+        {   C3GeneralCommand sw = {1, 3, 0}; CHECK(b->party[1][3].hp && !c3_general_battle_command_valid(b, &pack, 2, sw));
+            mark(b)->bound_by = 0; CHECK(c3_general_battle_command_valid(b, &pack, 2, sw)); mark(b)->bound_by = 1; }
+        unsigned turns = mark(b)->bound_turns, hurt = 1, freed = 0, lim = 0;
+        lead(b)->moves[1] = 246;
+        while (!freed && ++lim < 10) {
+            uint8_t before = mark(b)->bound_turns;
+            vol_again(b, 1);   /* binding again does nothing */
+            CHECK(mark(b)->bound_turns == before || !mark(b)->bound_by);
+            CHECK(count_text(b, "trapped by", -1) == 0);
+            hurt += count_text(b, "is hurt by", 2); freed += count_text(b, "Foe FOE was freed from", 2);
+        }
+        CHECK(freed == 1 && hurt == turns && !mark(b)->bound_by && !c3_general_battle_trapped(b, 2));
+        /* Each move's line. */
+        own_turn(b, 932, 20, 202, NULL, idle); CHECK(count_text(b, "Foe FOE was squeezed by HERO's BIND!", -1) == 1);
+        own_turn(b, 933, 35, 202, NULL, idle); CHECK(count_text(b, "Foe FOE was WRAPPED by HERO!", -1) == 1);
+        own_turn(b, 934, 83, 202, NULL, idle); CHECK(count_text(b, "Foe FOE was trapped in the vortex!", -1) == 1);
+        own_turn(b, 935, 128, 202, NULL, idle); CHECK(count_text(b, "HERO CLAMPED Foe FOE!", -1) == 1);
+        /* A bind that faints the foe at the end of the turn. */
+        own_turn(b, 936, 246, 202, p_foe_low, idle);
+        CHECK(mark(b)->hp == 0 && text_index(b, "Foe FOE is hurt by") >= 0 && text_index(b, "Foe FOE is hurt by") < text_index(b, "Foe FOE fainted!"));
+        /* The binder leaving frees the foe in silence; so does the foe leaving. */
+        { const unsigned sp_bind[4] = {90, 1, 2, 3}; setup(b, 937, sp_bind, 3); }
+        lead(b)->moves[0] = 246; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 202);
+        {   C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); }
+        CHECK(mark(b)->bound_by == 1);
+        {   C3GeneralCommand c[2] = {{1, 2, 0}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); }
+        CHECK(!mark(b)->bound_by && count_text(b, "freed", -1) == 0 && count_text(b, "is hurt by", -1) == 0);
+        {   C3GeneralCommand roar = {0, 0, 2};
+            own_turn(b, 938, 246, 202, p_roaring_partner, roar);
+            for (unsigned i = 0; i < b->party_count[1]; ++i) CHECK(!b->party[1][i].bound_by);
+            CHECK(count_text(b, "trapped by SAND TOMB", -1) == 1 && count_text(b, "dragged out", -1) == 1); }
+    }
+    {   /* Rapid Spin on a hit frees its user: the bind (0x75CD), then Leech
+         * Seed (0x75CE); not against a Ghost. */
+        own_turn(b, 941, 247, 202, p_bound_lead, idle);
+        int got = text_index(b, "HERO got free of Foe FOE's "), shed = text_index(b, "HERO shed LEECH SEED!");
+        CHECK(got >= 0 && shed > got && !lead(b)->bound_by && !lead(b)->seeded_by && count_text(b, "is hurt by", -1) == 0);
+        own_turn(b, 942, 247, 202, p_bound_lead_ghost, idle);
+        CHECK(lead(b)->bound_by == 3 && lead(b)->seeded_by == 3 && count_text(b, "got free", -1) == 0);
+    }
+    {   /* The new state is in the hash; the mirror flips the binder. */
+        own_turn(b, 951, 246, 202, NULL, idle);
+        uint32_t h = c3_general_battle_hash(b);
+        static C3GeneralBattle m;
+        c3_general_battle_mirror(b, &m);
+        CHECK(m.party[0][m.active[0][0]].bound_by == 3);
+        mark(b)->bound_count ^= 1; CHECK(c3_general_battle_hash(b) != h); mark(b)->bound_count ^= 1;
+        lead(b)->fresh = 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->fresh = 0;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
 }static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
@@ -1876,7 +2101,8 @@ int main(void)
     check_status_moves(&b);
     check_volatile_moves(&b);
     check_damage_rules(&b);
+    check_side_effects(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects ok");
     return 0;
 }

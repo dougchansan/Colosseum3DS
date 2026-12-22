@@ -149,6 +149,12 @@ typedef struct C3GeneralMon {
      * turn and on leaving the field. */
     uint16_t hit_physical, hit_special;
     uint8_t hit_physical_by, hit_special_by;
+    /* A binding move on this Pokemon (Bind, Wrap, Fire Spin, Clamp,
+     * Whirlpool, Sand Tomb): the binder's battle position + 1, the move,
+     * the turns of damage (2..5) and those dealt. fresh: 2 when sent out,
+     * less 1 at the battle's start and each turn's end (Fake Out needs it). */
+    uint16_t bound_move;
+    uint8_t bound_by, bound_turns, bound_count, fresh;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {

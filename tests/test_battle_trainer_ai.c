@@ -153,6 +153,44 @@ int main(void)
             CHECK(c3_general_battle_turn(&b, &pack, c, error));
             CHECK(b.active[1][0] == act);
         }
+        /* Nor while bound by a binding move (fight_floor.c:554). */
+        for (uint32_t seed = 0; seed < 20; ++seed) {
+            make_party(party, 1, 50, 1, 0);
+            CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+            b.party[0][0].types[0] = b.party[0][0].types[1] = 7;
+            unsigned act = b.active[1][0], bench = 1 - act;
+            C3GeneralMon *f = &b.party[1][act], *g = &b.party[1][bench];
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10;
+            f->bound_by = 1; f->bound_move = 1; f->bound_turns = 5;
+            memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+            CHECK(c3_general_battle_turn(&b, &pack, c, error));
+            CHECK(b.active[1][0] == act);
+        }
+    }
+    {   /* #120: the damage estimates (row +0xE, code 0x44 for the most).
+         * Fake Out counts 0 (Damage158); Stomp (150) doubles on a minimized
+         * target; Gust (149) on one in the air. Move 5: Normal 60. */
+        static const struct { uint16_t effect, power; int minimized, vanish; uint16_t want; } cases[] = {
+            {158, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *m4 = pack.bytes + 128 + 4 * 56, *m5 = pack.bytes + 128 + 5 * 56;
+            m4[1] = 10; m4[2] = 0; m4[3] = 0; m4[4] = 100; m4[5] = 0; p16(m4 + 22, cases[i].power); p16(m4 + 26, cases[i].effect);
+            m5[1] = 10; m5[2] = 0; m5[3] = 0; m5[4] = 100; m5[5] = 0; p16(m5 + 22, 60); p16(m5 + 26, 0);
+            for (uint32_t seed = 0; seed < 10; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                b.party[0][0].hp = b.party[0][0].max_hp = b.party[0][0].stats[0] = 999;
+                b.party[0][0].minimized = (uint8_t)cases[i].minimized; b.party[0][0].vanish = (uint8_t)cases[i].vanish;
+                C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 4; f->pp[0] = 10; f->moves[1] = 5; f->pp[1] = 10;
+                f->stats[5] = 999;
+                C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+                CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                CHECK(foe_move(&b) == cases[i].want);
+            }
+        }
     }
     {   /* fightTrainerAiSelectIrekaeDasuFightPokemon after a faint: three foes,
          * the lead knocked out. Scored (row 1): the fastest reserve (0x21,
