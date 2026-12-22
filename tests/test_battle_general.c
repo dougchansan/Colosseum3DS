@@ -317,6 +317,13 @@ static void synthetic(void)
             ++thrown; caught += nb.caught[0] == 4;
             CHECK(nb.balls[4] == 0 && nb.balls_used[4] == 1);
         }
+        /* #120: a ball thrown instead of a move ends Fury Cutter's run. */
+        CHECK(c3_general_battle_begin(&nb, &pack, 0, party, 7, error));
+        nb.snag = 1; nb.balls[4] = 1; nb.party[0][nb.active[0][0]].fury = 3;
+        {   C3GeneralCommand d[2] = {{2, 4, 2}, {0}};
+            CHECK(c3_general_battle_choose(&nb, &pack, 1, &d[1]));
+            CHECK(c3_general_battle_turn(&nb, &pack, d, error));
+            CHECK(nb.caught[0] == 4 || !nb.party[0][nb.active[0][0]].fury); }
         /* odds = 45*10/10*(3M-2M)/(3M) = 15: 0xFFFF0/sqrt(sqrt(0xFF0000/15)) = 0xFFFF0/32 = 32767.5 -> 32767,
          * so each shake passes about half the time: four in a row ~ 1/16. */
         CHECK(caught > 0 && caught < 40);
@@ -915,6 +922,13 @@ static void bag_items(void)
         CHECK(b.events[restored].hp[0] == (max < 210 ? max : 210));
         for (uint32_t i = 0; i < used; ++i) CHECK(b.events[i].kind != C3_GB_EVENT_MOVE);
         CHECK(b.bag[HYPER_POTION].count == 2 && b.bag[HYPER_POTION].used == 1);
+        /* #120: an item instead of a move ends Fury Cutter's run
+         * (fightSeqSpecificationActionCounterInit); a move keeps it. */
+        b = start; b.party[0][0].hp = 10; b.party[0][0].fury = 3;
+        CHECK(c3_general_battle_turn(&b, &pack, c, error) && !b.party[0][0].fury);
+        b = start; b.party[0][0].fury = 3;
+        {   C3GeneralCommand moves2[2] = {tackle, tackle};
+            CHECK(c3_general_battle_turn(&b, &pack, moves2, error) && b.party[0][0].fury == 3); }
         /* At full HP it has no effect and is refused when chosen. */
         b = start;
         CHECK(c3_general_battle_item_check(&b, 0, HYPER_POTION, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT);

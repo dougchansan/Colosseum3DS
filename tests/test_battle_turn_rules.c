@@ -1759,6 +1759,296 @@ static void check_side_effects(C3GeneralBattle *b)
         lead(b)->fresh = 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->fresh = 0;
         CHECK(c3_general_battle_hash(b) == h);
     }
+}/* #120, fifth batch: Thrash / Petal Dance / Outrage (effect 27, WS_ABARERU,
+ * SetMoveEffect case 53, the turn end at fight_range 80211A00 :7343). */
+static unsigned uses_of(const C3GeneralBattle *b, unsigned pos, uint16_t id)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i)
+        if (b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == pos && b->events[i].move == id) ++n;
+    return n;
+}
+static void p_own_tempo(C3GeneralBattle *b) { p_alone(b); lead(b)->ability = 0x14; }
+static void p_foe_ghost_alone(C3GeneralBattle *b) { p_alone(b); p_ghost_foe(b); }
+static void p_alone_focus(C3GeneralBattle *b) { p_alone(b); mark(b)->ability = 0x27; }
+static void check_rampage(C3GeneralBattle *b)
+{
+    typed_row(250, 27, 40, 0, 3, 100); pack.bytes[128 + 250 * 56 + 5] = 100; pack.bytes[128 + 250 * 56 + 7] = 1;   /* Thrash (Normal 40 stand-in) */
+    typed_row(251, 111, 0, 0, 7, 0);   pack.bytes[128 + 251 * 56] = 3;                                               /* Protect */
+    typed_row(252, 1, 0, 0, 0, 100);   /* a sleep move */
+    {   /* The first hit locks the user for 2 or 3 uses (one draw % 2), PP once. */
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 51, 250, 202, p_alone, idle);
+            uint8_t pp = lead(b)->pp[0];
+            CHECK(lead(b)->rampage == 1 && in_range(lead(b)->rampage_turns, 2, 3) && lead(b)->rampage_count == 1);
+            seen |= 1u << lead(b)->rampage_turns;
+            /* The locked turns: the same move whatever the command, no PP; then
+             * confusion out of fatigue (2..5 turns). */
+            unsigned turns = lead(b)->rampage_turns, used = 1, tired = 0, lim = 0;
+            while (lead(b)->rampage && ++lim < 6) {
+                vol_again(b, 1);
+                used += uses_of(b, 0, 250); tired += count_text(b, "HERO became confused out of fatigue!", 0);
+                CHECK(lead(b)->pp[0] == pp);
+            }
+            CHECK(used == turns && tired == 1 && in_range(lead(b)->confusion, 2, 5) && !lead(b)->rampage_turns);
+        }
+        CHECK(seen == 0xCu);
+    }
+    {   /* First turn's draws: the secondary draw, the length draw and one more
+         * draw % 100 (the script reruns seteffectwithchance): two more than a
+         * one-draw side effect (a Stomp that Inner Focus ignores; both with
+         * an accuracy roll). */
+        pack.bytes[128 + 241 * 56 + 4] = 100;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 53, 241, 202, p_alone_focus, idle); uint64_t stomp = b->rng.draws;
+            own_turn(b, spread(k) + 53, 250, 202, p_alone_focus, idle);
+            CHECK(b->rng.draws == stomp + 2);
+        }
+        pack.bytes[128 + 241 * 56 + 4] = 0;
+    }
+    {   /* Own Tempo: the lock ends with no confusion and no line. */
+        own_turn(b, 961, 250, 202, p_own_tempo, idle);
+        for (unsigned i = 0; i < 4 && lead(b)->rampage; ++i) vol_again(b, 1);
+        CHECK(!lead(b)->rampage && !lead(b)->confusion && count_text(b, "fatigue", -1) == 0);
+    }
+    {   /* No lock on a Ghost (no hit); a Ghost met on a locked turn ends it, no confusion. */
+        own_turn(b, 962, 250, 202, p_foe_ghost_alone, idle);
+        CHECK(!lead(b)->rampage && !lead(b)->rampage_turns);
+        own_turn(b, 963, 250, 202, p_alone, idle);
+        CHECK(lead(b)->rampage);
+        p_ghost_foe(b); vol_again(b, 1);
+        CHECK(!lead(b)->rampage && !lead(b)->rampage_turns && !lead(b)->confusion && count_text(b, "fatigue", -1) == 0);
+    }
+    {   /* Protect on a locked turn ends it, no confusion. */
+        own_turn(b, 964, 250, 202, p_alone, idle);
+        CHECK(lead(b)->rampage);
+        foes_use(b, 251); vol_again(b, 1);
+        CHECK(count_text(b, "Foe FOE protected itself!", 2) == 2 && uses_of(b, 0, 250) == 1 && !lead(b)->rampage && !lead(b)->confusion && count_text(b, "fatigue", -1) == 0);
+    }
+    {   /* Put to sleep on a locked turn: it ends. */
+        own_turn(b, 965, 250, 202, p_alone, idle);
+        CHECK(lead(b)->rampage);
+        foes_use(b, 252); vol_again(b, 1);
+        CHECK(lead(b)->status == C3_GB_SLEEP && !lead(b)->rampage && !lead(b)->rampage_turns && count_text(b, "fatigue", -1) == 0);
+    }
+    {   /* Fully paralyzed on a locked turn: it ends; a miss does not end it. */
+        unsigned stopped = 0, missed = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 55, 250, 202, p_alone, idle);
+            if (lead(b)->rampage_turns < 3) continue;
+            lead(b)->status = C3_GB_PARALYSIS; lead(b)->stages[5] = -6;
+            vol_again(b, 1);
+            if (count_text(b, "It can't move!", 0)) { ++stopped; CHECK(!lead(b)->rampage && !lead(b)->confusion); }
+            else if (count_text(b, "missed", -1)) { ++missed; CHECK(lead(b)->rampage == 1 && lead(b)->rampage_count == 2); }
+        }
+        CHECK(stopped > 0 && missed > 0);
+    }
+    {   /* A knocked-out target still locks the user (the effect is the user's). */
+        own_turn(b, 966, 250, 202, p_foe_one, idle);
+        CHECK(count_text(b, "Foe FOE fainted!", -1) >= 1 && lead(b)->rampage == 1);
+    }
+    {   /* Shield Dust on the target does not stop the lock (it is the user's). */
+        own_turn(b, 969, 250, 202, p_shield_dust, idle);
+        CHECK(lead(b)->rampage == 1);
+        /* A switch command on a locked turn: it still thrashes. */
+        C3GeneralCommand c[2] = {{1, 1, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(uses_of(b, 0, 250) == 1 && count_text(b, "come back", -1) == 0);
+    }
+    {   /* Dragged out by Roar: the lock ends with the Pokemon's time out. */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        unsigned dragged = 0;
+        for (uint32_t k = 0; k < 12; ++k) {
+            setup(b, spread(k) + 968, sp, 3);
+            lead(b)->moves[0] = 250; partner(b)->moves[0] = 202; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 202);
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (b->party[0][0].rampage_turns < 3) continue;
+            foes_use(b, 201);
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (b->active[0][0] == 0) continue;   /* Roar took the partner */
+            ++dragged;
+            CHECK(count_text(b, "dragged out", -1) == 1 && !b->party[0][0].rampage && !b->party[0][0].rampage_turns && !lead(b)->rampage);
+        }
+        CHECK(dragged > 0);
+    }
+    {   /* No command is needed while it is locked; the new state is in the hash. */
+        own_turn(b, 967, 250, 202, p_alone, idle);
+        C3GeneralCommand sw = {1, 5, 0};
+        CHECK(c3_general_battle_command_valid(b, &pack, 0, sw));
+        uint32_t h = c3_general_battle_hash(b);
+        lead(b)->rampage_count ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->rampage_count ^= 1;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}/* #120, fifth batch: Rollout / Ice Ball (effect 117, fn_80217E20) and Fury
+ * Cutter (119, fn_80217C04); a locked Thrash's miss spends PP. */
+static void p_curled(C3GeneralBattle *b) { p_alone(b); lead(b)->curled = 1; }
+static void check_lock_moves(C3GeneralBattle *b)
+{
+    typed_row(253, 117, 30, 0, 0, 0);   /* Rollout (Normal stand-in, never misses) */
+    typed_row(254, 119, 10, 0, 0, 0);   /* Fury Cutter (Normal stand-in, never misses) */
+    pack.bytes[128 + 253 * 56 + 7] = pack.bytes[128 + 254 * 56 + 7] = 1;   /* Protect stops them */
+    /* Power 30 << (hits - 1): 30, 60, 120, 240, 480, then the lock ends. */
+    static const unsigned rlo[5] = {18, 35, 68, 136, 271}, rhi[5] = {22, 42, 81, 160, 319};
+    {   own_turn(b, 971, 253, 202, p_alone, idle);
+        uint8_t pp = lead(b)->pp[0];
+        CHECK(in_range(lost_by(b, 2, 0), rlo[0], rhi[0]) && lead(b)->rampage == 1 && lead(b)->rollout == 1 && lead(b)->lock_target == 2);
+        for (unsigned k = 1; k < 5; ++k) {
+            vol_again(b, 1);
+            CHECK(uses_of(b, 0, 253) == 1 && in_range(lost_by(b, 2, 0), rlo[k], rhi[k]) && lead(b)->pp[0] == pp);
+        }
+        CHECK(!lead(b)->rampage && !lead(b)->rollout);
+        vol_again(b, 0);   /* a new run: 30 again, PP again */
+        CHECK(in_range(lost_by(b, 2, 0), rlo[0], rhi[0]) && lead(b)->pp[0] == pp - 1 && lead(b)->rollout == 1);
+    }
+    {   /* Defense Curl doubles it. */
+        own_turn(b, 972, 253, 202, p_curled, idle);
+        CHECK(in_range(lost_by(b, 2, 0), 35, 42));
+    }
+    {   /* A miss ends the run, with no PP on a locked turn; Protect ends it
+         * and the blocked locked turn spends PP; a confusion self-hit keeps it. */
+        pack.bytes[128 + 253 * 56 + 4] = 100;
+        unsigned missed = 0, hurt = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 973, 253, 202, p_alone, idle);
+            if (!lead(b)->rampage) continue;
+            uint8_t pp = lead(b)->pp[0];
+            lead(b)->stages[5] = -6; vol_again(b, 1);
+            if (count_text(b, "missed", -1)) { ++missed; CHECK(!lead(b)->rampage && !lead(b)->rollout && lead(b)->pp[0] == pp); }
+        }
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 974, 253, 202, p_alone, idle);
+            if (!lead(b)->rampage) continue;
+            lead(b)->confusion = 5; vol_again(b, 1);
+            if (count_text(b, "hurt itself", -1)) { ++hurt; CHECK(lead(b)->rampage == 1 && lead(b)->rollout == 1); }
+        }
+        CHECK(missed > 0 && hurt > 0);
+        pack.bytes[128 + 253 * 56 + 4] = 0;
+        own_turn(b, 975, 253, 202, p_alone, idle);
+        uint8_t pp = lead(b)->pp[0];
+        foes_use(b, 251); vol_again(b, 1);
+        CHECK(!lead(b)->rampage && !lead(b)->rollout && lead(b)->pp[0] == pp - 1);
+        /* Immune: the run ends. */
+        own_turn(b, 976, 253, 202, p_alone, idle);
+        p_ghost_foe(b); vol_again(b, 1);
+        CHECK(!lead(b)->rampage && !lead(b)->rollout);
+    }
+    {   /* Fury Cutter: 10, 20, 40, 80, 160 and 160 again; another move
+         * between does not reset it (no turn-start clear in Colosseum); a
+         * miss does; PP every use. */
+        static const unsigned flo[6] = {7, 12, 23, 46, 91, 91}, fhi[6] = {9, 15, 28, 55, 108, 108};
+        own_turn(b, 981, 254, 202, p_alone, idle);
+        uint8_t pp = lead(b)->pp[0];
+        CHECK(in_range(lost_by(b, 2, 0), flo[0], fhi[0]) && lead(b)->fury == 1 && !lead(b)->rampage);
+        for (unsigned k = 1; k < 6; ++k) { vol_again(b, 0); CHECK(in_range(lost_by(b, 2, 0), flo[k], fhi[k]) && lead(b)->pp[0] == pp - k); }
+        lead(b)->moves[1] = 202; lead(b)->pp[1] = 10;
+        vol_again(b, 1); CHECK(lead(b)->fury == 5);
+        vol_again(b, 0); CHECK(in_range(lost_by(b, 2, 0), flo[5], fhi[5]));
+        pack.bytes[128 + 254 * 56 + 4] = 100;
+        unsigned missed = 0;
+        for (uint32_t k = 0; k < 20 && !missed; ++k) {
+            lead(b)->stages[5] = -6; vol_again(b, 0);
+            if (count_text(b, "missed", -1)) { ++missed; CHECK(!lead(b)->fury); }
+        }
+        CHECK(missed);
+        lead(b)->stages[5] = 0;
+        for (unsigned k = 0; k < 10 && !lost_by(b, 2, 0); ++k) vol_again(b, 0);
+        CHECK(in_range(lost_by(b, 2, 0), flo[0], fhi[0]));
+        pack.bytes[128 + 254 * 56 + 4] = 0;
+        /* Immune: reset. */
+        own_turn(b, 982, 254, 202, p_alone, idle);
+        vol_again(b, 0); CHECK(lead(b)->fury == 2);
+        p_ghost_foe(b); vol_again(b, 0); CHECK(!lead(b)->fury);
+    }
+    {   /* A locked Thrash that misses spends its PP; one Protect blocks also does. */
+        pack.bytes[128 + 250 * 56 + 4] = 100;
+        unsigned missed = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 985, 250, 202, p_alone, idle);
+            if (lead(b)->rampage_turns < 3) continue;
+            uint8_t pp = lead(b)->pp[0];
+            lead(b)->stages[5] = -6; vol_again(b, 1);
+            if (count_text(b, "missed", -1)) { ++missed; CHECK(lead(b)->rampage == 1 && lead(b)->pp[0] == pp - 1); }
+            else CHECK(lead(b)->pp[0] == pp);
+        }
+        CHECK(missed > 0);
+        own_turn(b, 986, 250, 202, p_alone, idle);
+        uint8_t pp = lead(b)->pp[0];
+        foes_use(b, 251); vol_again(b, 1);
+        CHECK(!lead(b)->rampage && lead(b)->pp[0] == pp - 1);
+    }
+    {   /* The canceller's stops end a Rollout run and Fury Cutter's count:
+         * a flinch, Disable, full paralysis, infatuation; Protect resets Fury Cutter. */
+        for (unsigned way = 0; way < 4; ++way) {
+            unsigned seen = 0;
+            for (uint32_t k = 0; k < 40 && !seen; ++k) {
+                own_turn(b, spread(k) + 992 + way * 50, 253, 202, p_alone, idle);
+                lead(b)->fury = 3;
+                if (way == 0) lead(b)->flinch = 1;
+                if (way == 1) { lead(b)->disable_turns = 3; lead(b)->disabled_move = 253; }
+                if (way == 2) lead(b)->status = C3_GB_PARALYSIS;
+                if (way == 3) lead(b)->love = 3;
+                vol_again(b, 1);
+                if (uses_of(b, 0, 253)) continue;
+                ++seen; CHECK(!lead(b)->rampage && !lead(b)->rollout && !lead(b)->fury);
+            }
+            CHECK(seen);
+        }
+        own_turn(b, 993, 254, 202, p_alone, idle);
+        foes_use(b, 251); vol_again(b, 0);
+        CHECK(count_text(b, "Foe FOE protected itself!", 2) == 2 && !lead(b)->fury);
+    }
+    {   /* A Thrash user that hurts itself in confusion loses the lock, with no fatigue. */
+        unsigned hurt = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 994, 250, 202, p_alone, idle);
+            lead(b)->confusion = 5; vol_again(b, 1);
+            if (!count_text(b, "hurt itself", -1)) continue;
+            ++hurt; CHECK(!lead(b)->rampage && !lead(b)->rampage_turns && count_text(b, "fatigue", -1) == 0);
+        }
+        CHECK(hurt > 0);
+    }
+    {   /* Locked turns' targets, drawn as the action is built: Rollout keeps
+         * its target while two foes are up; Thrash draws one foe each turn
+         * (one draw, used as is): 3 draws more than a plain never-miss hit
+         * (target, accuracy, the secondary draw). */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        for (uint32_t k = 0; k < 6; ++k) {
+            setup(b, spread(k) + 995, sp, 2);
+            lead(b)->moves[0] = 253; partner(b)->hp = 0; foes_use(b, 202);
+            C3GeneralCommand c[2] = {{0, 0, 3}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(lead(b)->lock_target == 3);
+            for (unsigned t = 0; t < 3; ++t) { vol_again(b, 1); CHECK(lost_by(b, 3, 0) > 0 && lost_by(b, 2, 0) == 0); }
+        }
+        static C3GeneralBattle snap;
+        unsigned checked = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            setup(b, spread(k) + 996, sp, 2);
+            lead(b)->moves[0] = 250; lead(b)->moves[1] = 249; lead(b)->pp[1] = 10; partner(b)->hp = 0; foes_use(b, 202);
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (lead(b)->rampage_turns != 3) continue;
+            snap = *b;
+            uint64_t d0 = b->rng.draws; vol_again(b, 0); uint64_t thrash = b->rng.draws - d0;
+            *b = snap; lead(b)->rampage = 0; lead(b)->rampage_turns = 0; lead(b)->rampage_count = 0;
+            d0 = b->rng.draws; vol_again(b, 1); uint64_t plain = b->rng.draws - d0;
+            CHECK(thrash == plain + 3); ++checked;
+        }
+        CHECK(checked > 0);
+    }
+    {   /* The new state is in the hash; the mirror flips the stored target. */
+        own_turn(b, 991, 253, 202, p_alone, idle);
+        uint32_t h = c3_general_battle_hash(b);
+        static C3GeneralBattle m;
+        c3_general_battle_mirror(b, &m);
+        CHECK(m.party[1][m.active[1][0]].lock_target == 0);
+        lead(b)->rollout ^= 2; CHECK(c3_general_battle_hash(b) != h); lead(b)->rollout ^= 2;
+        lead(b)->fury ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->fury ^= 1;
+        lead(b)->lock_target ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->lock_target ^= 1;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
 }static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
@@ -2102,7 +2392,9 @@ int main(void)
     check_volatile_moves(&b);
     check_damage_rules(&b);
     check_side_effects(&b);
+    check_rampage(&b);
+    check_lock_moves(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves ok");
     return 0;
 }

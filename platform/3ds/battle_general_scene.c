@@ -52,7 +52,7 @@ static unsigned snag_targets(const C3GeneralBattle *b, const C3BattlePack *pack,
 /* A Pokemon that must recharge after Hyper Beam (#106), or is on a two-turn
  * move's attack turn (#102), is asked nothing that turn: its menu is
  * skipped, as the original skips its command input. */
-static int asks_command(const C3GeneralMon *m) { return m && m->hp && !m->recharge && !m->charge; }
+static int asks_command(const C3GeneralMon *m) { return m && m->hp && !m->recharge && !m->charge && !m->rampage; }
 /* First hero position at or after `from` that still needs a command. */
 static int next_position(const C3GeneralUi *ui, const C3GeneralBattle *b, unsigned from)
 {

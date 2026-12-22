@@ -172,7 +172,9 @@ int main(void)
          * Fake Out counts 0 (Damage158); Stomp (150) doubles on a minimized
          * target; Gust (149) on one in the air. Move 5: Normal 60. */
         static const struct { uint16_t effect, power; int minimized, vanish; uint16_t want; } cases[] = {
-            {158, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5}};
+            {158, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5},
+            /* Rollout (117): Damage117 doubles after the user's Defense Curl (minimized here means curled). */
+            {117, 40, 2, 0, 4}, {117, 40, 0, 0, 5}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             load(1, 1, 0);
             uint8_t *m4 = pack.bytes + 128 + 4 * 56, *m5 = pack.bytes + 128 + 5 * 56;
@@ -182,8 +184,9 @@ int main(void)
                 make_party(party, 1, 50, 1, 0);
                 CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
                 b.party[0][0].hp = b.party[0][0].max_hp = b.party[0][0].stats[0] = 999;
-                b.party[0][0].minimized = (uint8_t)cases[i].minimized; b.party[0][0].vanish = (uint8_t)cases[i].vanish;
+                b.party[0][0].minimized = (uint8_t)(cases[i].minimized == 1); b.party[0][0].vanish = (uint8_t)cases[i].vanish;
                 C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                f->curled = (uint8_t)(cases[i].minimized == 2);
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = 4; f->pp[0] = 10; f->moves[1] = 5; f->pp[1] = 10;
                 f->stats[5] = 999;
                 C3GeneralCommand c[2] = {{0, 0, 2}, {0}};

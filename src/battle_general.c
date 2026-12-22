@@ -474,7 +474,8 @@ enum {
     E_PSYWAVE=88,E_COUNTER=89,E_FLAIL=99,E_PRESENT=122,E_MAGNITUDE=126,E_MIRROR_COAT=144,
     E_ENDEAVOR=189,E_ERUPTION=190,E_LOW_KICK=196,
     /* Damaging moves' side effects (#120). */
-    E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186
+    E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186,
+    E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119
 };
 #define MOVE_MIRROR_MOVE 119u
 #define MOVE_ENCORE 227u
@@ -560,7 +561,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_PSYWAVE:case E_COUNTER:case E_FLAIL:case E_PRESENT:case E_MAGNITUDE:case E_MIRROR_COAT:
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
-    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:return 1;
+    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:return 1;
     default:return 0;
     }
 }
@@ -752,6 +753,17 @@ static int lower_stage(C3GeneralBattle *b,unsigned pos,unsigned stage,int delta,
  * certain side effect and Synchronize, not Static and the other contact
  * abilities. A poison, burn or paralysis that lands is left in sync_status
  * for Synchronize (floor flag 0x4000, lbl_8047B628). */
+/* fightOutPokemonInitJoutaiKeep: a Pokemon's multi-turn moves end (the
+ * locked move 0x22, Thrash 0x0D, Rollout 0x2F, Fury Cutter 0x2E). */
+static void cancel_multi(C3GeneralMon *m)
+{m->rampage=0;m->rampage_turns=0;m->rampage_count=0;m->rollout=0;m->lock_target=0;m->fury=0;}
+/* ppreduce on a slot (the hidden stand-in rule of use_move). */
+static void spend_pp(C3GeneralMon *m,unsigned slot)
+{
+    if(slot>=4||!m->pp[slot])return;
+    if(m->hidden>>slot&1u){unsigned left=m->pp[slot]-1u;m->own_pp[slot]=(uint8_t)(left<m->own_pp_max[slot]?left:m->own_pp_max[slot]);}
+    else --m->pp[slot];
+}
 static int status_guard(const C3GeneralMon *m,unsigned status)
 {
     switch(status){
@@ -791,6 +803,8 @@ static int inflict_by(C3GeneralBattle *b,unsigned pos,unsigned status,unsigned b
     }
     if(m->status||(status==C3_GB_FREEZE&&weather_now(b,1)==W_SUN))return 1;
     m->status=(uint8_t)status;m->toxic_count=0;
+    /* Put to sleep or frozen: its multi-turn moves end (fn_80200B10). */
+    if(status==C3_GB_SLEEP||status==C3_GB_FREEZE)cancel_multi(m);
     if(status==C3_GB_SLEEP){if(!roll(b,4,&r))return 0;m->status_turns=(uint8_t)(2+r);}
     if(status!=C3_GB_SLEEP&&status!=C3_GB_FREEZE)b->sync_status=(uint8_t)status;
     unsigned before=b->event_count;
@@ -814,7 +828,8 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;}
+        m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *o=&b->party[s][i];
@@ -1361,6 +1376,15 @@ static int force_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
     dark_check_appear(b,d);
     return on_entry(b,d);
 }
+/* A miss: Rollout's lock ends (fn_80217E20), Fury Cutter's count resets
+ * (fn_80217C04); a locked Thrash's miss goes to PrintMoveMissed, whose
+ * ppreduce is not skipped. */
+static void missed_lock(C3GeneralMon *x,unsigned effect,unsigned locked,unsigned slot)
+{
+    if(effect==E_ROLLOUT)cancel_multi(x);
+    if(effect==E_FURY_CUTTER)x->fury=0;
+    if(locked&&effect==E_THRASH)spend_pp(x,slot);
+}
 static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4])
 {
     C3GeneralMon *x=at(b,a);unsigned r;
@@ -1375,6 +1399,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * that stops it here loses the attack, as in Ruby / Sapphire. */
     unsigned charged=x->charge;
     if(charged){c.kind=0;c.slot=(uint8_t)(charged-1u);c.target=x->charge_target;}
+    /* A rampage's locked turn (fight_out_pokemon.c:1086): the locked move at
+     * a random foe (range 3), no PP; charged covers it from here on. */
+    unsigned locked=0;
+    if(!charged&&x->rampage){c.kind=0;c.slot=(uint8_t)(x->rampage-1u);charged=x->rampage;locked=1;}
     x->charge=0;x->vanish=0;
     /* Encore (fight_range 80211A00 :10153): any move but Struggle becomes
      * the Encore slot's, at a foe (the command's when it is a foe still up). */
@@ -1395,13 +1423,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(r)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is frozen solid!",who(b,a));
         x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s thawed out!",who(b,a)))return 0;
     }
-    if(x->flinch)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flinched!",who(b,a));
+    if(x->flinch){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flinched!",who(b,a));}
     /* The attack canceller's Disable and Taunt cases (#120): the move is
      * not used and no PP is spent (0x75FD, 0x75FF). */
     {uint16_t cid=c.slot<4?x->moves[c.slot]:STRUGGLE;const uint8_t *cm=move_row(p,cid);char cn[C3_GB_NAME];
-     if(x->disable_turns&&cid==x->disabled_move){c3_battle_pack_move_name(p,cid,cn);
+     if(x->disable_turns&&cid==x->disabled_move){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's %s is disabled!",who(b,a),cn);}
-     if(x->taunt&&cm&&!be16(cm+22)){c3_battle_pack_move_name(p,cid,cn);
+     if(x->taunt&&cm&&!be16(cm+22)){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s can't use %s after the TAUNT!",who(b,a),cn);}}
     if(x->confusion){
         if(!--x->confusion){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s snapped out of confusion!",who(b,a)))return 0;}
@@ -1414,13 +1442,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     }
     if(x->status==C3_GB_PARALYSIS){
         if(!roll(b,4,&r))return 0;
-        if(!r)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is paralyzed! It can't move!",who(b,a));
+        if(!r){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is paralyzed! It can't move!",who(b,a));}
     }
     /* Attract (80211A00 :18292): 0x7571 each turn, and on an even draw
      * 0x7572 and the move ends. */
     if(x->love&&alive(b,x->love-1u)){unsigned q=x->love-1u;
         if(!say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is in love with %s!",who(b,a),who(b,q))||!roll(b,2,&r))return 0;
-        if(!r)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is immobilized by love!",who(b,a));
+        if(!r){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is immobilized by love!",who(b,a));}
     }
     if(!charged){int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
     uint16_t id=c.slot==4?STRUGGLE:x->moves[c.slot];
@@ -1527,6 +1555,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned got=phys?x->hit_physical:x->hit_special,by=phys?x->hit_physical_by:x->hit_special_by;
         if(!got||!by||(by-1u)/2u==a/2u||!alive(b,by-1u))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         list[0]=(uint8_t)(by-1u);n=1;}
+    /* A locked turn's target was drawn as the action was built. */
+    else if(locked&&c.target<4&&c.target/2u!=a/2u&&alive(b,c.target)){list[0]=(uint8_t)c.target;n=1;}
     else n=targets_of(b,a,range,c.target,list);
     if(n<0)return 0;
     if(!n)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
@@ -1550,7 +1580,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Endeavor (fn_80215808): a target with no more HP than the user
          * fails before the accuracy roll (0x7647). */
         if(effect==E_ENDEAVOR&&y->hp<=x->hp){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
-        if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;continue;}
+        if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
+            /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
+            /* A locked turn blocked so still spends its PP (the cancel comes
+             * before the scripts' 0x22 test); Fury Cutter's count resets. */
+            if(x->rampage){if(locked)spend_pp(x,c.slot);cancel_multi(x);}
+            if(effect==E_FURY_CUTTER)x->fury=0;
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;
+            continue;}
         if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;if(go==2)continue;}
         /* Sturdy (5) stops a one-hit KO move that could affect its holder
          * (script 0x803797A0), before any roll. */
@@ -1558,7 +1595,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was protected by Sturdy!",who(b,d)))return 0;continue;}}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
-        if(y->vanish&&!reaches(y->vanish,id,effect)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
+        if(y->vanish&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;
+            continue;}
         /* Accuracy: Gen-3 stage table over accuracy minus evasion. Weather
          * (WS_HITCHECK's helpers): Thunder never misses in rain
          * (fn_80229B70) and has 50 accuracy in sun; Sand Veil (8) takes
@@ -1580,6 +1619,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!roll(b,100,&r))return 0;
             /* Leech Seed's miss goes on to its command, which says 0x759A. */
             if(r>=chance){
+                missed_lock(x,effect,locked,c.slot);
                 int said=effect==E_LEECH_SEED?say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)):
                                               say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a));
                 if(!said)return 0;
@@ -1738,9 +1778,24 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_RETURN)pw=x->friendship*10u/25u;
             if(effect==E_FRUSTRATION)pw=(255u-(x->friendship>255?255:x->friendship))*10u/25u;
             if(effect==E_FACADE&&x->status&&x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE)pw*=2u;
+            /* Rollout / Ice Ball (fn_80217E20): each hit in a row stacks (at
+             * most 5) and the first locks the move at this target; power is
+             * base << (hits - 1), x2 after Defense Curl (joutai 0x1A); the
+             * fifth hit ends it. Fury Cutter (fn_80217C04): base << (hits -
+             * 1), stacking to 5 and staying there. */
+            if(effect==E_ROLLOUT&&c.slot<4){unsigned k;
+                if(x->rollout<5)++x->rollout;
+                if(!x->rampage){x->rampage=(uint8_t)(c.slot+1u);x->lock_target=(uint8_t)d;}
+                k=x->rollout;if(k>=5){x->rollout=0;x->rampage=0;x->lock_target=0;}
+                pw<<=k-1u;if(x->curled)pw*=2u;}
+            if(effect==E_FURY_CUTTER){if(x->fury<5)++x->fury;pw<<=x->fury-1u;}
             if(!pw)pw=1;
             if(!damage(b,p,a,d,id,mv,pw,&v,&critical,&num,&den))return 0;
-            if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}
+            if(!num){
+                /* "Doesn't affect" (0x108) counts as not acting: the rampage ends. */
+                if(x->rampage)cancel_multi(x);else if(effect==E_FURY_CUTTER)x->fury=0;
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;
+                continue;}
         }
         if((effect==E_SUPER_FANG||effect==E_DRAGON_RAGE||effect==E_SONICBOOM||effect==E_LEVEL_DAMAGE||effect==E_OHKO||
             effect==E_COUNTER||effect==E_MIRROR_COAT||effect==E_ENDEAVOR||effect==E_PSYWAVE)){
@@ -1781,16 +1836,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         switch(effect){case E_POISON_HIT:case E_BURN_HIT:case E_FREEZE_HIT:case E_PARALYZE_HIT:case E_FLINCH_HIT:
             case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
             case E_SKY_ATTACK:case E_THUNDER:secondary=1;break;   /* Sky Attack: a 30% flinch; Thunder: 30% paralysis */
-            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:secondary=1;break;
+            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:secondary=1;break;
             case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
-        if(secondary&&(y->hp||(is_stat&&self))){
+        if(secondary&&(y->hp||(is_stat&&self)||effect==E_THRASH)){
             /* Fake Out's flinch is certain (0x88): no draw. */
             if(effect==E_FAKE_OUT)r=0;
             else if(!roll(b,100,&r))return 0;
             /* Shield Dust (0x13) stops a side effect on its holder: the
              * SetMoveEffect kinds below 0x0A, so not a bind (0x0D). */
-            int own=(is_stat&&self)||effect==E_ALL_STATS_UP_HIT||effect==E_BIND;
+            int own=(is_stat&&self)||effect==E_ALL_STATS_UP_HIT||effect==E_BIND||effect==E_THRASH;
             if(r<=chance&&(own||y->ability!=AB_SHIELD_DUST)){
                 if(is_stat&&hit_stat){
                     if(self&&delta>0&&x->stages[effect_stage[s]]>=6)continue; /* silent at the limit */
@@ -1821,6 +1876,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                     break;
                 /* Binding (case 13): a target not bound already, by anyone,
                  * for 2..5 turns (one draw % 4), with the move's own text. */
+                /* WS_ABARERU / case 53: the first hit locks its user for 2..3
+                 * uses (one draw % 2); the script reruns seteffectwithchance,
+                 * one more draw % 100 with nothing set. */
+                case E_THRASH:if(!x->rampage&&c.slot<4){
+                    if(!roll(b,2,&r))return 0;
+                    x->rampage=(uint8_t)(c.slot+1u);x->rampage_turns=(uint8_t)(2u+r);x->rampage_count=0;
+                    if(!roll(b,100,&r))return 0;}
+                    break;
                 case E_BIND:if(!y->bound_by){int ok;
                     if(!roll(b,4,&r))return 0;
                     y->bound_by=(uint8_t)(a+1u);y->bound_move=id;y->bound_turns=(uint8_t)(2u+r);y->bound_count=0;
@@ -2004,6 +2067,7 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
      * and Surf / Whirlpool on one hidden where they reach. */
     if(effect==E_FAKE_OUT)return 0;
     if(effect==E_STOMP&&y->minimized)power*=2u;
+    if(effect==E_ROLLOUT&&x->curled)power*=2u;   /* Damage117: Defense Curl only, not the count */
     if(doubled_on(y->vanish,id,effect))power*=2u;
     if(effect==E_DRAGON_RAGE)return 40;
     if(effect==E_SONICBOOM)return 20;
@@ -2486,6 +2550,7 @@ static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C
     if(!alive(b,pos))return 1;
     if(at(b,pos)->recharge)return 1;   /* its turn goes on recharging: no command is asked for (#106) */
     if(at(b,pos)->charge)return 1;     /* nor on a two-turn move's attack turn (#102) */
+    if(at(b,pos)->rampage)return 1;    /* nor while a rampage holds it */
     if(c.kind==1){
         unsigned s=pos/2;
         if(at(b,pos)->trapped_by||at(b,pos)->bound_by)return 0;   /* Mean Look, a bind (fight_floor.c:554, #120) */
@@ -2665,6 +2730,17 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             else{++m->bound_count;
                 if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by %s!",who(b,pos),mn)||!hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u,0))return 0;
                 if(!m->hp)continue;}}
+        /* The rampage (fight_range 80211A00 :7343, after bind and Uproar):
+         * 0x0D counts its uses; when they run out the lock ends in
+         * confusion "out of fatigue" (0x75AB), 2..5 turns, past Safeguard,
+         * not through Own Tempo or an existing confusion. */
+        if(m->rampage_turns){
+            if(++m->rampage_count>=m->rampage_turns){m->rampage_turns=0;m->rampage_count=0;}
+            if(m->rampage&&!m->rampage_turns){m->rampage=0;
+            if(!m->confusion&&m->ability!=AB_OWN_TEMPO){unsigned r;
+                if(!roll(b,4,&r))return 0;
+                m->confusion=(uint8_t)(2u+r);
+                if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s became confused out of fatigue!",who(b,pos)))return 0;}}}
         /* Then Disable, Encore, Taunt and Yawn (80211A00 7136-7534): Disable
          * and Encore end quietly when the move has left its slot. */
         if(m->disable_turns){
@@ -2810,7 +2886,19 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             if(at(b,pos)->recharge)memset(&cmd[pos],0,sizeof cmd[pos]);
             /* A two-turn move's attack turn: the stored move, whatever came in. */
             {const C3GeneralMon *m=at(b,pos);
-             if(m->charge){cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->charge-1u);cmd[pos].target=m->charge_target;}}}}
+             if(m->charge){cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->charge-1u);cmd[pos].target=m->charge_target;}
+             else if(m->rampage){
+                /* fn_8022B2CC at the action's build: range 3 (Thrash) draws a
+                 * foe each turn, even a lone one; range 0 (Rollout) keeps its
+                 * target while two or more others are out, else draws. */
+                const uint8_t *lm=move_row(p,m->moves[(m->rampage-1u)&3u]);unsigned foes[2],nf=0,others=0,lr;
+                for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-s)*2u+i,o=s*2u+i;
+                    if(alive(b,q))foes[nf++]=q;
+                    if(o!=pos&&alive(b,o))++others;}
+                others+=nf;
+                cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->rampage-1u);cmd[pos].target=255;
+                if(lm&&lm[3]==0&&others>=2)cmd[pos].target=m->lock_target;
+                else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
     if(!order_actors(b,p,cmd,1,order))goto failed;
     count=4;
     for(unsigned i=0;i<count;++i){unsigned pos=order[i];
@@ -2823,10 +2911,14 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             switch_out(b,pos);
             came_in|=1u<<pos;b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);
-        }else if(cmd[pos].kind==2){if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}
-        else if(cmd[pos].kind==3){if(!call_pokemon(b,p,pos))goto failed;}
-        else if(cmd[pos].kind==4){if(!use_bag_item(b,pos,cmd[pos]))goto failed;}
-        else if(!use_move(b,p,pos,cmd[pos],acted))goto failed;
+        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}   /* fightSeqSpecificationActionCounterInit */
+        else if(cmd[pos].kind==3){at(b,pos)->fury=0;if(!call_pokemon(b,p,pos))goto failed;}
+        else if(cmd[pos].kind==4){at(b,pos)->fury=0;if(!use_bag_item(b,pos,cmd[pos]))goto failed;}
+        else{if(!use_move(b,p,pos,cmd[pos],acted))goto failed;
+            /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
+             * its move (flinch, paralysis, confusion, Disable...) loses the lock. */
+            C3GeneralMon *m=at(b,pos);
+            if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);}
         acted[pos]=1;
         check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
     }
@@ -2909,7 +3001,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         put16(buf+58,m->hit_physical);put16(buf+60,m->hit_special);buf[62]=m->hit_physical_by;buf[63]=m->hit_special_by;
         n=64;MIX(n);
         put16(buf,m->bound_move);buf[2]=m->bound_by;buf[3]=m->bound_turns;buf[4]=m->bound_count;buf[5]=m->fresh;
-        n=6;MIX(n);
+        buf[6]=m->rampage;buf[7]=m->rampage_turns;buf[8]=m->rampage_count;buf[9]=m->rollout;buf[10]=m->lock_target;buf[11]=m->fury;
+        n=12;MIX(n);
     }
 #undef MIX
     return h;
@@ -2928,7 +3021,8 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
         if(m->love)m->love=(uint8_t)(flip(m->love-1u)+1u);
         if(m->hit_physical_by)m->hit_physical_by=(uint8_t)(flip(m->hit_physical_by-1u)+1u);
         if(m->hit_special_by)m->hit_special_by=(uint8_t)(flip(m->hit_special_by-1u)+1u);
-        if(m->bound_by)m->bound_by=(uint8_t)(flip(m->bound_by-1u)+1u);}
+        if(m->bound_by)m->bound_by=(uint8_t)(flip(m->bound_by-1u)+1u);
+        if(m->rampage)m->lock_target=(uint8_t)flip(m->lock_target);}
     {uint8_t q=out->safeguard[0];out->safeguard[0]=out->safeguard[1];out->safeguard[1]=q;
      q=out->mist[0];out->mist[0]=out->mist[1];out->mist[1]=q;}
     uint8_t t;

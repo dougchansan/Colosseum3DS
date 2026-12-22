@@ -155,6 +155,13 @@ typedef struct C3GeneralMon {
      * less 1 at the battle's start and each turn's end (Fake Out needs it). */
     uint16_t bound_move;
     uint8_t bound_by, bound_turns, bound_count, fresh;
+    /* Thrash, Petal Dance, Outrage (joutai 0x22 and 0x0D): rampage is the
+     * locked slot + 1, run with no command and no PP; rampage_turns the
+     * uses (2..3) while 0x0D lasts, rampage_count those ended. */
+    uint8_t rampage, rampage_turns, rampage_count;
+    /* Rollout / Ice Ball's hits in a row (joutai 0x2F, at most 5) and its
+     * stored target; Fury Cutter's (0x2E, at most 5). */
+    uint8_t rollout, lock_target, fury;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {
