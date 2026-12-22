@@ -162,6 +162,9 @@ typedef struct C3GeneralMon {
     /* Rollout / Ice Ball's hits in a row (joutai 0x2F, at most 5) and its
      * stored target; Fury Cutter's (0x2E, at most 5). */
     uint8_t rollout, lock_target, fury;
+    /* Uproar (joutai 0x0B): its 2..5 uses, the turn ends counted, and a
+     * turn it could not act (it calms down at the turn's end). */
+    uint8_t uproar, uproar_count, uproar_stop;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {

@@ -475,7 +475,7 @@ enum {
     E_ENDEAVOR=189,E_ERUPTION=190,E_LOW_KICK=196,
     /* Damaging moves' side effects (#120). */
     E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186,
-    E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119
+    E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159
 };
 #define MOVE_MIRROR_MOVE 119u
 #define MOVE_ENCORE 227u
@@ -561,7 +561,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_PSYWAVE:case E_COUNTER:case E_FLAIL:case E_PRESENT:case E_MAGNITUDE:case E_MIRROR_COAT:
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
-    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:return 1;
+    case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:return 1;
     default:return 0;
     }
 }
@@ -618,7 +618,8 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_SHIELD_DUST=0x13,AB_OWN_TEMPO=0x14,AB_ROUGH_SKIN=0x18,AB_EFFECT_SPORE=0x1B,AB_SYNCHRONIZE=0x1C,
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
-     AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40};
+     AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
+     AB_SOUNDPROOF=0x2B};
 /* The names the ability messages print. */
 static const char *ability_name(unsigned ability)
 {
@@ -630,7 +631,7 @@ static const char *ability_name(unsigned ability)
     case AB_VITAL_SPIRIT:return "Vital Spirit";case AB_CLEAR_BODY:return "Clear Body";
     case AB_HYPER_CUTTER:return "Hyper Cutter";case AB_WHITE_SMOKE:return "White Smoke";
     case AB_SUCTION_CUPS:return "Suction Cups";case AB_OBLIVIOUS:return "Oblivious";
-    case AB_INNER_FOCUS:return "Inner Focus";
+    case AB_INNER_FOCUS:return "Inner Focus";case AB_SOUNDPROOF:return "Soundproof";
     default:return "ability";
     }
 }
@@ -756,7 +757,19 @@ static int lower_stage(C3GeneralBattle *b,unsigned pos,unsigned stage,int delta,
 /* fightOutPokemonInitJoutaiKeep: a Pokemon's multi-turn moves end (the
  * locked move 0x22, Thrash 0x0D, Rollout 0x2F, Fury Cutter 0x2E). */
 static void cancel_multi(C3GeneralMon *m)
-{m->rampage=0;m->rampage_turns=0;m->rampage_count=0;m->rollout=0;m->lock_target=0;m->fury=0;}
+{m->rampage=0;m->rampage_turns=0;m->rampage_count=0;m->rollout=0;m->lock_target=0;m->fury=0;
+ m->uproar=0;m->uproar_count=0;m->uproar_stop=0;}
+/* fn_8021C638: an uproar (0x0B) on any Pokemon out keeps m awake, unless
+ * it is Soundproof (0x2B). */
+static int kept_awake(const C3GeneralBattle *b,const C3GeneralMon *m)
+{
+    if(m->ability==AB_SOUNDPROOF)return 0;
+    for(unsigned q=0;q<4;++q){const C3GeneralMon *u=at((C3GeneralBattle *)b,q);if(u&&u->hp&&u->uproar)return 1;}
+    return 0;
+}
+/* jumpifcantmakeasleep's table 0x80279D9C: 0x75A6 for the uproarer, else 0x75A7. */
+static const char *awake_text(const C3GeneralMon *m)
+{return m->uproar?"But %s can't sleep in an UPROAR!":"But the UPROAR kept %s awake!";}
 /* ppreduce on a slot (the hidden stand-in rule of use_move). */
 static void spend_pp(C3GeneralMon *m,unsigned slot)
 {
@@ -791,6 +804,7 @@ static int inflict_by(C3GeneralBattle *b,unsigned pos,unsigned status,unsigned b
         "%s's %s paralyzed %s! It may be unable to move!","%s's %s poisoned %s!"};
     C3GeneralMon *m=at(b,pos),*src=by<4?at(b,by):NULL;unsigned r;
     if(!m||!m->hp)return 1;
+    if(status==C3_GB_SLEEP&&kept_awake(b,m))return 1;   /* SetMoveEffect case 8: silent */
     int spoken=loud&&status!=C3_GB_SLEEP&&status!=C3_GB_FREEZE;
     if(status_guard(m,status)){
         if(!spoken)return 1;
@@ -949,13 +963,14 @@ static int status_move_checks(C3GeneralBattle *b,const C3BattlePack *p,unsigned 
         if(y->ability==AB_INSOMNIA||y->ability==AB_VITAL_SPIRIT)
             return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made it ineffective!",n,ability_name(y->ability))?2:0;
         if(b->safeguard[d/2])return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",n)?2:0;
-        return y->yawn||y->status?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!")?2:0):1;
+        return y->yawn||y->status||kept_awake(b,y)?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!")?2:0):1;
     default:return 1;
     }
     int has=y->status==status||((y->status==C3_GB_POISON||y->status==C3_GB_TOXIC)&&(status==C3_GB_POISON||status==C3_GB_TOXIC));
     int guard=status_guard(y,status);
     if(status==C3_GB_SLEEP){
         if(has)f="%s is already asleep!";
+        else if(kept_awake(b,y))f=awake_text(y);
         else if(guard){f="%s stayed awake using its %s!";what=ability_name(y->ability);}
     }else if(status==C3_GB_BURN&&has)f="%s already has a burn.";
     else if(status==C3_GB_BURN&&status_type_guard(y,status))f="It doesn't affect %s...";
@@ -1383,7 +1398,7 @@ static void missed_lock(C3GeneralMon *x,unsigned effect,unsigned locked,unsigned
 {
     if(effect==E_ROLLOUT)cancel_multi(x);
     if(effect==E_FURY_CUTTER)x->fury=0;
-    if(locked&&effect==E_THRASH)spend_pp(x,slot);
+    if(locked&&(effect==E_THRASH||effect==E_UPROAR))spend_pp(x,slot);
 }
 static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4])
 {
@@ -1411,6 +1426,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(c.target>=4||c.target/2==a/2||!alive(b,c.target)){unsigned foe=(1u-a/2u)*2u;
             c.target=(uint8_t)(alive(b,foe)?foe:foe+1u);}
     }
+    /* Canceller case 1: during an uproar a sleeper wakes at once (0x759F)
+     * and goes on to its move. */
+    if(x->status==C3_GB_SLEEP&&kept_awake(b,x)){x->status=0;x->status_turns=0;
+        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up due to the UPROAR!",who(b,a)))return 0;}
     if(x->status==C3_GB_SLEEP){
         /* Early Bird (0x30) counts two turns at once. */
         unsigned step=x->ability==AB_EARLY_BIRD?2u:1u;
@@ -1532,6 +1551,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_RAIN_DANCE:case E_SUNNY_DAY:case E_SANDSTORM:case E_HAIL:
             return set_weather(b,a,effect==E_SUNNY_DAY?W_SUN:effect==E_RAIN_DANCE?W_RAIN:effect==E_SANDSTORM?W_SAND:W_HAIL);
         case E_REST:
+            if(kept_awake(b,x))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,awake_text(x),who(b,a));
             if(status_guard(x,C3_GB_SLEEP))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s stayed awake using its %s!",who(b,a),ability_name(x->ability));
             if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->status=C3_GB_SLEEP;x->status_turns=3;heal(b,a,x->max_hp);
@@ -1580,6 +1600,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Endeavor (fn_80215808): a target with no more HP than the user
          * fails before the accuracy roll (0x7647). */
         if(effect==E_ENDEAVOR&&y->hp<=x->hp){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+        /* WS_HITCHECK: Soundproof (0x2B) blocks a sound move (row byte 16)
+         * with 0x7613; a locked user spends no PP and its uproar goes on. */
+        if(mv[16]&&y->ability==AB_SOUNDPROOF){char bn[C3_GB_NAME];c3_battle_pack_move_name(p,id,bn);
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s blocks %s!",who(b,d),ability_name(y->ability),bn))return 0;
+            continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
             /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
             /* A locked turn blocked so still spends its PP (the cancel comes
@@ -1793,7 +1818,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!damage(b,p,a,d,id,mv,pw,&v,&critical,&num,&den))return 0;
             if(!num){
                 /* "Doesn't affect" (0x108) counts as not acting: the rampage ends. */
-                if(x->rampage)cancel_multi(x);else if(effect==E_FURY_CUTTER)x->fury=0;
+                if(x->uproar)x->uproar_stop=1;   /* it calms down at the turn's end */
+                else if(x->rampage)cancel_multi(x);else if(effect==E_FURY_CUTTER)x->fury=0;
                 if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;
                 continue;}
         }
@@ -1836,16 +1862,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         switch(effect){case E_POISON_HIT:case E_BURN_HIT:case E_FREEZE_HIT:case E_PARALYZE_HIT:case E_FLINCH_HIT:
             case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
             case E_SKY_ATTACK:case E_THUNDER:secondary=1;break;   /* Sky Attack: a 30% flinch; Thunder: 30% paralysis */
-            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:secondary=1;break;
+            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:case E_UPROAR:secondary=1;break;
             case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
-        if(secondary&&(y->hp||(is_stat&&self)||effect==E_THRASH)){
+        if(secondary&&(y->hp||(is_stat&&self)||effect==E_THRASH||effect==E_UPROAR)){
             /* Fake Out's flinch is certain (0x88): no draw. */
             if(effect==E_FAKE_OUT)r=0;
             else if(!roll(b,100,&r))return 0;
             /* Shield Dust (0x13) stops a side effect on its holder: the
              * SetMoveEffect kinds below 0x0A, so not a bind (0x0D). */
-            int own=(is_stat&&self)||effect==E_ALL_STATS_UP_HIT||effect==E_BIND||effect==E_THRASH;
+            int own=(is_stat&&self)||effect==E_ALL_STATS_UP_HIT||effect==E_BIND||effect==E_THRASH||effect==E_UPROAR;
             if(r<=chance&&(own||y->ability!=AB_SHIELD_DUST)){
                 if(is_stat&&hit_stat){
                     if(self&&delta>0&&x->stages[effect_stage[s]]>=6)continue; /* silent at the limit */
@@ -1883,6 +1909,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                     if(!roll(b,2,&r))return 0;
                     x->rampage=(uint8_t)(c.slot+1u);x->rampage_turns=(uint8_t)(2u+r);x->rampage_count=0;
                     if(!roll(b,100,&r))return 0;}
+                    break;
+                /* Case 10 (AFFECTS_USER): the first hit sets 0x0B for 2..5
+                 * uses (one draw % 4) and locks the move (0x803794CC). */
+                case E_UPROAR:if(!x->uproar&&c.slot<4){
+                    if(!roll(b,4,&r))return 0;
+                    x->uproar=(uint8_t)(2u+r);x->uproar_count=0;x->uproar_stop=0;x->rampage=(uint8_t)(c.slot+1u);
+                    if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s caused an UPROAR!",who(b,a)))return 0;}
                     break;
                 case E_BIND:if(!y->bound_by){int ok;
                     if(!roll(b,4,&r))return 0;
@@ -2730,6 +2763,17 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             else{++m->bound_count;
                 if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by %s!",who(b,pos),mn)||!hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u,0))return 0;
                 if(!m->hp)continue;}}
+        /* Uproar (fn_80230568 :7310, after bind): every sleeper out but a
+         * Soundproof one wakes (0x759F); then the count; a turn the user
+         * could not act, or the last use, calms it down (0x75A2), else
+         * 0x75A1. */
+        if(m->uproar){
+            for(unsigned q=0;q<4;++q){C3GeneralMon *z=at(b,q);
+                if(z&&z->hp&&z->status==C3_GB_SLEEP&&z->ability!=AB_SOUNDPROOF){z->status=0;z->status_turns=0;
+                    if(!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"%s woke up due to the UPROAR!",who(b,q)))return 0;}}
+            if(++m->uproar_count>=m->uproar||m->uproar_stop){cancel_multi(m);
+                if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s calmed down.",who(b,pos)))return 0;}
+            else if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is making an UPROAR!",who(b,pos)))return 0;}
         /* The rampage (fight_range 80211A00 :7343, after bind and Uproar):
          * 0x0D counts its uses; when they run out the lock ends in
          * confusion "out of fatigue" (0x75AB), 2..5 turns, past Safeguard,
@@ -2754,7 +2798,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         if(m->taunt)--m->taunt;
         /* Yawn's second end of turn: sleep for 2..5 turns (0x754D) unless
          * statused or Insomnia / Vital Spirit; Safeguard is not asked again. */
-        if(m->yawn&&!--m->yawn&&!m->status&&!status_guard(m,C3_GB_SLEEP)){
+        if(m->yawn&&!--m->yawn&&!m->status&&!status_guard(m,C3_GB_SLEEP)&&!kept_awake(b,m)){
             m->charge=0;m->vanish=0;
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
         if(m->hyper&&!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is in Hyper Mode!",m->name))return 0;
@@ -2918,7 +2962,8 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
              * its move (flinch, paralysis, confusion, Disable...) loses the lock. */
             C3GeneralMon *m=at(b,pos);
-            if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);}
+            if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);
+            else if(m&&m->uproar&&m->last_move==0xFFFFu)m->uproar_stop=1;}
         acted[pos]=1;
         check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
     }
@@ -3001,8 +3046,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         put16(buf+58,m->hit_physical);put16(buf+60,m->hit_special);buf[62]=m->hit_physical_by;buf[63]=m->hit_special_by;
         n=64;MIX(n);
         put16(buf,m->bound_move);buf[2]=m->bound_by;buf[3]=m->bound_turns;buf[4]=m->bound_count;buf[5]=m->fresh;
-        buf[6]=m->rampage;buf[7]=m->rampage_turns;buf[8]=m->rampage_count;buf[9]=m->rollout;buf[10]=m->lock_target;buf[11]=m->fury;
-        n=12;MIX(n);
+        buf[6]=m->rampage;buf[7]=m->rampage_turns;buf[8]=m->rampage_count;buf[9]=m->rollout;buf[10]=m->lock_target;buf[11]=m->fury;buf[12]=m->uproar;buf[13]=m->uproar_count;buf[14]=m->uproar_stop;
+        n=15;MIX(n);
     }
 #undef MIX
     return h;

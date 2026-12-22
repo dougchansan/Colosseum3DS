@@ -2049,6 +2049,160 @@ static void check_lock_moves(C3GeneralBattle *b)
         lead(b)->lock_target ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->lock_target ^= 1;
         CHECK(c3_general_battle_hash(b) == h);
     }
+}
+/* #120, sixth batch: Uproar (effect 159; SetMoveEffect case 10, the turn
+ * end at fn_80230568, the sleep checks of fn_8021C638) and Soundproof
+ * (0x2B) against sound moves (row byte 16). */
+static void p_tough(C3GeneralBattle *b) { p_alone(b); lead(b)->hp = lead(b)->max_hp = 999; mark(b)->hp = mark(b)->max_hp = 999; }
+static void p_tough_soundproof(C3GeneralBattle *b) { p_tough(b); mark(b)->ability = 0x2B; }
+static void p_tough_dust(C3GeneralBattle *b) { p_tough(b); mark(b)->ability = 0x13; }
+static void p_tough_drowsy(C3GeneralBattle *b) { p_tough(b); mark(b)->yawn = 1; }
+static void p_tough_napping(C3GeneralBattle *b) { p_tough(b); mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 5; }
+static void p_tough_quiet_lead(C3GeneralBattle *b) { p_tough(b); lead(b)->ability = 0x2B; }
+static void p_noisy_partner(C3GeneralBattle *b) { p_pair(b); partner(b)->uproar = 5; }
+static void uproar_pair(C3GeneralBattle *b, uint32_t seed, unsigned foe_speed)
+{
+    const unsigned sp[4] = {90, 1, foe_speed, 3};
+    setup(b, seed, sp, 2);
+    lead(b)->moves[0] = 255; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 202);
+    mark(b)->hp = mark(b)->max_hp = 999;
+    partner(b)->moves[1] = 202; partner(b)->pp[1] = 10;
+}
+static void check_uproar(C3GeneralBattle *b)
+{
+    typed_row(255, 159, 50, 0, 3, 100);
+    pack.bytes[128 + 255 * 56 + 5] = 100; pack.bytes[128 + 255 * 56 + 7] = 1; pack.bytes[128 + 255 * 56 + 16] = 1;   /* Uproar: a sound move */
+    typed_row(256, 37, 0, 0, 7, 0);   /* Rest */
+    {   /* 2..5 uses (one draw % 4), the first included; PP on the first only;
+         * 0x75A1 at each turn's end, 0x75A2 at the last. */
+        unsigned lens = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            own_turn(b, spread(k) + 1001, 255, 202, p_tough, idle);
+            CHECK(count_text(b, "caused an UPROAR!", 0) == 1 && lead(b)->rampage == 1 && lead(b)->uproar_count == 1);
+            CHECK(count_text(b, "is making an UPROAR!", 0) == 1);
+            unsigned len = lead(b)->uproar; uint8_t pp = lead(b)->pp[0];
+            CHECK(len >= 2 && len <= 5); lens |= 1u << len;
+            for (unsigned t = 2; t <= len; ++t) {
+                vol_again(b, 1);
+                CHECK(uses_of(b, 0, 255) == 1 && lead(b)->pp[0] == pp && count_text(b, "caused an UPROAR", -1) == 0);
+                if (t < len) CHECK(count_text(b, "is making an UPROAR!", 0) == 1 && lead(b)->rampage == 1);
+                else CHECK(count_text(b, "calmed down.", 0) == 1 && !lead(b)->uproar && !lead(b)->rampage);
+            }
+        }
+        CHECK(lens == 0x3C);
+    }
+    {   /* A KO'd target still starts it (AFFECTS_USER); Shield Dust does not stop it. */
+        own_turn(b, 1002, 255, 165, p_doomed_foe, idle);
+        CHECK(count_text(b, "caused an UPROAR!", 0) == 1 && lead(b)->uproar);
+        own_turn(b, 1003, 255, 202, p_tough_dust, idle);
+        CHECK(count_text(b, "caused an UPROAR!", 0) == 1 && lead(b)->uproar);
+    }
+    {   /* Sleepers wake: at the turn's end (0x759F) one that slept through its
+         * turn; at once, one about to act, which then moves; not a
+         * Soundproof one. */
+        uproar_pair(b, 1011, 200); partner(b)->hp = 0;
+        mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 5;
+        vol_again(b, 0);
+        CHECK(count_text(b, "is fast asleep.", 2) == 1 && count_text(b, "woke up due to the UPROAR!", 2) == 1 && !mark(b)->status);
+        own_turn(b, 1012, 255, 202, p_tough_napping, idle);
+        CHECK(count_text(b, "woke up due to the UPROAR!", 2) == 1 && uses_of(b, 2, 202) == 1 && count_text(b, "fast asleep", -1) == 0);
+        uproar_pair(b, 1013, 2);
+        partner(b)->status = C3_GB_SLEEP; partner(b)->status_turns = 5;
+        vol_again(b, 0);
+        CHECK(count_text(b, "woke up due to the UPROAR!", 1) == 1 && uses_of(b, 1, 202) == 1 && !partner(b)->status);
+        uproar_pair(b, 1014, 2);
+        partner(b)->status = C3_GB_SLEEP; partner(b)->status_turns = 5; partner(b)->ability = 0x2B;
+        vol_again(b, 0);
+        CHECK(lead(b)->uproar && count_text(b, "woke up", -1) == 0 && partner(b)->status == C3_GB_SLEEP && uses_of(b, 1, 202) == 0);
+    }
+    {   /* Sleep moves fail before accuracy: 0x75A6 on the uproarer, 0x75A7
+         * on another (Rest, its PP spent); a Soundproof Pokemon falls asleep
+         * and its uproar ends. Yawn fails plainly; a drowsy Pokemon stays
+         * awake; Effect Spore's sleep is silent. */
+        own_turn(b, 1021, 255, 252, p_tough, idle);
+        CHECK(count_text(b, "But HERO can't sleep in an UPROAR!", 0) == 1 && !lead(b)->status && lead(b)->uproar);
+        own_turn(b, 1022, 255, 252, p_tough_quiet_lead, idle);
+        CHECK(lead(b)->status == C3_GB_SLEEP && !lead(b)->uproar && !lead(b)->rampage);
+        uproar_pair(b, 1023, 2);
+        partner(b)->moves[1] = 256; partner(b)->hp = 10;
+        uint8_t pp = partner(b)->pp[1];
+        vol_again(b, 0);
+        CHECK(count_text(b, "But the UPROAR kept", 1) == 1 && !partner(b)->status && partner(b)->hp == 10 && partner(b)->pp[1] == pp - 1);
+        /* A foe's uproar keeps the hero's side awake too. */
+        own_turn(b, 1026, 256, 255, p_tough, idle);
+        CHECK(mark(b)->uproar);
+        lead(b)->hp = 100; vol_again(b, 0);
+        CHECK(count_text(b, "But the UPROAR kept HERO awake!", 0) == 1 && !lead(b)->status && lead(b)->hp <= 100);
+        own_turn(b, 1024, 255, 227, p_tough, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && !lead(b)->yawn);
+        own_turn(b, 1025, 255, 202, p_tough_drowsy, idle);
+        CHECK(!mark(b)->status && !mark(b)->yawn && count_text(b, "fell asleep", -1) == 0);
+        unsigned kinds = 0;
+        secondary_row(186, 0, 0, 1);   /* a contact hit */
+        guard = 0x1B;
+        for (uint32_t k = 0; k < 400; ++k) {
+            hit_with(b, spread(k), 186, p_noisy_partner);
+            if (lead(b)->status) kinds |= 1u << lead(b)->status;
+            CHECK(count_text(b, " sleep.", -1) == 0 && count_text(b, "woke up", -1) == 0);
+        }
+        CHECK(kinds == ((1u << C3_GB_POISON) | (1u << C3_GB_PARALYSIS)));
+        guard = 0;
+    }
+    {   /* Soundproof blocks it (0x7613): a first turn spends its PP and starts
+         * nothing; a locked turn spends none and goes on. */
+        own_turn(b, 1031, 255, 202, p_tough, idle);
+        uint8_t pp = lead(b)->pp[0];
+        own_turn(b, 1031, 255, 202, p_tough_soundproof, idle);
+        CHECK(count_text(b, "Soundproof blocks", 2) == 1 && !lead(b)->uproar && lead(b)->pp[0] == pp && mark(b)->hp == 999);
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 20 && !seen; ++k) {
+            own_turn(b, spread(k) + 1032, 255, 202, p_tough, idle);
+            if (lead(b)->uproar < 3) continue;
+            ++seen; pp = lead(b)->pp[0]; mark(b)->ability = 0x2B;
+            vol_again(b, 1);
+            CHECK(count_text(b, "Soundproof blocks", 2) == 1 && lead(b)->pp[0] == pp && lead(b)->uproar && count_text(b, "is making an UPROAR!", 0) == 1);
+        }
+        CHECK(seen);
+    }
+    {   /* What ends it: Protect (no text, PP spent); a confusion self-hit or an
+         * immune target, calmed down at the turn's end; full paralysis, no
+         * text; a miss spends PP and goes on. */
+        unsigned seen[5] = {0, 0, 0, 0, 0};
+        for (uint32_t k = 0; k < 72; ++k) {
+            own_turn(b, spread(k) + 1041, 255, 202, p_tough, idle);
+            if (lead(b)->uproar < 3) continue;
+            uint8_t pp = lead(b)->pp[0];
+            switch (k % 6) {
+            case 5: lead(b)->flinch = 1; vol_again(b, 1); ++seen[4];
+                CHECK(count_text(b, "flinched!", 0) == 1 && !lead(b)->uproar && !lead(b)->rampage && count_text(b, "calmed down", -1) == 0); break;
+            case 0: foes_use(b, 251); vol_again(b, 1);
+                CHECK(count_text(b, "protected itself!", 2) == 2 && !lead(b)->uproar && !lead(b)->rampage && lead(b)->pp[0] == pp - 1);
+                CHECK(count_text(b, "calmed down", -1) == 0 && count_text(b, "UPROAR", -1) == 0); break;
+            case 1: lead(b)->confusion = 5; vol_again(b, 1);
+                if (count_text(b, "hurt itself", -1)) { ++seen[0]; CHECK(!lead(b)->uproar && !lead(b)->rampage && count_text(b, "calmed down.", 0) == 1); }
+                else CHECK(lead(b)->uproar && count_text(b, "is making an UPROAR!", 0) == 1);
+                break;
+            case 2: p_ghost_foe(b); vol_again(b, 1);
+                CHECK(count_text(b, "doesn't affect", -1) == 1 && count_text(b, "calmed down.", 0) == 1 && !lead(b)->uproar && !lead(b)->rampage); ++seen[1]; break;
+            case 3: lead(b)->status = C3_GB_PARALYSIS; vol_again(b, 1);
+                if (count_text(b, "can't move", -1)) { ++seen[2]; CHECK(!lead(b)->uproar && !lead(b)->rampage && count_text(b, "calmed down", -1) == 0); }
+                break;
+            case 4: lead(b)->stages[5] = -6; vol_again(b, 1);
+                if (count_text(b, "attack missed", -1)) { ++seen[3]; CHECK(lead(b)->uproar && lead(b)->pp[0] == pp - 1 && count_text(b, "is making an UPROAR!", 0) == 1); }
+                else CHECK(lead(b)->pp[0] == pp);
+                break;
+            }
+        }
+        CHECK(seen[0] && seen[1] && seen[2] && seen[3] && seen[4]);
+    }
+    {   /* The new state is in the hash. */
+        own_turn(b, 1051, 255, 202, p_tough, idle);
+        uint32_t h = c3_general_battle_hash(b);
+        lead(b)->uproar ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->uproar ^= 1;
+        lead(b)->uproar_count ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->uproar_count ^= 1;
+        lead(b)->uproar_stop ^= 1; CHECK(c3_general_battle_hash(b) != h); lead(b)->uproar_stop ^= 1;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
 }static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
@@ -2394,7 +2548,8 @@ int main(void)
     check_side_effects(&b);
     check_rampage(&b);
     check_lock_moves(&b);
+    check_uproar(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar ok");
     return 0;
 }
