@@ -269,6 +269,10 @@ typedef struct C3GeneralBattle {
      * into by Roar / Whirlwind (#120), for Speed Boost's first-turn rule.
      * Every turn clears it first; not part of the hash. */
     uint8_t dragged;
+    /* Scratch within one Pursuit hit on a switching Pokemon (fightWaza
+     * 0x2C = 2 from sub 0x80378902): damage x2. Always 0 otherwise; not
+     * part of the hash. */
+    uint8_t pursuing;
     C3GeneralMon party[2][C3_GB_PARTY];
     uint8_t player_order[C3_GB_PARTY];
     /* Link battles (src/link_battle.c, docs/link-play.md): both sides are

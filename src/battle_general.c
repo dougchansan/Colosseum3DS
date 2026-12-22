@@ -477,8 +477,11 @@ enum {
     E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186,
     E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
     /* The battle terrain's moves (#120). */
-    E_NATURE_POWER=173,E_SECRET_POWER=197
+    E_NATURE_POWER=173,E_SECRET_POWER=197,
+    /* Pursuit's hit on a switching foe (#120). */
+    E_PURSUIT=128
 };
+#define MOVE_PURSUIT 228u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
  * building. Secret Power's side effect (its FightKoukaId as the matching
@@ -574,7 +577,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
-    case E_NATURE_POWER:case E_SECRET_POWER:return 1;
+    case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:return 1;
     default:return 0;
     }
 }
@@ -1128,8 +1131,9 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     /* The script's damage multiplier (fightWaza 0x2C, floor 0x39 = 2), with
      * the critical one: Gust / Twister on a Pokemon in the air, Earthquake /
      * Magnitude underground, Surf / Whirlpool underwater, and Stomp,
-     * Astonish, Needle Arm, Extrasensory on one that used Minimize (0x23). */
-    {unsigned eff=be16(mv+26);if(doubled_on(y->vanish,id,eff)||(eff==E_STOMP&&y->minimized))v*=2u;}
+     * Astonish, Needle Arm, Extrasensory on one that used Minimize (0x23);
+     * Pursuit on a Pokemon switching out. */
+    {unsigned eff=be16(mv+26);if(doubled_on(y->vanish,id,eff)||(eff==E_STOMP&&y->minimized)||b->pursuing)v*=2u;}
     if(!typeless&&(type==x->types[0]||type==x->types[1]))v=v*3u/2u;
     v=v**num/ *den;
     if(!roll(b,16,&r))return 0;
@@ -2154,7 +2158,8 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     if(!v)v=1;
     v+=2u;
     if(type==x->types[0]||type==x->types[1])v=v*3u/2u;
-    return v*num/den;
+    /* fightTrainerAiWazaDamage128: Pursuit always counts double. */
+    return effect==E_PURSUIT?v*num/den*2u:v*num/den;
 }
 /* fn_802367CC: the usable moves (PP left) as slots; 0 when only Struggle. */
 static unsigned ai_moves(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,uint8_t slots[4])
@@ -2634,6 +2639,60 @@ static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C
     uint8_t mask=c3_general_battle_legal_moves(b,p,pos);
     return c.slot==4?!mask:c.slot<4&&(mask>>c.slot&1u);
 }
+/* Pursuit at a chosen switch (BattleScript_ActionSwitch 0x8037889D: the
+ * 0xBA loop, fn_802175A8; the hit, sub 0x80378902). After "come back", each
+ * foe in field order (positions 0, 2, 1, 3) whose move command is Pursuit
+ * at the switcher, not asleep or frozen, hits it while it is still out:
+ * "used PURSUIT!", the PP, no accuracy or side-effect roll, the critical
+ * roll and damage x2 (fightWaza 0x2C), the HP, then the critical and
+ * effectiveness lines, a faint with its experience at once, the contact
+ * abilities. That foe takes no other action this turn (status 0x112); no
+ * last move is recorded. Faint replacements, Roar, Baton Pass, items, balls
+ * and Call never trigger it. */
+/* Switches all come before moves (action_bracket), so a pursuer has not
+ * acted yet; each one has a single target. */
+static int pursuer(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned pos,unsigned q)
+{
+    const C3GeneralMon *x;
+    if(q%2u>=b->active_count||q/2u==pos/2u||!alive((C3GeneralBattle *)b,q))return 0;
+    x=cat(b,q);
+    if(cmd[q].kind!=0||cmd[q].slot>=4||x->moves[cmd[q].slot]!=MOVE_PURSUIT||cmd[q].target!=pos)return 0;
+    /* Recharging, its command is zeroed (slot 0, target 0): no Pursuit. The
+     * menu refuses any move but an Encore's. */
+    if(x->recharge)return 0;
+    /* fn_802175A8 also skips a Truant Pokemon's loafing turn: Truant is not
+     * ported yet. */
+    return x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE;
+}
+static const uint8_t field_order[4]={0,2,1,3};
+static int pursued(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned pos)
+{for(unsigned k=0;k<4;++k)if(pursuer(b,cmd,pos,field_order[k]))return 1;return 0;}
+static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralCommand *cmd,uint8_t acted[4])
+{
+    const uint8_t *mv=move_row(p,MOVE_PURSUIT);char name[C3_GB_NAME];
+    if(!mv)return 0;
+    c3_battle_pack_move_name(p,MOVE_PURSUIT,name);
+    for(unsigned k=0;k<4;++k){unsigned q=field_order[k];C3GeneralMon *x=at(b,q),*y=at(b,pos);
+        if(!y||!y->hp)break;
+        if(!pursuer(b,cmd,pos,q))continue;
+        acted[q]=1;
+        if(!say(b,C3_GB_EVENT_MOVE,q,pos,MOVE_PURSUIT,"%s used %s!",who(b,q),name))return 0;
+        spend_pp(x,cmd[q].slot);
+        uint32_t v=0;int critical=0,ok;unsigned num=1,den=1;
+        b->pursuing=1;ok=damage(b,p,q,pos,MOVE_PURSUIT,mv,(unsigned)(int16_t)be16(mv+22),&v,&critical,&num,&den);b->pursuing=0;
+        if(!ok)return 0;
+        if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It doesn't affect %s...",who(b,pos)))return 0;continue;}
+        /* No Counter / Mirror Coat record: leaving the field clears it. */
+        if(!hurt_as(b,pos,v,1,0))return 0;
+        if(critical&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"A critical hit!"))return 0;
+        if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It's super effective!"))return 0;
+        if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It's not very effective..."))return 0;
+        if(!y->hp){if(!faint_message(b,pos))return 0;
+            if(pos/2u==1u&&!b->link){uint8_t i=b->active[1][pos%2u];if(i!=NO_MON&&!b->caught[i])award(p,b,i);}}
+        if(!after_hit(b,q,pos,mv[6]))return 0;
+    }
+    return 1;
+}
 /* Each fainted foe's experience (fn_802232F4, opcode 0x23 of the faint
  * script) is shared out before anyone is replaced. award is a no-op once
  * paid (it clears the foe's participants). */
@@ -2982,11 +3041,18 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
     count=4;
     for(unsigned i=0;i<count;++i){unsigned pos=order[i];
         if(pos>=4)continue;
+        if(acted[pos])continue;   /* Pursuit spent its turn at a switch */
         if(!alive(b,pos)){acted[pos]=1;continue;}
         /* Dragged in by Roar this turn: it has no command of its own. */
         if(b->dragged>>pos&1u){acted[pos]=1;continue;}
         if(cmd[pos].kind==1){
-            say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
+            /* With a Pursuit coming, "come back" is only a message: the
+             * return to the ball (returnatktoball) follows the hits, a
+             * silent recall, and is skipped once the switcher has fainted. */
+            int chased=pursued(b,cmd,pos);
+            say(b,chased?C3_GB_EVENT_MESSAGE:C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
+            if(chased){if(!pursue(b,p,pos,cmd,acted))goto failed;
+                if(alive(b,pos))say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s","");}
             switch_out(b,pos);
             came_in|=1u<<pos;b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);

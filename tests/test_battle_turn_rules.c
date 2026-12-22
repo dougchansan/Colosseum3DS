@@ -1,4 +1,5 @@
 #include "colosseum3ds/battle_general.h"
+#include "colosseum3ds/battle_general_view.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2599,6 +2600,168 @@ static void check_terrain_moves(C3GeneralBattle *b)
     *terrain_byte = saved;
 }
 
+/* #120, eighth batch: Pursuit (effect 128) at a chosen switch
+ * (BattleScript_ActionSwitch 0x8037889D, fn_802175A8, sub 0x80378902).
+ * Link turns give every position its command; Battle Armor on the
+ * Pokemon hit keeps critical hits out. */
+static C3GeneralMon *hero_at(C3GeneralBattle *b, unsigned i) { return &b->party[0][i]; }
+static void chase_setup(C3GeneralBattle *b, uint32_t seed)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 3);
+    p_reserves(b);
+    b->link = 1;
+    for (unsigned i = 0; i < 3; ++i) hero_at(b, i)->ability = 0x04;
+    for (unsigned i = 0; i < b->party_count[1]; ++i) { b->party[1][i].moves[0] = 228; b->party[1][i].moves[1] = 202; b->party[1][i].ability = 0x04; b->party[1][i].hidden = 0; }
+}
+static void chase_turn(C3GeneralBattle *b, C3GeneralCommand c0, C3GeneralCommand c1, C3GeneralCommand c2, C3GeneralCommand c3)
+{
+    C3GeneralCommand c[4] = {c0, c1, c2, c3};
+    CHECK(c3_general_battle_turn_link(b, &pack, c, error));
+}
+static const C3GeneralCommand go2 = {1, 2, 0}, stay = {0, 1, 2}, chase0 = {0, 0, 0}, chase1 = {0, 0, 1}, rest_foe = {0, 1, 2};
+static int event_at(const C3GeneralBattle *b, unsigned kind, unsigned actor, unsigned from)
+{
+    for (uint32_t i = from; i < b->event_count; ++i) if (b->events[i].kind == kind && b->events[i].actor == actor) return (int)i;
+    return -1;
+}
+static void check_pursuit(C3GeneralBattle *b)
+{
+    typed_row(228, 128, 40, 17, 0, 100);
+    pack.bytes[128 + 228 * 56 + 6] = 1; pack.bytes[128 + 228 * 56 + 7] = 1;   /* Pursuit: Dark, contact, Protect */
+    {   /* The switcher is hit before it goes: "come back" as a message, the
+         * hit at x2 (19 x 2 = 38, 32..38), a silent recall, then "Go". One
+         * PP; the pursuer does not move again. Its ordinary use: 16..19. */
+        unsigned lo = 999, hi = 0, nlo = 999, nhi = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            chase_setup(b, spread(k) + 2001);
+            chase_turn(b, go2, stay, chase0, rest_foe);
+            int back = -1, used, hp, recall;
+            for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "come back!")) { back = (int)i; break; }
+            CHECK(back >= 0 && b->events[back].kind == C3_GB_EVENT_MESSAGE && b->events[back].actor == 0);
+            used = event_at(b, C3_GB_EVENT_MOVE, 2, (unsigned)back);
+            hp = event_at(b, C3_GB_EVENT_HP, 0, (unsigned)back);
+            recall = event_at(b, C3_GB_EVENT_SWITCH, 0, (unsigned)back);
+            CHECK(used == back + 1 && b->events[used].move == 228 && b->events[used].target == 0 && hp == used + 1);
+            CHECK(recall > hp && !b->events[recall].text[0] && b->events[recall + 1].kind == C3_GB_EVENT_SWITCH &&
+                  b->events[recall + 1].actor == 0 && strstr(b->events[recall + 1].text, "Go, "));
+            CHECK(!c3_general_view_send_out(b, (uint32_t)recall, NULL, NULL) && c3_general_view_send_out(b, (uint32_t)recall + 1, NULL, NULL));
+            unsigned d = 999u - hero_at(b, 0)->hp;
+            if (d < lo) lo = d;
+            if (d > hi) hi = d;
+            CHECK(uses_of(b, 2, 228) == 1 && b->party[1][b->active[1][0]].pp[0] == 29 && b->active[0][0] == 2 && hero_at(b, 2)->hp == 999);
+            chase_setup(b, spread(k) + 2002);
+            chase_turn(b, stay, stay, chase0, rest_foe);
+            d = 999u - hero_at(b, 0)->hp;
+            if (d < nlo) nlo = d;
+            if (d > nhi) nhi = d;
+            CHECK(count_text(b, "come back", -1) == 0);
+        }
+        CHECK(in(lo, hi, 32, 38) && hi > lo && in(nlo, nhi, 16, 19));
+    }
+    {   /* No accuracy roll: +6 evasion is always hit at a switch. */
+        unsigned missed = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            chase_setup(b, spread(k) + 2101);
+            hero_at(b, 0)->stages[6] = 6;
+            chase_turn(b, go2, stay, chase0, rest_foe);
+            CHECK(hero_at(b, 0)->hp < 999 && count_text(b, "missed", -1) == 0);
+            chase_setup(b, spread(k) + 2102);
+            hero_at(b, 0)->stages[6] = 6;
+            chase_turn(b, stay, stay, chase0, rest_foe);
+            missed += count_text(b, "missed", -1);
+        }
+        CHECK(missed > 0);
+    }
+    {   /* Not when the pursuer sleeps or is frozen, nor when it aims at the
+         * partner: the switch is the plain one, and the pursuer acts later. */
+        chase_setup(b, 2201);
+        b->party[1][b->active[1][0]].status = C3_GB_SLEEP; b->party[1][b->active[1][0]].status_turns = 5;
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0);
+        CHECK(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0] && strstr(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text, "come back!"));
+        chase_setup(b, 2202);
+        b->party[1][b->active[1][0]].status = C3_GB_FREEZE;
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0);
+        chase_setup(b, 2204);
+        b->party[1][b->active[1][0]].recharge = 1;
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0);
+
+        chase_setup(b, 2206);
+        {   C3GeneralMon *f = &b->party[1][b->active[1][0]];
+            f->encore_turns = 3; f->encore_slot = 0; f->encore_move = 228; }
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(hero_at(b, 0)->hp < 999 && uses_of(b, 2, 228) == 1);
+        /* Nor an ally's Pursuit at its switching partner, nor a foe that is
+         * switching itself (its command's slot is a party index). */
+        chase_setup(b, 2207);
+        hero_at(b, 1)->moves[0] = 228;
+        chase_turn(b, go2, chase0, rest_foe, rest_foe);
+        CHECK(uses_of(b, 1, 228) == 0 || event_at(b, C3_GB_EVENT_MOVE, 1, 0) > event_at(b, C3_GB_EVENT_SWITCH, 0, 1));
+        CHECK(b->active[0][0] == 2 && count_text(b, "come back!", -1) == 1 && b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0]);
+        chase_setup(b, 2208);
+        b->party[1][b->active[1][0]].moves[2] = 228;
+        {   const C3GeneralCommand foe_go = {1, 2, 0};
+            chase_turn(b, go2, stay, foe_go, rest_foe); }
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0 && count_text(b, "come back!", -1) == 2);
+        chase_setup(b, 2203);
+        chase_turn(b, go2, stay, chase1, rest_foe);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 1 && lost_by(b, 1, 2) > 0 && count_text(b, "come back!", -1) == 1);
+    }
+    {   /* Two pursuers hit in field order (2, then 3). When the first knocks
+         * the switcher out, the second does not: the chosen Pokemon still
+         * comes in, with no recall, and the second's own Pursuit hits it. */
+        chase_setup(b, 2301);
+        chase_turn(b, go2, stay, chase0, chase0);
+        int first = event_at(b, C3_GB_EVENT_MOVE, 2, 0), second = event_at(b, C3_GB_EVENT_MOVE, 3, 0);
+        CHECK(first >= 0 && second > first && second < event_at(b, C3_GB_EVENT_SWITCH, 0, (unsigned)first));
+        CHECK(lost_by(b, 0, 2) > 0 && lost_by(b, 0, 3) > 0 && uses_of(b, 2, 228) == 1 && uses_of(b, 3, 228) == 1);
+        chase_setup(b, 2302);
+        hero_at(b, 0)->hp = 20;
+        chase_turn(b, go2, stay, chase0, chase0);
+        int faint = event_at(b, C3_GB_EVENT_FAINT, 0, 0);
+        CHECK(!hero_at(b, 0)->hp && faint >= 0 && b->events[faint + 1].kind == C3_GB_EVENT_SWITCH && strstr(b->events[faint + 1].text, "Go, "));
+        CHECK(b->active[0][0] == 2 && hero_at(b, 2)->hp < 999 && uses_of(b, 2, 228) == 1 && uses_of(b, 3, 228) == 1);
+        CHECK(event_at(b, C3_GB_EVENT_MOVE, 3, 0) > faint && b->outcome == C3_GB_RUNNING);
+    }
+    {   /* The hit's own lines: a critical hit (rate 1/16 without Battle
+         * Armor) and the effectiveness (Dark on a Psychic switcher). */
+        unsigned crits = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            chase_setup(b, spread(k) + 2501);
+            b->info.critical = 1; hero_at(b, 0)->ability = 0;
+            chase_turn(b, go2, stay, chase0, rest_foe);
+            unsigned c = count_text(b, "A critical hit!", -1);
+            crits += c;
+            CHECK(c ? 999u - hero_at(b, 0)->hp >= 64 : 999u - hero_at(b, 0)->hp <= 38);
+        }
+        CHECK(crits > 0 && crits < 20);
+        uint8_t *dark = pack.bytes + 128 + MOVES * 56 + SPECIES * 284 + 17 * 44 + 8;
+        p16(dark + 14 * 2, 0x41); p16(dark + 8 * 2, 0x42);   /* Dark: 2x on Psychic, 1/2 on Steel */
+        chase_setup(b, 2502);
+        hero_at(b, 0)->types[0] = hero_at(b, 0)->types[1] = 14;
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(count_text(b, "It's super effective!", -1) == 1 && 999u - hero_at(b, 0)->hp >= 64);
+        chase_setup(b, 2503);
+        hero_at(b, 0)->types[0] = hero_at(b, 0)->types[1] = 8;
+        chase_turn(b, go2, stay, chase0, rest_foe);
+        CHECK(count_text(b, "It's not very effective...", -1) == 1 && 999u - hero_at(b, 0)->hp <= 19);
+        p16(dark + 14 * 2, 0x3f); p16(dark + 8 * 2, 0x3f);
+    }
+    {   /* The switcher's contact abilities answer the hit (Static, 1 in 3). */
+        unsigned stuck = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            chase_setup(b, spread(k) + 2401);
+            hero_at(b, 0)->ability = 0x09;
+            chase_turn(b, go2, stay, chase0, rest_foe);
+            stuck += b->party[1][b->active[1][0]].status == C3_GB_PARALYSIS;
+        }
+        CHECK(stuck > 0 && stuck < 30);
+    }
+
+}
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -2738,7 +2901,8 @@ int main(void)
     check_lock_moves(&b);
     check_uproar(&b);
     check_terrain_moves(&b);
+    check_pursuit(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit ok");
     return 0;
 }

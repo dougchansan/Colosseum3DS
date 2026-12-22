@@ -1,3 +1,4 @@
+#define C3_FIXTURE_MOVES 229 /* Pursuit (228) */
 #include "colosseum3ds/battle_general.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,6 +154,37 @@ int main(void)
             CHECK(c3_general_battle_turn(&b, &pack, c, error));
             CHECK(b.active[1][0] == act);
         }
+        /* #120 Pursuit: the hero's Pursuit (move 228) at the foe that the AI
+         * switches out hits it first, x2; knocked out, it gives its
+         * experience at once and the chosen Pokemon still comes in. */
+        load(1, 1, 100);
+        unsigned kos = 0;
+        for (uint32_t seed = 0; seed < 10; ++seed) {
+            uint8_t *pm = pack.bytes + 128 + 228 * 56;
+            memset(pm, 0, 56); pm[1] = 20; pm[2] = 17; pm[4] = 100; pm[6] = 1; pm[7] = 1; p16(pm + 22, 40); p16(pm + 26, 128);
+            make_party(party, 1, 50, 1, 0);
+            CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+            b.info.get_exp = 1;
+            b.party[0][0].types[0] = b.party[0][0].types[1] = 7;
+            b.party[0][0].moves[0] = 228; b.party[0][0].pp[0] = 20;
+            unsigned act = b.active[1][0], bench = 1 - act;
+            C3GeneralMon *f = &b.party[1][act], *g = &b.party[1][bench];
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10;
+            memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
+            if (seed & 1) f->hp = 1;
+            uint16_t before = f->hp; uint32_t exp0 = b.party[0][0].exp;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+            CHECK(c3_general_battle_turn(&b, &pack, c, error));
+            unsigned uses = 0, faint = 0;
+            for (uint32_t i = 0; i < b.event_count; ++i) {
+                uses += b.events[i].kind == C3_GB_EVENT_MOVE && b.events[i].actor == 0;
+                faint += b.events[i].kind == C3_GB_EVENT_FAINT && b.events[i].actor == 2;
+            }
+            CHECK(b.active[1][0] == bench && uses == 1 && f->hp < before && g->hp == g->max_hp && b.party[0][0].pp[0] == 19);
+            CHECK(faint == (f->hp == 0) && (faint ? b.party[0][0].exp > exp0 : b.party[0][0].exp == exp0) && (faint || !(seed & 1)));
+            kos += faint;
+        }
+        CHECK(kos >= 5 && kos < 10);
         /* Nor while bound by a binding move (fight_floor.c:554). */
         for (uint32_t seed = 0; seed < 20; ++seed) {
             make_party(party, 1, 50, 1, 0);
@@ -174,7 +206,10 @@ int main(void)
         static const struct { uint16_t effect, power; int minimized, vanish; uint16_t want; } cases[] = {
             {158, 200, 0, 0, 5}, {150, 40, 1, 0, 4}, {150, 40, 0, 0, 5}, {149, 40, 0, 1, 4}, {149, 40, 0, 0, 5},
             /* Rollout (117): Damage117 doubles after the user's Defense Curl (minimized here means curled). */
-            {117, 40, 2, 0, 4}, {117, 40, 0, 0, 5}};
+            {117, 40, 2, 0, 4}, {117, 40, 0, 0, 5},
+            /* Pursuit (128): Damage128 is the normal damage << 1, always: at
+             * 40 it beats the Normal 60 move, at 20 it does not. */
+            {128, 40, 0, 0, 4}, {128, 20, 0, 0, 5}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             load(1, 1, 0);
             uint8_t *m4 = pack.bytes + 128 + 4 * 56, *m5 = pack.bytes + 128 + 5 * 56;
