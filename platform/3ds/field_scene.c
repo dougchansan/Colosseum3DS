@@ -455,6 +455,12 @@ static int field_tv_slot(uint32_t model)
 {
     return field_tv.first!=UINT32_MAX&&model>=field_tv.first&&model-field_tv.first<field_tv.count;
 }
+/* The map pack carrying the screen texture (field_tv_bind). The renderer
+ * flips that texture's V while staging on the CPU, so it is never GPU-skinned. */
+static uint32_t field_tv_screen_pack(void)
+{
+    return field_tv.first==UINT32_MAX?UINT32_MAX:field_tv.table?field_tv.binding.screen_pack:1u;
+}
 static const C3FieldTVEntry *field_tv_selected(void)
 {
     return c3_field_tv_entry(&field_tv.binding,field_tv.view?field_tv.view->tv_entry:0);
@@ -474,6 +480,9 @@ static int field_tv_bind(int enabled,char *error,size_t capacity)
 static int field_tv_sample(C3Title *storage,float elapsed,FILE *trace)
 {
     if(field_tv.first==UINT32_MAX)return 1;
+    /* Only this sample writes the packs' vertices: retained, so their GPU
+     * batches (field_renderer_init) are skinned by the GPU. */
+    for(uint32_t i=0;i<field_tv.count;++i)storage[field_tv.first+i].retained=1;
     if(!field_tv.table)return c3_title_animate(storage+field_tv.first,0,elapsed);
     const C3FieldTVEntry *entry=field_tv_selected();
     uint32_t serial=field_tv.view?field_tv.view->tv_serial:0;
@@ -870,10 +879,12 @@ static int save_game(C3GameState *state,const char *path,FILE *trace,char *messa
     return ok;
 }
 
-/* Every stage renderer init of the field. Wes and the area's NPCs (bit per
- * model in `actors`) get a GPU skin stream; their supported batches are then
- * skinned and lit by the GPU on every frame field_story retains them. Map
- * packs are static and staged once; the TV and arrival parts stay on the CPU.
+/* Every stage renderer init of the field. Wes, the area's NPCs and the map
+ * packs that animate most of their vertices (bit per model in `actors`) get
+ * a GPU skin stream, as do television packs that animate most of theirs;
+ * their supported batches are then skinned and lit by the GPU on every frame
+ * they are retained. Other map packs are staged once and restaged only where
+ * their clip changes them; the arrival parts stay on the CPU.
  * models[i] is storage+i for every field model. */
 static int field_renderer_init(C3Title *storage,const C3Title *const *models,uint32_t count,
                                uint64_t actors,char *error,size_t capacity)
@@ -988,6 +999,8 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     C3AreaDoors doors={0};C3Title *door_models[C3_AREA_MAX_DOORS]={0};
     C3Title *heal_models[C3_HEAL_BALL_SLOTS]={0};uint8_t heal_balls[C3_HEAL_BALL_SLOTS]={0};
     char heal_files[C3_HEAL_BALL_SLOTS][48];uint32_t heal_count=0;
+    /* Treasure people (defect 98): one model per drawn row of <prefix>.c3r. */
+    C3Title *treasure_models[32]={0};char treasure_files[32][48];int treasure_rows=0;uint32_t treasure_count=0,treasure_shown_last=0xffffffffu;
     char model_paths[C3_STAGE_MAX_MODELS][160]={{0}};
     C3TitleCamera camera;C3TitleRenderStats stats={0};C3N3dsInput input={0};
     uint32_t opened=0,count=0,arrival_done=0,opening_done=0,arrival_count=0;
@@ -1087,6 +1100,22 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             heal_balls[heal_count++]=record[0x0f];}
         count+=heal_count;
     }
+    {   /* floor.c _floorInitTresure opens every treasure row as a person: the
+         * chest and item packs (tools/prepare_treasure_packs.py) load with the
+         * room, one per row, hidden until the story shows them. A row whose
+         * kind has no pack stays undrawn (kind 3, or a card without packs). */
+        uint8_t kinds[32];char treasure[256];size_t n;
+        snprintf(treasure,sizeof treasure,BOOT_ROOT "%s",profile->story);n=strlen(treasure);
+        if(n>4&&!strcmp(treasure+n-4,".c3s")){memcpy(treasure+n-4,".c3r",4);treasure_rows=c3_field_treasure_scan(treasure,map.floor,kinds);}
+        if(treasure_rows<0){snprintf(error,capacity,"Invalid treasure pack %s",treasure);goto done;}
+        for(int i=0;i<treasure_rows;++i){
+            treasure_files[i][0]=0;
+            if(!c3_field_treasure_file(prefix,kinds[i],treasure_files[i],sizeof treasure_files[i]))continue;
+            snprintf(path,sizeof path,BOOT_ROOT "%s",treasure_files[i]);
+            if(exists(path))++treasure_count;else treasure_files[i][0]=0;
+        }
+        count+=treasure_count;
+    }
     memset(&field_tv,0,sizeof field_tv);field_tv.first=UINT32_MAX;
     if(profile->features&C3_FLOOR_TV){tv_index=count++;field_tv.first=tv_index;field_tv.count=1;}
     else{
@@ -1127,7 +1156,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     if(!from_world_map)c3_bottom_screen_notice(c3_floor_label(summary.floor),"Loading the area...","Please wait...");
     unsigned load_total=map.map_pack_count+1u+arrival_count;
     for(uint32_t i=0;i<doors.count;++i)load_total+=doors.rows[i].file[0]!=0;
-    load_total+=heal_count;
+    load_total+=heal_count+treasure_count;
     int after_journey=from_world_map&&c3_world_map_scene_take_journey_shown();
     if(!after_journey)c3_n3ds_top_loading(0.0f);
     /* Every pack is a job with a fixed slot (the same order as before):
@@ -1147,6 +1176,8 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             snprintf(jobs[job].path,sizeof jobs[job].path,BOOT_ROOT "%s",doors.rows[i].file);jobs[job++].title=storage+slot++;}
         for(uint32_t i=0;i<heal_count;++i){
             snprintf(jobs[job].path,sizeof jobs[job].path,BOOT_ROOT "%.47s",heal_files[i]);jobs[job++].title=storage+slot++;}
+        for(int i=0;i<treasure_rows;++i)if(treasure_files[i][0]){
+            snprintf(jobs[job].path,sizeof jobs[job].path,BOOT_ROOT "%.47s",treasure_files[i]);jobs[job++].title=storage+slot++;}
     }
     if(npc.count){
         npc.jobs=calloc(npc.count,sizeof *npc.jobs);
@@ -1210,6 +1241,11 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             C3Title *model=storage+slot;snprintf(model_paths[slot],sizeof model_paths[slot],"%s",jobs[job++].path);
             models[slot++]=model;heal_models[i]=model;model->hidden=1;
             if(!c3_title_animate(model,0,0)){snprintf(error,capacity,"Original Poke Ball pack is invalid.");free(jobs);goto done;}
+        }
+        for(int i=0;i<treasure_rows;++i)if(treasure_files[i][0]){
+            C3Title *model=storage+slot;snprintf(model_paths[slot],sizeof model_paths[slot],"%s",jobs[job++].path);
+            models[slot++]=model;treasure_models[i]=model;model->hidden=1;
+            if(!c3_title_animate(model,0,0)){snprintf(error,capacity,"Original treasure pack is invalid.");free(jobs);goto done;}
         }
     }
     free(jobs);
@@ -1289,6 +1325,19 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     }
     skin_actors=UINT64_C(1)<<wes_index;
     for(uint32_t i=arrival_index+arrival_count;i<count&&i<64u;++i)if(!field_tv_slot(i))skin_actors|=UINT64_C(1)<<i;
+    /* A map or television pack whose clip moves most of its vertices (The
+     * Under's f02f_map4 and f02f_tv0 rewrote 7.7k and 7.5k a frame, #84) is
+     * skinned by the GPU too. Packs that move a few vertices of a large mesh
+     * stay on the CPU cache: the GPU stream costs 48 bytes for every vertex
+     * of the pack. The screen's pack stays on the CPU (field_tv_screen_pack). */
+    for(uint32_t i=0;i<count&&i<64u;++i){
+        if(i>=map.map_pack_count&&!field_tv_slot(i))continue;
+        if(i==field_tv_screen_pack())continue;
+        uint32_t moving=0;
+        for(uint32_t clip=0;clip<storage[i].clip_count;++clip){
+            uint32_t m=c3_title_moving_vertices(storage+i,clip);if(m>moving)moving=m;}
+        if(moving&&moving*2u>=storage[i].vertex_count)skin_actors|=UINT64_C(1)<<i;
+    }
     trace_stage(trace,"cameras_lights",-1,load_start_us,&fs_base);
     /* Room and people together: one renderer start, no mid-scene restart. */
     if(field_renderer_init(storage,models,count,skin_actors,error,capacity))goto done;
@@ -1305,7 +1354,9 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             char treasure[256];size_t n;snprintf(treasure,sizeof treasure,BOOT_ROOT "%s",profile->story);n=strlen(treasure);
             if(n>4&&!strcmp(treasure+n-4,".c3s")){memcpy(treasure+n-4,".c3r",4);
                 if(!c3_field_story_load_treasure(&story,treasure,story_error))goto story_failed;
-                if(trace){fprintf(trace,"field_treasure floor=%lu rows=%u\n",(unsigned long)map.floor,c3_field_story_treasure_count(&story));fflush(trace);}}
+                if(trace){fprintf(trace,"field_treasure floor=%lu rows=%u\n",(unsigned long)map.floor,c3_field_story_treasure_count(&story));fflush(trace);}
+                if(treasure_count&&(c3_field_story_treasure_count(&story)!=(unsigned)treasure_rows||
+                   !c3_field_story_bind_treasure(&story,treasure_models,(unsigned)treasure_rows,story_error)))goto story_failed;}
     }
     if(doors.count){
         uint32_t with_model=0;for(uint32_t i=0;i<doors.count;++i)with_model+=door_models[i]!=NULL;
@@ -2165,6 +2216,16 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
         /* Actor placement is the story sample's time outside c3_title_animate. */
         uint64_t place_clock=c3_n3ds_time_us(),place_animate=c3_title_perf_animate_us();
         if(!c3_field_story_sample(&story,story_error))goto story_failed;
+        /* Defect 98: one line per treasure row whenever the set of shown rows changes. */
+        if(trace&&treasure_count){uint32_t shown=0;
+            unsigned rows=c3_field_story_treasure_count(&story);
+            for(unsigned i=0;i<rows&&i<32;++i)if(c3_field_story_treasure(&story,i)->visible)shown|=1u<<i;
+            if(shown!=treasure_shown_last){treasure_shown_last=shown;
+                for(unsigned i=0;i<rows&&i<32;++i){const C3StoryTreasure *r=c3_field_story_treasure(&story,i);
+                    fprintf(trace,"field_treasure_row i=%u index=%lu kind=%lu item=%lx visible=%d taken=%d model=%d xyz=%.1f,%.1f,%.1f\n",
+                            i,(unsigned long)r->index,(unsigned long)r->kind,(unsigned long)r->item,r->visible,r->taken,
+                            treasure_models[i]?(int)!treasure_models[i]->hidden:-1,r->position[0],r->position[1],r->position[2]);}
+                fflush(trace);}}
         c3_stage_renderer_perf_place(c3_n3ds_time_us()-place_clock-(c3_title_perf_animate_us()-place_animate));
         /* Doors hold the clip and time native 60 left them at; retained, so
          * a door at rest is not resampled. */

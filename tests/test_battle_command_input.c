@@ -51,10 +51,13 @@ typedef struct {
     C3GeneralUi ui; Pad pad; C3GeneralBattle *b; const C3BattlePack *pack;
     unsigned message_frames; /* frames the last message still shows */
     unsigned frame;
+    C3GeneralUiPage drawn; /* the page the loop last drew */
+    uint16_t deferred;     /* edges a render wait passed on (c3_n3ds_defer_buttons) */
 } Loop;
 static int loop_frame(Loop *l, uint16_t held, int gated)
 {
     C3N3dsInput in = pad_frame(&l->pad, held);
+    in.pressed |= l->deferred; l->deferred = 0;
     ++l->frame;
     if (l->ui.page == C3_GUI_EVENTS && !l->message_frames && !c3_general_ui_replace(&l->ui, l->b)) CHECK(c3_general_ui_commands(&l->ui, l->b));
     uint16_t page_pressed = c3_general_ui_input(&l->ui, in.held, in.pressed);
@@ -64,6 +67,8 @@ static int loop_frame(Loop *l, uint16_t held, int gated)
         r = c3_general_ui_press(&l->ui, l->pack, l->b, page_pressed, NULL);
     if (r == 1) l->message_frames = 120; /* the turn's log plays */
     if (l->ui.page == C3_GUI_EVENTS && l->message_frames) --l->message_frames; /* stage step */
+    /* The draw: a page drawn for the first time is on screen from the next poll. */
+    if (l->ui.page != l->drawn) { c3_press_gate_drawn(&l->ui.gate); l->drawn = l->ui.page; }
     return r;
 }
 static void loop_begin(Loop *l, C3GeneralBattle *b, const C3BattlePack *pack, unsigned message_frames)
@@ -186,6 +191,24 @@ int main(void)
         press(&l, C3_PAD_A, 1);
         idle(&l, 12, 1);
         CHECK(b.outcome != C3_GB_RUNNING || nothing_chosen(&l));
+    }
+
+    /* #105 on the console: the 3D battle frame spends most of its time
+     * waiting for the GPU, and c3_render_recover's polls pass a press on to
+     * the next frame. A press made in the render wait of the frame the
+     * command page was drawn in (before the bottom screen showed it) reaches
+     * the page as an edge one frame later. It was made for the message, so
+     * it must not open FIGHT, whether the button is still down then or not. */
+    for (unsigned still_down = 0; still_down <= 1; ++still_down) {
+        b = start; loop_begin(&l, &b, &pack, 30);
+        idle(&l, 31, 1); /* the last message expires; the page opens and is drawn */
+        CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 0);
+        l.deferred = C3_PAD_A; l.pad.previous = still_down ? C3_PAD_A : 0; /* the wait's poll saw A go down */
+        for (unsigned k = 0; k < (still_down ? 6u : 1u); ++k) loop_frame(&l, still_down ? C3_PAD_A : 0, 1);
+        idle(&l, 12, 1);
+        CHECK(nothing_chosen(&l));
+        next(&l, C3_PAD_A); /* the press made after it appeared */
+        CHECK(l.ui.page == C3_GUI_MOVES && l.ui.position == 0 && l.ui.cursor == 0);
     }
 
     /* "Go, ESPEON!" with one foe left: the move list commits a move with

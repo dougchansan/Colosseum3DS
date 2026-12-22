@@ -814,6 +814,29 @@ static int animate(C3Title *title, uint32_t clip_index, float seconds)
     return 1;
 }
 
+uint32_t c3_title_moving_vertices(const C3Title *title, uint32_t clip_index)
+{
+    if (!title || !title->file_data || clip_index>=title->clip_count) return 0;
+    const C3TitleClip *clip=title->clips+clip_index;
+    if (clip->frame_count<2u) return 0;
+    const uint8_t *base=title->file_data+title->frame_offset+(size_t)clip->first_frame*title->frame_bytes;
+    uint64_t bones=0,batches=0;
+    for (uint32_t f=1;f<clip->frame_count;++f) {
+        const uint8_t *frame=base+(size_t)f*title->frame_bytes;
+        for (uint32_t b=0;b<title->bone_count;++b)
+            if (memcmp(base+b*48u,frame+b*48u,48u)) bones|=UINT64_C(1)<<b;
+        const size_t materials=(size_t)title->bone_count*48u;
+        for (uint32_t b=0;b<title->batch_count;++b) {
+            size_t at=materials+(size_t)b*title->material_frame_bytes;
+            if (memcmp(base+at,frame+at,title->material_frame_bytes)) batches|=UINT64_C(1)<<b;
+        }
+    }
+    uint32_t moving=0;
+    for (uint32_t b=0;b<title->batch_count;++b)
+        if (((batches>>b)&1u) || (title->batch_bones[b]&bones)) moving+=title->batches[b].count;
+    return moving;
+}
+
 int c3_title_sample_bone(const C3Title *title, uint32_t clip_index, float seconds, uint32_t bone, float out[12])
 {
     const C3TitleClip *clip;

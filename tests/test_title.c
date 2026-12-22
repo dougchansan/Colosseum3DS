@@ -271,6 +271,31 @@ static void gpu_skinned_batches(void)
     c3_title_close(&cpu);c3_title_close(&gpu);free(p);
 }
 
+/* field_scene.c skins a map pack on the GPU when its clip moves most of its
+ * vertices: a batch moves when a bone it uses or its material row changes. */
+static void moving_vertex_checks(void)
+{
+    unsigned char *p=fixture();C3Title title={0};char error[80];
+    assert(c3_title_parse(&title,p,FILE_BYTES,error,sizeof error));
+    assert(c3_title_moving_vertices(&title,0)==3);
+    assert(c3_title_moving_vertices(&title,1)==0&&c3_title_moving_vertices(NULL,0)==0);
+    c3_title_close(&title);
+    for(unsigned i=1;i<3;++i)memcpy(p+FRAME_OFFSET+i*FRAME_BYTES,p+FRAME_OFFSET,FRAME_BYTES);
+    assert(c3_title_parse(&title,p,FILE_BYTES,error,sizeof error));
+    assert(c3_title_moving_vertices(&title,0)==0);
+    c3_title_close(&title);
+    /* A material row alone (a scrolling UV) moves the batch too. */
+    putf(p+FRAME_OFFSET+2*FRAME_BYTES+48,7);
+    assert(c3_title_parse(&title,p,FILE_BYTES,error,sizeof error));
+    assert(c3_title_moving_vertices(&title,0)==3);
+    c3_title_close(&title);
+    /* The camera row is not a vertex input. */
+    putf(p+FRAME_OFFSET+2*FRAME_BYTES+48,2);putf(p+FRAME_OFFSET+2*FRAME_BYTES+96+8,99);
+    assert(c3_title_parse(&title,p,FILE_BYTES,error,sizeof error));
+    assert(c3_title_moving_vertices(&title,0)==0);
+    c3_title_close(&title);free(p);
+}
+
 static void transform_only_checks(void)
 {
     unsigned char *source=fixture(),carrier[496]={0};C3Title title={0},instance={0};char error[256];
@@ -302,6 +327,7 @@ int main(void)
     size_t i;
     gpu_native_textures();
     gpu_skinned_batches();
+    moving_vertex_checks();
     assert(c3_title_parse(&title,p,FILE_BYTES,error,sizeof error));
     assert(!error[0] && title.bone_count==1 && title.vertex_count==3 && title.frame_count==3);
     assert(title.textures[0].pixels>=title.file_data && title.resident_bytes>FILE_BYTES);
