@@ -455,6 +455,12 @@ static int field_tv_slot(uint32_t model)
 {
     return field_tv.first!=UINT32_MAX&&model>=field_tv.first&&model-field_tv.first<field_tv.count;
 }
+/* The map pack carrying the screen texture (field_tv_bind). The renderer
+ * flips that texture's V while staging on the CPU, so it is never GPU-skinned. */
+static uint32_t field_tv_screen_pack(void)
+{
+    return field_tv.first==UINT32_MAX?UINT32_MAX:field_tv.table?field_tv.binding.screen_pack:1u;
+}
 static const C3FieldTVEntry *field_tv_selected(void)
 {
     return c3_field_tv_entry(&field_tv.binding,field_tv.view?field_tv.view->tv_entry:0);
@@ -474,6 +480,9 @@ static int field_tv_bind(int enabled,char *error,size_t capacity)
 static int field_tv_sample(C3Title *storage,float elapsed,FILE *trace)
 {
     if(field_tv.first==UINT32_MAX)return 1;
+    /* Only this sample writes the packs' vertices: retained, so their GPU
+     * batches (field_renderer_init) are skinned by the GPU. */
+    for(uint32_t i=0;i<field_tv.count;++i)storage[field_tv.first+i].retained=1;
     if(!field_tv.table)return c3_title_animate(storage+field_tv.first,0,elapsed);
     const C3FieldTVEntry *entry=field_tv_selected();
     uint32_t serial=field_tv.view?field_tv.view->tv_serial:0;
@@ -872,10 +881,10 @@ static int save_game(C3GameState *state,const char *path,FILE *trace,char *messa
 
 /* Every stage renderer init of the field. Wes, the area's NPCs and the map
  * packs that animate most of their vertices (bit per model in `actors`) get
- * a GPU skin stream; their supported batches are then skinned and lit by the
- * GPU on every frame they are retained. Other map packs are staged once and
- * restaged only where their clip changes them; the TV and arrival parts stay
- * on the CPU.
+ * a GPU skin stream, as do television packs that animate most of theirs;
+ * their supported batches are then skinned and lit by the GPU on every frame
+ * they are retained. Other map packs are staged once and restaged only where
+ * their clip changes them; the arrival parts stay on the CPU.
  * models[i] is storage+i for every field model. */
 static int field_renderer_init(C3Title *storage,const C3Title *const *models,uint32_t count,
                                uint64_t actors,char *error,size_t capacity)
@@ -1291,13 +1300,18 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
     }
     skin_actors=UINT64_C(1)<<wes_index;
     for(uint32_t i=arrival_index+arrival_count;i<count&&i<64u;++i)if(!field_tv_slot(i))skin_actors|=UINT64_C(1)<<i;
-    /* A map pack whose clip moves most of its vertices (The Under's f02f_map4
-     * rewrote 7.7k a frame, #84) is skinned by the GPU too. Packs that move
-     * a few vertices of a large mesh stay on the CPU cache: the GPU stream
-     * costs 48 bytes for every vertex of the pack. */
-    for(uint32_t i=0;i<map.map_pack_count&&i<64u;++i){
-        uint32_t moving=c3_title_moving_vertices(storage+i,0);
-        if(!field_tv_slot(i)&&moving&&moving*2u>=storage[i].vertex_count)skin_actors|=UINT64_C(1)<<i;
+    /* A map or television pack whose clip moves most of its vertices (The
+     * Under's f02f_map4 and f02f_tv0 rewrote 7.7k and 7.5k a frame, #84) is
+     * skinned by the GPU too. Packs that move a few vertices of a large mesh
+     * stay on the CPU cache: the GPU stream costs 48 bytes for every vertex
+     * of the pack. The screen's pack stays on the CPU (field_tv_screen_pack). */
+    for(uint32_t i=0;i<count&&i<64u;++i){
+        if(i>=map.map_pack_count&&!field_tv_slot(i))continue;
+        if(i==field_tv_screen_pack())continue;
+        uint32_t moving=0;
+        for(uint32_t clip=0;clip<storage[i].clip_count;++clip){
+            uint32_t m=c3_title_moving_vertices(storage+i,clip);if(m>moving)moving=m;}
+        if(moving&&moving*2u>=storage[i].vertex_count)skin_actors|=UINT64_C(1)<<i;
     }
     trace_stage(trace,"cameras_lights",-1,load_start_us,&fs_base);
     /* Room and people together: one renderer start, no mid-scene restart. */
