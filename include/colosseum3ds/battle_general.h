@@ -144,6 +144,11 @@ typedef struct C3GeneralMon {
      * male, 1 female, 2 none (pokemonGetSex). */
     uint16_t last_move, disabled_move, encore_move;
     uint8_t disable_turns, encore_slot, encore_turns, seeded_by, love, tormented, taunt, yawn, helping, gender;
+    /* The last physical / special hit taken this turn (Counter, Mirror
+     * Coat): HP lost and the hitter's battle position + 1; cleared each
+     * turn and on leaving the field. */
+    uint16_t hit_physical, hit_special;
+    uint8_t hit_physical_by, hit_special_by;
 } C3GeneralMon;
 
 typedef struct C3GeneralCommand {

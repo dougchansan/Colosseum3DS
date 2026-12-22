@@ -1291,7 +1291,250 @@ static void check_volatile_moves(C3GeneralBattle *b)
         CHECK(c3_general_battle_hash(b) == h);
     }
 }
-static void check_status_abilities(C3GeneralBattle *b)
+/* #120, third batch: moves with their own damage rule. Counter / Mirror
+ * Coat (fightSeqAimStoredTarget, datahpupdate), Flail / Reversal
+ * (fn_80218A6C), Low Kick (fn_802151C0), Magnitude (fn_802177E4), Psywave
+ * (fn_80219CF4), Present (fn_8021799C), Endeavor (fn_80215808), Eruption /
+ * Water Spout (fn_80215720). The hero's lead (speed 90) uses `move` at the
+ * foe at 2 (alone on its side); the partner gives `second`. */
+static void own_turn(C3GeneralBattle *b, uint32_t seed, uint16_t move, uint16_t foe_move, Prep prep, C3GeneralCommand second)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2);
+    lead(b)->moves[0] = move;
+    b->party[1][b->active[1][1]].hp = 0;
+    foes_use(b, foe_move);
+    if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, 2}, second};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static const C3GeneralCommand idle = {0, 1, 0};   /* the partner's move 2 */
+static unsigned in_range(unsigned v, unsigned lo, unsigned hi) { return v >= lo && v <= hi; }
+static unsigned lost_by(const C3GeneralBattle *b, unsigned pos, unsigned from)
+{
+    /* HP the Pokemon at pos lost to moves by the one at from. */
+    unsigned total = 0, actor = 255;
+    for (uint32_t i = 0; i < b->event_count; ++i) {
+        if (b->events[i].kind == C3_GB_EVENT_MOVE) actor = b->events[i].actor;
+        if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == pos && actor == from) total += b->events[i].damage;
+    }
+    return total;
+}
+static int first_hp_index(const C3GeneralBattle *b, unsigned pos)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i) if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == pos) return (int)i;
+    return 1 << 30;
+}
+static void p_low_foe(C3GeneralBattle *b) { mark(b)->hp = 1; }
+static void p_ghost_foe(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 7; }
+static void p_dark_foe(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 17; }
+static void p_ghost_alone(C3GeneralBattle *b) { p_ghost_foe(b); p_alone(b); }
+static void p_dark_alone(C3GeneralBattle *b) { p_dark_foe(b); p_alone(b); }
+static void p_doomed_foe(C3GeneralBattle *b) { p_alone(b); p_reserves(b); foes_use(b, 165); mark(b)->hp = 1; }
+static void p_roaring_partner(C3GeneralBattle *b) { p_reserves(b); partner(b)->moves[0] = 201; }
+static void p_strong(C3GeneralBattle *b) { lead(b)->stats[1] = 200; }
+static void p_hurt_foe(C3GeneralBattle *b) { mark(b)->hp = 500; }
+static void p_ghost_hurt(C3GeneralBattle *b) { p_ghost_foe(b); mark(b)->hp = 500; }
+static void p_dug(C3GeneralBattle *b) { mark(b)->vanish = 2; }
+static void p_lead100(C3GeneralBattle *b) { lead(b)->hp = 100; }
+static void p_lead999(C3GeneralBattle *b) { lead(b)->hp = 999; mark(b)->hp = 999; }
+static void p_ghost100(C3GeneralBattle *b) { lead(b)->hp = 100; p_ghost_foe(b); }
+static unsigned lead_hp_set;
+static void p_lead_hp(C3GeneralBattle *b) { lead(b)->hp = (uint16_t)lead_hp_set; }
+static void check_damage_rules(C3GeneralBattle *b)
+{
+    uint8_t *types = pack.bytes + 128 + MOVES * 56 + SPECIES * 284;
+    uint8_t *weight = pack.bytes + 128 + MOVES * 56 + 2 * 284 + 0x0C;
+    p16(types + 1 * 44 + 8 + 7 * 2, 0x43);    /* Fighting vs Ghost: immune */
+    p16(types + 14 * 44 + 8 + 17 * 2, 0x43);  /* Psychic vs Dark: immune */
+    typed_row(230, 89, 1, 1, 1, 100);   /* Counter, priority -5 */
+    pack.bytes[128 + 230 * 56] = (uint8_t)-5;
+    typed_row(231, 144, 1, 14, 1, 100); /* Mirror Coat, priority -5 */
+    pack.bytes[128 + 231 * 56] = (uint8_t)-5;
+    typed_row(232, 99, 1, 0, 0, 0);     /* Flail (Normal stand-in) */
+    typed_row(233, 196, 1, 0, 0, 0);    /* Low Kick (Normal stand-in) */
+    typed_row(234, 126, 1, 0, 6, 0);    /* Magnitude (Normal stand-in), all others */
+    typed_row(235, 88, 1, 14, 0, 0);    /* Psywave */
+    typed_row(236, 122, 1, 0, 0, 0);    /* Present */
+    typed_row(237, 189, 1, 0, 0, 0);    /* Endeavor */
+    typed_row(238, 190, 150, 0, 4, 0);  /* Eruption (Normal stand-in), both foes */
+    typed_row(239, 0, 40, 10, 0, 0);    /* a Fire (special) hit */
+    typed_row(202, 47, 0, 0, 5, 0);     /* Focus Energy: no hit */
+    typed_row(240, 0, 40, 9, 0, 0);     /* a "???" hit: neither physical nor special */
+    {   /* Counter: the foe's Tackle comes first (priority -5) and is paid
+         * back twice, with no scaling or "super effective" (Fighting on
+         * Normal is neutral here anyway; the amount is exact). */
+        own_turn(b, 801, 230, 1, p_alone, idle);
+        unsigned took = lost_by(b, 0, 2);
+        CHECK(took > 0 && lost_by(b, 2, 0) == 2 * took);
+        CHECK(lead(b)->hit_physical == took && lead(b)->hit_physical_by == 3 && !lead(b)->hit_special);
+        CHECK(mark(b)->hit_physical == 2 * took && mark(b)->hit_physical_by == 1);
+        CHECK(count_text(b, "super effective", -1) == 0 && count_text(b, "critical", -1) == 0);
+        CHECK(text_index(b, "Foe FOE used TACKLE!") < text_index(b, "HERO used"));
+        /* Next turn the record is gone: the foe only pumps up, Counter fails. */
+        mark(b)->moves[0] = 202;
+        vol_again(b, 0);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && lost_by(b, 2, 0) == 0);
+        /* Not hit at all; hit by a special move: Counter fails. */
+        own_turn(b, 802, 230, 202, p_alone, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->hp == 999);
+        own_turn(b, 803, 230, 239, p_alone, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && lead(b)->hit_special && lead(b)->hit_special_by == 3 && mark(b)->hp == 999);
+        /* Mirror Coat pays the special hit back twice, and fails on a physical one. */
+        own_turn(b, 804, 231, 239, p_alone, idle);
+        took = lost_by(b, 0, 2);
+        CHECK(took > 0 && lost_by(b, 2, 0) == 2 * took && count_text(b, "But it failed!", -1) == 0);
+        own_turn(b, 805, 231, 1, p_alone, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->hp == 999);
+        /* Ghost against Counter, Dark against Mirror Coat: no effect. */
+        own_turn(b, 806, 230, 1, p_ghost_alone, idle);
+        CHECK(count_text(b, "It doesn't affect Foe FOE...", -1) == 1 && mark(b)->hp == 999);
+        own_turn(b, 807, 231, 239, p_dark_alone, idle);
+        CHECK(count_text(b, "It doesn't affect Foe FOE...", -1) == 1 && mark(b)->hp == 999);
+        /* A "???" hit is not recorded. */
+        own_turn(b, 811, 230, 240, p_alone, idle);
+        CHECK(lost_by(b, 0, 2) > 0 && !lead(b)->hit_physical_by && !lead(b)->hit_special_by && count_text(b, "But it failed!", 0) == 1);
+        /* The hitter fainted (Struggle's recoil) before the Counter: fails,
+         * though a reserve is still to come in. */
+        own_turn(b, 812, 230, 165, p_doomed_foe, idle);
+        CHECK(lost_by(b, 0, 2) > 0 && count_text(b, "But it failed!", 0) == 1);
+        /* The ally hit last: fails though nothing else did. */
+        C3GeneralCommand ally = {0, 0, 0};
+        own_turn(b, 808, 230, 202, NULL, ally);
+        CHECK(lead(b)->hit_physical_by == 2 && count_text(b, "But it failed!", 0) == 1 && mark(b)->hp == 999);
+        /* The one that hit is gone (fainted by the partner first): fails. */
+        C3GeneralCommand finish = {0, 0, 2};
+        own_turn(b, 809, 230, 1, p_low_foe, finish);
+        if (lost_by(b, 0, 2)) CHECK(!mark(b)->hp && count_text(b, "But it failed!", 0) == 1);
+        /* The record is part of the hash; the mirror flips the hitter. */
+        own_turn(b, 801, 230, 1, p_alone, idle);
+        uint32_t h = c3_general_battle_hash(b);
+        static C3GeneralBattle m;
+        c3_general_battle_mirror(b, &m);
+        /* The hero's lead (hit from 2) is now on side 1, hit from 0; the foe (hit from 0) the reverse. */
+        CHECK(m.party[1][m.active[1][0]].hit_physical_by == 1 && m.party[0][m.active[0][0]].hit_physical_by == 3);
+        lead(b)->hit_physical_by = 4; CHECK(c3_general_battle_hash(b) != h);
+        lead(b)->hit_physical_by = 3; lead(b)->hit_special = 7; CHECK(c3_general_battle_hash(b) != h);
+        lead(b)->hit_special = 0; CHECK(c3_general_battle_hash(b) == h);
+        /* Leaving the field clears it: the foe the lead hits is roared out
+         * by the partner the same turn, and keeps no record. */
+        {   C3GeneralCommand roar = {0, 0, 2};
+            own_turn(b, 810, 1, 202, p_roaring_partner, roar);
+            unsigned gone = 0;
+            for (unsigned i = 0; i < b->party_count[1]; ++i) if (b->party[1][i].hp < 999 && b->party[1][i].hp) gone = i + 1;
+            CHECK(gone && b->active[1][0] != gone - 1 && lost_by(b, 2, 0) > 0);
+            const C3GeneralMon *o = &b->party[1][gone - 1];
+            CHECK(!o->hit_physical && !o->hit_physical_by);
+        }
+    }
+    {   /* Flail: HP*48/max HP against 1/4/9/16/32/48 gives 200/150/100/80/40/20,
+         * then the normal hit (here 22*power/50+2, x1.5 STAB, x0.85-1). */
+        static const unsigned row[][3] = {{1, 114, 135}, {41, 114, 135}, {42, 86, 102}, {104, 86, 102}, {105, 58, 69},
+            {208, 58, 69}, {209, 46, 55}, {353, 46, 55}, {354, 23, 28}, {686, 23, 28}, {687, 12, 15}, {999, 12, 15}};
+        for (unsigned i = 0; i < sizeof row / sizeof *row; ++i) {
+            lead_hp_set = row[i][0];
+            own_turn(b, 820 + i, 232, 202, p_lead_hp, idle);
+            CHECK(in_range(first_damage(b), row[i][1], row[i][2]));
+        }
+    }
+    {   /* Low Kick: the foe species' weight (0.1 kg) under 100/250/500/1000/2000
+         * gives 20/40/60/80/100, else 120 (Attack 200 here). */
+        static const unsigned row[][3] = {{0, 23, 28}, {99, 23, 28}, {100, 46, 55}, {249, 46, 55}, {250, 68, 81},
+            {499, 68, 81}, {500, 91, 108}, {999, 91, 108}, {1000, 114, 135}, {1999, 114, 135}, {2000, 136, 160}, {9999, 136, 160}};
+        for (unsigned i = 0; i < sizeof row / sizeof *row; ++i) {
+            p16(weight, row[i][0]);
+            own_turn(b, 840 + i, 233, 202, p_strong, idle);
+            CHECK(in_range(first_damage(b), row[i][1], row[i][2]));
+        }
+        p16(weight, 0);
+    }
+    {   /* Magnitude: one draw % 100 for the use, "MAGNITUDE N!" once before
+         * the hits, powers 10..110 and 150; it also hits the partner. */
+        static const unsigned lo[11] = {0, 0, 0, 0, 7, 18, 30, 40, 51, 63, 86}, hi[11] = {0, 0, 0, 0, 9, 22, 36, 48, 61, 75, 102};
+        unsigned seen[11] = {0};
+        for (uint32_t k = 0; k < 2000; ++k) {
+            own_turn(b, spread(k) + 7, 234, 202, NULL, idle);
+            unsigned n = 0, said = 0;
+            for (unsigned g = 4; g <= 10; ++g) {
+                char t[24]; snprintf(t, sizeof t, "MAGNITUDE %u!", g);
+                if (count_text(b, t, -1)) { n = g; ++said; CHECK(count_text(b, t, -1) == 1); }
+            }
+            CHECK(said == 1);
+            if (n) { ++seen[n]; CHECK(in_range(first_damage(b), lo[n], hi[n]) && lost_by(b, 1, 0) > 0);
+                     CHECK(text_index(b, "MAGNITUDE") < first_hp_index(b, 2)); }
+        }
+        /* 5, 10, 20, 30, 20, 10, 5 % of 2000, within about 3.5 standard deviations. */
+        static const unsigned want[11] = {0, 0, 0, 0, 100, 200, 400, 600, 400, 200, 100}, tol[11] = {0, 0, 0, 0, 35, 48, 63, 72, 63, 48, 35};
+        for (unsigned g = 4; g <= 10; ++g) CHECK(seen[g] + tol[g] >= want[g] && seen[g] <= want[g] + tol[g]);
+        for (unsigned g = 4; g <= 10; ++g) CHECK(seen[g] > 0);
+        /* Dug in: it reaches the foe, at double power. */
+        static const unsigned dlo[11] = {0, 0, 0, 0, 12, 35, 58, 79, 102, 124, 170}, dhi[11] = {0, 0, 0, 0, 15, 42, 69, 94, 121, 147, 201};
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 9, 234, 202, p_dug, idle);
+            CHECK(count_text(b, "attack missed", -1) == 0);
+            for (unsigned g = 4; g <= 10; ++g) {
+                char t[24]; snprintf(t, sizeof t, "MAGNITUDE %u!", g);
+                if (count_text(b, t, -1)) CHECK(in_range(first_damage(b), dlo[g], dhi[g]));
+            }
+        }
+    }
+    {   /* Psywave: level 50 x (draw % 11 x 10 + 50) / 100 = 25, 30 .. 75; no
+         * effectiveness line; a Dark foe is not affected. */
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 200; ++k) {
+            own_turn(b, spread(k) + 11, 235, 202, NULL, idle);
+            unsigned v = first_damage(b);
+            CHECK(v >= 25 && v <= 75 && v % 5 == 0);
+            seen |= 1u << ((v - 25) / 5);
+            CHECK(count_text(b, "effective", -1) == 0 && count_text(b, "critical", -1) == 0);
+        }
+        CHECK(seen == 0x7FFu);
+        own_turn(b, 860, 235, 202, p_dark_foe, idle);
+        CHECK(count_text(b, "It doesn't affect Foe FOE...", -1) == 1 && mark(b)->hp == 999);
+    }
+    {   /* Present: a draw & 255 under 102 / 178 / 204 is power 40 / 80 / 120,
+         * else the foe heals max HP/4 (249), or at full HP is told so. */
+        unsigned heals = 0, p40 = 0, p80 = 0, p120 = 0;
+        for (uint32_t k = 0; k < 300; ++k) {
+            own_turn(b, spread(k) + 13, 236, 202, p_hurt_foe, idle);
+            if (count_text(b, "Foe FOE regained health!", 2)) { ++heals; CHECK(mark(b)->hp == 500 + 249 && !first_damage(b)); continue; }
+            unsigned v = first_damage(b);
+            p40 += in_range(v, 23, 28); p80 += in_range(v, 46, 55); p120 += in_range(v, 68, 81);
+            CHECK(in_range(v, 23, 28) || in_range(v, 46, 55) || in_range(v, 68, 81));
+        }
+        CHECK(heals > 35 && heals < 90 && p40 > 90 && p40 < 155 && p80 > 60 && p80 < 120 && p120 > 15 && p120 < 50);
+        unsigned full = 0, ghost_heal = 0, ghost_none = 0;
+        for (uint32_t k = 0; k < 120; ++k) {
+            own_turn(b, spread(k) + 15, 236, 202, NULL, idle);
+            full += count_text(b, "Foe FOE's HP is full!", 2);
+            CHECK(count_text(b, "regained health", -1) == 0);
+            own_turn(b, spread(k) + 15, 236, 202, p_ghost_hurt, idle);
+            ghost_heal += mark(b)->hp == 749;
+            ghost_none += count_text(b, "It doesn't affect Foe FOE...", -1);
+            CHECK(mark(b)->hp == 749 || mark(b)->hp == 500);
+        }
+        CHECK(full > 10 && ghost_heal == full && ghost_none == 120 - full);
+    }
+    {   /* Endeavor: the foe drops to the user's HP; not when it has no more
+         * (fails before the accuracy roll); a Ghost is not affected. */
+        own_turn(b, 870, 237, 202, p_lead100, idle);
+        CHECK(mark(b)->hp == 100 && count_text(b, "effective", -1) == 0);
+        own_turn(b, 871, 237, 202, p_lead999, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && mark(b)->hp == 999);
+        own_turn(b, 872, 237, 202, p_ghost100, idle);
+        CHECK(count_text(b, "It doesn't affect Foe FOE...", -1) == 1 && mark(b)->hp == 999);
+    }
+    {   /* Eruption: 150 x HP / max HP, at least 1. */
+        static const unsigned row[][3] = {{999, 86, 102}, {500, 44, 52}, {1, 2, 3}};
+        for (unsigned i = 0; i < 3; ++i) {
+            lead_hp_set = row[i][0];
+            own_turn(b, 880 + i, 238, 202, p_lead_hp, idle);
+            CHECK(in_range(first_damage(b), row[i][1], row[i][2]));
+        }
+    }
+    p16(types + 1 * 44 + 8 + 7 * 2, 0x3f);
+    p16(types + 14 * 44 + 8 + 17 * 2, 0x3f);
+}static void check_status_abilities(C3GeneralBattle *b)
 {
     typed_row(171, 1, 0, 0, 0, 0);    /* sleep */
     typed_row(172, 66, 0, 3, 0, 0);   /* poison */
@@ -1632,7 +1875,8 @@ int main(void)
     check_status_abilities(&b);
     check_status_moves(&b);
     check_volatile_moves(&b);
+    check_damage_rules(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules ok");
     return 0;
 }

@@ -469,7 +469,10 @@ enum {
     E_ROAR=28,E_MIST=46,E_FOCUS_ENERGY=47,E_MEAN_LOOK=106,E_MINIMIZE=108,E_FORESIGHT=113,
     E_SWAGGER=118,E_SAFEGUARD=124,E_PSYCH_UP=143,E_DEFENSE_CURL=156,E_FLATTER=166,
     E_LEECH_SEED=84,E_DISABLE=86,E_ENCORE=90,E_ATTRACT=120,E_TORMENT=165,E_TAUNT=175,
-    E_HELPING_HAND=176,E_YAWN=187
+    E_HELPING_HAND=176,E_YAWN=187,
+    /* Moves with their own damage rule (#120). */
+    E_PSYWAVE=88,E_COUNTER=89,E_FLAIL=99,E_PRESENT=122,E_MAGNITUDE=126,E_MIRROR_COAT=144,
+    E_ENDEAVOR=189,E_ERUPTION=190,E_LOW_KICK=196
 };
 #define MOVE_MIRROR_MOVE 119u
 #define MOVE_ENCORE 227u
@@ -510,13 +513,13 @@ static int reaches(unsigned vanish,uint16_t id,uint16_t e)
 {
     if(!vanish||e==E_LOCK_ON)return 1;
     if(vanish==1)return e==E_TWISTER||e==E_GUST||e==E_THUNDER||e==E_SKY_UPPERCUT;
-    if(vanish==2)return e==E_EARTHQUAKE;
+    if(vanish==2)return e==E_EARTHQUAKE||e==E_MAGNITUDE;
     return id==MOVE_SURF||id==MOVE_WHIRLPOOL;
 }
 /* fightTrainerAiWazaDamage149 / 146 (Gust, Twister on status 0x1F), 147
  * (Earthquake on 0x20), 209 / 042 (Surf, Whirlpool on 0x21): double. */
 static int doubled_on(unsigned vanish,uint16_t id,uint16_t e)
-{return (vanish==1&&(e==E_GUST||e==E_TWISTER))||(vanish==2&&e==E_EARTHQUAKE)||(vanish==3&&(id==MOVE_SURF||id==MOVE_WHIRLPOOL));}
+{return (vanish==1&&(e==E_GUST||e==E_TWISTER))||(vanish==2&&(e==E_EARTHQUAKE||e==E_MAGNITUDE))||(vanish==3&&(id==MOVE_SURF||id==MOVE_WHIRLPOOL));}
 static int stat_effect(uint16_t e,int *stat,int *delta,int *self,int *hit)
 {
     *hit=0;
@@ -551,7 +554,9 @@ int c3_general_effect_modelled(uint16_t e)
     case E_ROAR:case E_MIST:case E_FOCUS_ENERGY:case E_MEAN_LOOK:case E_MINIMIZE:case E_FORESIGHT:
     case E_SWAGGER:case E_SAFEGUARD:case E_PSYCH_UP:case E_DEFENSE_CURL:case E_FLATTER:
     case E_LEECH_SEED:case E_DISABLE:case E_ENCORE:case E_ATTRACT:case E_TORMENT:case E_TAUNT:
-    case E_HELPING_HAND:case E_YAWN:return 1;
+    case E_HELPING_HAND:case E_YAWN:
+    case E_PSYWAVE:case E_COUNTER:case E_FLAIL:case E_PRESENT:case E_MAGNITUDE:case E_MIRROR_COAT:
+    case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:return 1;
     default:return 0;
     }
 }
@@ -797,7 +802,8 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
     if(m){memset(m->stages,0,sizeof m->stages);m->confusion=0;m->charge=0;m->vanish=0;m->flash_fire=0;
         m->trapped_by=0;m->focus_energy=0;m->curled=0;m->minimized=0;m->identified=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
-        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;}
+        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
+        m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *o=&b->party[s][i];
@@ -968,6 +974,28 @@ static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s gained %lu EXP. Points!",m->name,(unsigned long)gain);
     }
     foe->participated=0;
+}
+/* Flail / Reversal (fn_80218A6C): HP*48/max HP, at least 1 while up,
+ * against the table at 0x80279F7C. */
+static unsigned flail_power(const C3GeneralMon *x)
+{
+    static const uint8_t lim[6]={1,4,9,16,32,48},pw[6]={200,150,100,80,40,20};
+    unsigned k=x->max_hp?x->hp*48u/x->max_hp:0,i=0;if(!k&&x->hp)k=1;
+    while(i<5&&k>lim[i])++i;
+    return pw[i];
+}
+/* Low Kick (fn_802151C0): the target species' weight (+0x0C, 0.1 kg)
+ * against the table at 0x80279F88. */
+static unsigned low_kick_power(const C3BattlePack *p,const C3GeneralMon *y)
+{
+    const uint8_t *s=species_row(p,y->species);unsigned w=s?be16(s+12):0;
+    return w<100?20u:w<250?40u:w<500?60u:w<1000?80u:w<2000?100u:120u;
+}
+/* The type a move hits with (Weather Ball changes with the weather). */
+static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
+{
+    static const uint8_t ball[5]={0,10,11,5,15};unsigned w=weather_now(b,1);
+    return id==MOVE_WEATHER_BALL&&w?ball[w]:mv[2];
 }
 static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,
                   unsigned power,uint32_t *out,int *critical,unsigned *num,unsigned *den)
@@ -1469,9 +1497,27 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         default:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
         }
     }
-    uint8_t list[3];int n=targets_of(b,a,range,c.target,list);
+    /* Counter / Mirror Coat (fightSeqAimStoredTarget, fight_range_candidate
+     * _80219838): the position that last hit the user physically /
+     * specially this turn, a foe still standing there, is the target;
+     * otherwise 0x7647 before the accuracy roll. */
+    uint8_t list[3];int n;
+    if(effect==E_COUNTER||effect==E_MIRROR_COAT){int phys=effect==E_COUNTER;
+        unsigned got=phys?x->hit_physical:x->hit_special,by=phys?x->hit_physical_by:x->hit_special_by;
+        if(!got||!by||(by-1u)/2u==a/2u||!alive(b,by-1u))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        list[0]=(uint8_t)(by-1u);n=1;}
+    else n=targets_of(b,a,range,c.target,list);
     if(n<0)return 0;
     if(!n)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
+    /* Magnitude (fn_802177E4): one draw % 100 for the whole use, and
+     * 0x75CA before any accuracy roll. Eruption / Water Spout
+     * (fn_80215720): 150 x HP / max HP, at least 1, once for both foes. */
+    if(effect==E_MAGNITUDE){static const uint8_t cut[6]={5,15,35,65,85,95};unsigned k=0;
+        if(!roll(b,100,&r))return 0;
+        while(k<6&&r>=cut[k])++k;
+        power=k<6?10u+20u*k:150u;
+        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"MAGNITUDE %u!",k+4u))return 0;}
+    if(effect==E_ERUPTION){power=x->max_hp?power*x->hp/x->max_hp:1u;if(!power)power=1;}
     uint32_t dealt_total=0;
     /* The target whose exchange (after_hit) is still to end, and whether
      * the hit made contact: it ends after the move's own effects. */
@@ -1480,6 +1526,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(met!=NO_MON){if(!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;}
         if(!x->hp)break;
         if(!y||!y->hp)continue;
+        /* Endeavor (fn_80215808): a target with no more HP than the user
+         * fails before the accuracy roll (0x7647). */
+        if(effect==E_ENDEAVOR&&y->hp<=x->hp){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;continue;}
         if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;if(go==2)continue;}
         /* Sturdy (5) stops a one-hit KO move that could affect its holder
@@ -1638,8 +1687,27 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         else if(effect==E_DRAGON_RAGE)v=40;
         else if(effect==E_SONICBOOM)v=20;
         else if(effect==E_LEVEL_DAMAGE)v=x->level;
+        /* Set damage, no critical hit, random factor, STAB or type scaling:
+         * Counter / Mirror Coat twice the HP lost; Endeavor the difference;
+         * Psywave level x (draw % 11 x 10 + 50) / 100 (fn_80219CF4). */
+        else if(effect==E_COUNTER)v=2u*x->hit_physical;
+        else if(effect==E_MIRROR_COAT)v=2u*x->hit_special;
+        else if(effect==E_ENDEAVOR)v=y->hp-x->hp;
+        else if(effect==E_PSYWAVE){if(!roll(b,11,&r))return 0;v=x->level*(r*10u+50u)/100u;}
         else{
             unsigned pw=power;
+            /* Present (fn_8021799C): one draw & 255 after the accuracy roll:
+             * power 40, 80 or 120, or the target heals max HP/4 (0x7576),
+             * Ghosts too, or at full HP 0x7577. */
+            if(effect==E_PRESENT){if(!roll(b,256,&r))return 0;
+                if(r>=204){
+                    if(y->hp>=y->max_hp){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's HP is full!",who(b,d)))return 0;continue;}
+                    heal(b,d,y->max_hp/4u?y->max_hp/4u:1u);
+                    if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s regained health!",who(b,d)))return 0;
+                    continue;}
+                pw=r<102?40u:r<178?80u:120u;}
+            if(effect==E_FLAIL)pw=flail_power(x);
+            if(effect==E_LOW_KICK)pw=low_kick_power(p,y);
             if(effect==E_RETURN)pw=x->friendship*10u/25u;
             if(effect==E_FRUSTRATION)pw=(255u-(x->friendship>255?255:x->friendship))*10u/25u;
             if(effect==E_FACADE&&x->status&&x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE)pw*=2u;
@@ -1648,7 +1716,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!damage(b,p,a,d,id,mv,pw,&v,&critical,&num,&den))return 0;
             if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}
         }
-        if((effect==E_SUPER_FANG||effect==E_DRAGON_RAGE||effect==E_SONICBOOM||effect==E_LEVEL_DAMAGE||effect==E_OHKO)){
+        if((effect==E_SUPER_FANG||effect==E_DRAGON_RAGE||effect==E_SONICBOOM||effect==E_LEVEL_DAMAGE||effect==E_OHKO||
+            effect==E_COUNTER||effect==E_MIRROR_COAT||effect==E_ENDEAVOR||effect==E_PSYWAVE)){
             unsigned en,ed;if(!effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}}
         unsigned hits=1;
         if(effect==E_MULTI_HIT){if(!roll(b,8,&r))return 0;hits=r<3?2:r<6?3:r<7?4:5;}
@@ -1661,6 +1730,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             unsigned before=y->hp;
             if(!hurt_as(b,d,hv,1,0))return 0;
             dealt_total+=before-y->hp;++landed;
+            /* datahpupdate: the HP lost and the hitter, physical (types 0-8)
+             * or special (10-17) by the type table; the last hit counts. */
+            {unsigned ty=move_type(b,id,mv);
+             if(ty<9){y->hit_physical=(uint16_t)(before-y->hp);y->hit_physical_by=(uint8_t)(a+1u);}
+             else if(ty>=10&&ty<18){y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);}}
             if(hits>1&&mv[6]&&!after_hit(b,a,d,1))return 0; /* each strike touches */
         }
         if(landed){met=d;contact=hits==1&&mv[6];}
@@ -1854,6 +1928,17 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
     if(!power)return 0;
     if(!effectiveness(p,type,y,&num,&den))return 0;
+    /* fightTrainerAiWazaDamage089 / 144 give 0, 088 the level, 189 the HP
+     * difference; 126 counts power 70, 122 power 40; 099, 196 and 190 their
+     * own power. */
+    if(effect==E_COUNTER||effect==E_MIRROR_COAT)return 0;
+    if(effect==E_PSYWAVE)return x->level;
+    if(effect==E_ENDEAVOR)return y->hp>x->hp?(unsigned)(y->hp-x->hp):0u;
+    if(effect==E_MAGNITUDE)power=70;
+    if(effect==E_PRESENT)power=40;
+    if(effect==E_FLAIL)power=flail_power(x);
+    if(effect==E_LOW_KICK)power=low_kick_power(p,y);
+    if(effect==E_ERUPTION){power=x->max_hp?power*x->hp/x->max_hp:1u;if(!power)power=1;}
     if(effect==E_DRAGON_RAGE)return 40;
     if(effect==E_SONICBOOM)return 20;
     if(effect==E_LEVEL_DAMAGE)return x->level;
@@ -2631,7 +2716,8 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
     C3GeneralCommand cmd[4]={{0}};uint8_t order[4],count=0,acted[4]={0};unsigned came_in=0;int ok=0;
     b->dragged=0;
     /* The turn reset (fight_range_80213558) ends any Helping Hand. */
-    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i)b->party[s][i].helping=0;
+    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];
+        m->helping=0;m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;}
     for(unsigned s=0;s<2;++s){
         int human=link||(s==0&&!b->info.cpu_side0);
         int r=human?-1:ai_side(b,p,s,cmd);
@@ -2741,7 +2827,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         put16(buf+42,m->last_move);put16(buf+44,m->disabled_move);put16(buf+46,m->encore_move);
         buf[48]=m->disable_turns;buf[49]=m->encore_slot;buf[50]=m->encore_turns;buf[51]=m->seeded_by;buf[52]=m->love;
         buf[53]=m->tormented;buf[54]=m->taunt;buf[55]=m->yawn;buf[56]=m->helping;buf[57]=m->gender;
-        n=58;MIX(n);
+        put16(buf+58,m->hit_physical);put16(buf+60,m->hit_special);buf[62]=m->hit_physical_by;buf[63]=m->hit_special_by;
+        n=64;MIX(n);
     }
 #undef MIX
     return h;
@@ -2757,7 +2844,9 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
         if(m->charge)m->charge_target=flip(m->charge_target);
         if(m->trapped_by)m->trapped_by=(uint8_t)(flip(m->trapped_by-1u)+1u);
         if(m->seeded_by)m->seeded_by=(uint8_t)(flip(m->seeded_by-1u)+1u);
-        if(m->love)m->love=(uint8_t)(flip(m->love-1u)+1u);}
+        if(m->love)m->love=(uint8_t)(flip(m->love-1u)+1u);
+        if(m->hit_physical_by)m->hit_physical_by=(uint8_t)(flip(m->hit_physical_by-1u)+1u);
+        if(m->hit_special_by)m->hit_special_by=(uint8_t)(flip(m->hit_special_by-1u)+1u);}
     {uint8_t q=out->safeguard[0];out->safeguard[0]=out->safeguard[1];out->safeguard[1]=q;
      q=out->mist[0];out->mist[0]=out->mist[1];out->mist[1]=q;}
     uint8_t t;
