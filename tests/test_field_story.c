@@ -837,6 +837,44 @@ static void synthetic_regressions(void)
       CHECK(heal_restores==1&&!c3_field_story_actor(&s->story,3)->visible);close_scene(s);
       free(machine.file_data);free(machine.vertices);free(machine.draw_vertices);free(machine.batches);
       free(ball.file_data);free(ball.vertices);free(ball.draw_vertices);free(ball.batches);}
+     /* Treasure models (defect 98): <prefix>_treasure<kind>.c3t for the chest
+      * and the item; a chest row (taken flag 0x8d1) shows clip 0 shut and,
+      * taken before this visit, clip 2 open; an item row hidden by its show
+      * flag (0xaf9) appears once the flag is set and loops clip 0. */
+     {C3Title chest={0},item={0};synthetic_model(&chest);synthetic_model(&item);
+      char file_name[48],treasure[1024];uint8_t kinds[32],row[16+2*32]={0};
+      CHECK(c3_field_treasure_file("f045",1,file_name,sizeof file_name)&&!strcmp(file_name,"f045_treasure1.c3t"));
+      CHECK(c3_field_treasure_file("f045",2,file_name,sizeof file_name)&&!strcmp(file_name,"f045_treasure2.c3t"));
+      CHECK(!c3_field_treasure_file("f045",3,file_name,sizeof file_name)&&!c3_field_treasure_file("f045",0,file_name,sizeof file_name));
+      memcpy(row,"C3R1",4);le32(row+4,1);le32(row+8,1);le32(row+12,2);
+      uint8_t *a=row+16,*b=row+48;
+      a[0]=30;a[2]=(1u<<5)|(1u<<2);a[3]=1;a[6]=90;a[8]=0xd1;a[9]=0x08;le32(a+12,0x212);le32(a+16,bits(2));le32(a+24,bits(3));
+      b[0]=31;b[2]=(2u<<5)|(1u<<2);b[3]=1;b[10]=0xf9;b[11]=0x0a;le32(b+12,0x13);le32(b+16,bits(-4));
+      path(treasure,directory,"unit.c3r");{FILE *f=fopen(treasure,"wb");CHECK(f&&fwrite(row,1,sizeof row,f)==sizeof row);fclose(f);}
+      CHECK(c3_field_treasure_scan(treasure,1,kinds)==2&&kinds[0]==1&&kinds[1]==2);
+      CHECK(c3_field_treasure_scan(treasure,2,kinds)==-1); /* another floor's rows */
+      {char none[1024];path(none,directory,"none.c3r");CHECK(c3_field_treasure_scan(none,1,kinds)==0);}
+      char pack[1024];path(pack,directory,"treasure.c3g");synthetic_flag_pack(pack);
+      C3GameState flagged={0};synthetic_game_with(&flagged,pack);
+      memset(code,0,sizeof code);synthetic_load(s,&flagged,file,code,0,0,0);
+      CHECK(c3_field_story_load_treasure(&s->story,treasure,error)&&c3_field_story_treasure_count(&s->story)==2);
+      C3Title *treasure_models[2]={&chest,&item};
+      CHECK(!c3_field_story_bind_treasure(&s->story,treasure_models,1,error));
+      CHECK(c3_field_story_bind_treasure(&s->story,treasure_models,2,error));
+      CHECK(c3_field_story_enter(&s->story,error));
+      CHECK(c3_field_story_tick(&s->story,1.f/60,0,error));CHECK(c3_field_story_sample(&s->story,error));
+      CHECK(!chest.hidden&&chest.retained&&chest.active_clip==0&&item.hidden);
+      CHECK(chest.placement.enabled&&chest.placement.matrix[3]==2&&chest.placement.matrix[11]==3);
+      CHECK(fabsf(chest.placement.matrix[0])<1e-6f); /* rotated 90 degrees */
+      CHECK(c3_game_state_set_flag(&flagged,0xaf9,1));
+      for(unsigned i=0;i<45;++i){CHECK(c3_field_story_tick(&s->story,1.f/60,0,error));CHECK(c3_field_story_sample(&s->story,error));}
+      CHECK(!item.hidden&&item.active_clip==0&&item.clips[0].loop&&item.active_frame>0&&item.placement.matrix[3]==-4);
+      CHECK(c3_game_state_set_flag(&flagged,0x8d1,1));
+      CHECK(c3_field_story_tick(&s->story,1.f/60,0,error));CHECK(c3_field_story_sample(&s->story,error));
+      CHECK(!chest.hidden&&chest.active_clip==2); /* a chest stays, shown open */
+      close_scene(s);c3_game_state_free(&flagged);CHECK(!unlink(pack));CHECK(!unlink(treasure));
+      free(chest.file_data);free(chest.vertices);free(chest.draw_vertices);free(chest.batches);
+      free(item.file_data);free(item.vertices);free(item.draw_vertices);free(item.batches);}
      CHECK(!c3_field_story_bind_doors(NULL,rows,2,door_models,error));
      free(door_model.file_data);free(door_model.vertices);free(door_model.draw_vertices);free(door_model.batches);}
     /* Native 23 writes the partner-present byte; 4C/4D without arguments,

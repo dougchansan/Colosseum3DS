@@ -128,6 +128,19 @@ int c3_field_story_load_treasure(C3FieldStory *story,const char *path,char *erro
  * scripts have tested the hero against with native 3A so far. */
 unsigned c3_field_story_hero_regions(const C3FieldStory *story,float out[][4],unsigned max);
 unsigned c3_field_story_treasure_count(const C3FieldStory *story);
+/* Treasure models (defect 98): tools/prepare_treasure_packs.py writes one
+ * pack per drawn kind and floor, <prefix>_treasure<kind>.c3t (kind 1 the
+ * chest 0x03770400, 2 the item 0x03780400; 0 for other kinds).
+ * c3_field_treasure_scan reads the kinds of a .c3r's rows in table order
+ * (0 rows for a missing file, -1 for an invalid one or one written for
+ * another floor). The scene loads one
+ * pack per drawn row before the renderer starts and binds them in row
+ * order (NULL for a row without a model); the story then places each on its
+ * row, hides it while the row is not shown, and poses it: a chest on clip
+ * 0 shut, clip 1 while it opens, clip 2 open; an item on its looping clip 0. */
+int c3_field_treasure_file(const char *prefix,uint32_t kind,char *out,size_t capacity);
+int c3_field_treasure_scan(const char *path,uint32_t floor,uint8_t kinds[32]);
+int c3_field_story_bind_treasure(C3FieldStory *story,C3Title *const *models,unsigned count,char *error);
 const C3StoryTreasure *c3_field_story_treasure(const C3FieldStory *story,unsigned index);
 unsigned c3_field_story_item_menu_items(const C3FieldStory *story,uint32_t items[8]);
 int c3_field_story_item_menu_result(C3FieldStory *story,uint32_t item,char *error);

@@ -155,6 +155,9 @@ typedef struct {
     int treasure_active;
     unsigned treasure_row;
     int treasure_result;
+    C3Title *treasure_models[32];   /* bound by the scene (c3_field_story_bind_treasure); may be NULL */
+    float treasure_seconds[32];     /* the model's clip time: items loop, a chest opens from 0 */
+    uint8_t treasure_opening[32];   /* a chest taken on this visit plays clip 1 before resting open */
     int move_input;                /* scriptIsMoveButtonPush (native 6F) */
 } Impl;
 /* floorEventChangeTresure rewrites a row of the common treasure table, which
@@ -2042,7 +2045,7 @@ static int program_step(Impl *s,RunTask *t,uint32_t answer,char *error)
             case 0:
                 if(r->taken_flag&&!set_flag(s,r->taken_flag,1,error))return 0;
                 r->taken=1;
-                if(r->kind==1)log_line(s,"story_presentation native=treasure status=unrendered reason=chest_open_motion");
+                if(r->kind==1){s->treasure_opening[s->treasure_row]=1;s->treasure_seconds[s->treasure_row]=0;}
                 log_line(s,"story_treasure_take index=%lu type=%lu item=%lu count=%lu",(unsigned long)r->index,
                          (unsigned long)r->type,(unsigned long)r->item,(unsigned long)r->count);
                 log_line(s,"story_presentation native=treasure status=unrendered reason=jingle_3ca");
@@ -2490,7 +2493,7 @@ int c3_field_story_load_treasure(C3FieldStory *story,const char *path,char *erro
         {float ground;if(c3_field_ground(s->map,r->position,&ground))r->position[1]=ground;}
         r->yaw=(float)rotation*PI/180.0f;
         if(r->index<512&&treasure_session[r->index].changed){r->item=treasure_session[r->index].item;r->count=treasure_session[r->index].count;}
-        s->treasure_display[i]=-1;
+        s->treasure_display[i]=-1;s->treasure_models[i]=NULL;s->treasure_seconds[i]=0;s->treasure_opening[i]=0;
     }
     fclose(f);s->treasure_count=n;
     log_line(s,"story_treasure_rows floor=%lu count=%u",(unsigned long)s->area->floor,n);
@@ -2676,6 +2679,28 @@ int c3_field_story_bind_heal_balls(C3FieldStory *story,C3Title *const *models,co
     memset(s->heal_models,0,sizeof s->heal_models);
     for(uint32_t i=0;i<count;++i){s->heal_models[i]=models[i];s->heal_bound[i]=balls[i];}
     s->heal_model_count=count;return 1;
+}
+int c3_field_treasure_file(const char *prefix,uint32_t kind,char *out,size_t capacity)
+{
+    if(!prefix||!out||(kind!=1&&kind!=2))return 0;
+    int n=snprintf(out,capacity,"%s_treasure%lu.c3t",prefix,(unsigned long)kind);
+    return n>0&&(size_t)n<capacity;
+}
+int c3_field_treasure_scan(const char *path,uint32_t floor,uint8_t kinds[32])
+{
+    FILE *f=path?fopen(path,"rb"):NULL;unsigned char header[16],row[32];
+    if(!f)return 0;
+    if(fread(header,1,16,f)!=16||memcmp(header,"C3R1",4)||le32_at(header+4)!=1||le32_at(header+8)!=floor||le32_at(header+12)>32){fclose(f);return -1;}
+    unsigned n=le32_at(header+12);
+    for(unsigned i=0;i<n;++i){if(fread(row,1,32,f)!=32){fclose(f);return -1;}kinds[i]=(uint8_t)((row[2]>>5)&7u);}
+    fclose(f);return (int)n;
+}
+int c3_field_story_bind_treasure(C3FieldStory *story,C3Title *const *models,unsigned count,char *error)
+{
+    Impl *s=story?story->impl:NULL;
+    if(!s||count!=s->treasure_count||(count&&!models))return fail(error,"Invalid treasure model binding");
+    for(unsigned i=0;i<count;++i){s->treasure_models[i]=models[i];s->treasure_seconds[i]=0;s->treasure_opening[i]=0;}
+    return 1;
 }
 const C3StoryDoor *c3_field_story_door(const C3FieldStory *story,uint32_t position)
 {
@@ -3212,6 +3237,7 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
                  (unsigned long)s->view.next_floor,(unsigned long)s->view.next_spawn);
     }
     if(s->treasure_active&&!wait_task(s,&s->treasure_task,seconds,&pressed,error))return 0;
+    for(unsigned i=0;i<s->treasure_count;++i)s->treasure_seconds[i]+=seconds;
     for(unsigned i=0;i<s->treasure_count;++i){C3StoryTreasure *r=s->treasure+i;uint32_t v=0;
         if(r->taken_flag){c3_game_state_get_flag(s->game,r->taken_flag,&v);r->taken=v!=0;}
         uint32_t shown=1;if(r->hide_flag)c3_game_state_get_flag(s->game,r->hide_flag,&shown);
@@ -3517,6 +3543,21 @@ int c3_field_story_sample(C3FieldStory *story,char *error)
     }
     /* All parent samples are current before resolving a passenger. Original
      * actor-table order places passengers before the vehicle. */
+    /* Treasure people: placed on their row, shown as the row is (the
+     * visibility the tick last computed). */
+    for(unsigned i=0;i<s->treasure_count;++i){C3Title *model=s->treasure_models[i];
+        const C3StoryTreasure *r=s->treasure+i;if(!model)continue;
+        c3_title_place_yaw(model,r->position,cosf(r->yaw),sinf(r->yaw),1.0f,1);
+        model->retained=1;model->hidden=(uint8_t)!r->visible;
+        uint32_t clip=0;float at=0;
+        if(r->kind==1)for(uint32_t c=0;c<model->clip_count;++c)model->clips[c].loop=0; /* the chest's motions play once */
+        if(r->kind==1&&r->taken){
+            float opening=model->clip_count>1?(float)(model->clips[1].frame_count-1u)/model->fps:0;
+            if(s->treasure_opening[i]&&s->treasure_seconds[i]<opening){clip=1;at=s->treasure_seconds[i];}
+            else{clip=model->clip_count>2?2u:model->clip_count-1u;at=1e6f;} /* held at its last frame */
+        }else if(r->kind!=1){model->clips[0].loop=1;at=s->treasure_seconds[i];}
+        if(!c3_title_animate(model,clip,at))return fail(error,"Original treasure sample failed");
+    }
     /* Poke Balls of the heal: GSmodelSetPosition at their part, scale 1.5. */
     for(uint32_t i=0;i<s->heal_model_count;++i){C3Title *ball=s->heal_models[i];
         c3_title_place_yaw(ball,s->heal.at[i],1.0f,0.0f,1.5f,1);
