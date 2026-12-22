@@ -338,6 +338,9 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
             C3GeneralEvent quiet;
             if (at && cutin) { quiet = *at; quiet.text[0] = 0; at = &quiet; }
             c3_general_ui_draw(pack, b, &ui, at);
+            /* A page drawn for the first time shows at the next poll: the
+             * presses that poll brings predate it (#105). */
+            if (ui.page != drawn_page) c3_press_gate_drawn(&ui.gate);
             drawn_page = ui.page; drawn_cutin = cutin; dirty = 0;
             /* probe: capture the Hyper Mode entry while its message is up */
             if (autoplay && !hyper_shot_at && shown < b->event_count && b->events[shown].hyper) hyper_shot_at = frames + 20u;
