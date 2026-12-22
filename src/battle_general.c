@@ -156,7 +156,7 @@ int c3_battle_pack_info(const C3BattlePack *p,uint32_t id,C3BattleEncounterInfo 
     i.intro_wzx=be32(enc+20);if(!i.intro_wzx)i.intro_wzx=be32(floor+8);
     i.environment_sound=be32(floor+16);i.terrain=floor[0];
     {const uint8_t *k=r+88;i.back_save=k[0];i.use_item=k[4];i.can_run=k[6];i.get_exp=k[8];i.get_money=k[9];
-     i.money_pool=k[10];i.critical=k[14];i.partner_aura=k[15];i.hyper_mode=k[22];}
+     i.money_pool=k[10];i.critical=k[14];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
     for(unsigned k=0;k<i.party_count;++k){const uint8_t *m=r+192+k*TRAINER_MON;
         i.species[k]=be16(m+10);i.levels[k]=m[4];i.shadow_count=(uint8_t)(i.shadow_count+(m[3]!=0));}
     const uint8_t *names=p->bytes+p->names_at+(p->species+p->moves+2u*id)*C3_GB_NAME;
@@ -225,7 +225,9 @@ static int mon_from_trainer(const C3BattlePack *p,C3GeneralMon *m,const uint8_t 
     m->species=be16(r+10);m->level=r[4];m->ball=4; /* trainer records carry no ball: Poke Ball */
     if(!species_row(p,m->species)||!m->level||m->level>100)return 0;
     species_fields(p,m);
-    m->nature=r[2]<25?r[2]:0;m->shadow=r[3];m->friendship=be16(r+8);m->held_item=(uint16_t)be32(r+0x10);
+    m->nature=r[2]<25?r[2]:0;m->shadow=r[3];m->friendship=be16(r+8);
+    /* +0x10 is signed: below 0 pokemonCreate's own, which is no item. */
+    m->held_item=(int32_t)be32(r+0x10)>0?(uint16_t)be32(r+0x10):0u;
     /* fightTrainerPokemonData +0 TokuseiFlag (s8; below 0 pokemonCreate's
      * own choice, not modelled: the first ability), +5 KeyPlayerFlag, +6
      * PartDataId. */
@@ -479,7 +481,9 @@ enum {
     /* The battle terrain's moves (#120). */
     E_NATURE_POWER=173,E_SECRET_POWER=197,
     /* Pursuit's hit on a switching foe (#120). */
-    E_PURSUIT=128
+    E_PURSUIT=128,
+    /* Thief and Covet: a hit that takes the target's held item (#120). */
+    E_THIEF=105
 };
 #define MOVE_PURSUIT 228u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
@@ -577,7 +581,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
-    case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:return 1;
+    case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:return 1;
     default:return 0;
     }
 }
@@ -587,6 +591,7 @@ static unsigned staged(unsigned v,int s)
  * data 0x18 Macho Brace, 0x1A Quick Claw with buff 20). */
 #define ITEM_MACHO_BRACE 181u
 #define ITEM_QUICK_CLAW 183u
+#define ITEM_ENIGMA_BERRY 175u
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
 #define QUICK_CLAW_BUFF 20u
@@ -631,7 +636,7 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_MARVEL_SCALE=0x3F,AB_OVERGROW=0x41,AB_BLAZE=0x42,AB_TORRENT=0x43,AB_SWARM=0x44,AB_PURE_POWER=0x4A,
      AB_SHELL_ARMOR=0x4B,
      AB_SPEED_BOOST=0x03,AB_STURDY=0x05,AB_LIMBER=0x07,AB_STATIC=0x09,AB_INSOMNIA=0x0F,AB_IMMUNITY=0x11,
-     AB_SHIELD_DUST=0x13,AB_OWN_TEMPO=0x14,AB_ROUGH_SKIN=0x18,AB_EFFECT_SPORE=0x1B,AB_SYNCHRONIZE=0x1C,
+     AB_SHIELD_DUST=0x13,AB_STICKY_HOLD=0x3C,AB_OWN_TEMPO=0x14,AB_ROUGH_SKIN=0x18,AB_EFFECT_SPORE=0x1B,AB_SYNCHRONIZE=0x1C,
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
@@ -647,7 +652,7 @@ static const char *ability_name(unsigned ability)
     case AB_VITAL_SPIRIT:return "Vital Spirit";case AB_CLEAR_BODY:return "Clear Body";
     case AB_HYPER_CUTTER:return "Hyper Cutter";case AB_WHITE_SMOKE:return "White Smoke";
     case AB_SUCTION_CUPS:return "Suction Cups";case AB_OBLIVIOUS:return "Oblivious";
-    case AB_INNER_FOCUS:return "Inner Focus";case AB_SOUNDPROOF:return "Soundproof";
+    case AB_INNER_FOCUS:return "Inner Focus";case AB_SOUNDPROOF:return "Soundproof";case AB_STICKY_HOLD:return "Sticky Hold";
     default:return "ability";
     }
 }
@@ -950,6 +955,27 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d)
  * Synchronize, the contact abilities, the user's Synchronize. */
 static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact)
 {return synchronize(b,d,a)&&(!contact||touched(b,a,d))&&synchronize(b,a,d);}
+/* Thief and Covet's side effect (SetMoveEffect case 31, script 0x8037958A):
+ * after the HP and its lines, before the faint, so a Pokemon knocked out is
+ * robbed too. Where the battle kind reserves it (hero_steals), a foe's is a
+ * plain hit. Sticky Hold (0x3C) keeps any item and says so; otherwise a user
+ * holding nothing takes it, but for an Enigma Berry; the rest is silent.
+ * The original equips it at the move's end: nothing reads it before then.
+ * Its Sticky Hold branch jumps past the faint check (0x803798D8); how such a
+ * knock-out is then told is not resolved, so the usual faint line stays. */
+static int steal_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,C3GeneralMon *x,C3GeneralMon *y,uint16_t id)
+{
+    if(b->info.hero_steals&&(a>=2||b->info.cpu_side0))return 1;
+    if(!y->held_item)return 1;
+    if(y->ability==AB_STICKY_HOLD){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,id,mn);
+        return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s ineffective!",who(b,d),ability_name(y->ability),mn);}
+    if(x->held_item||y->held_item==ITEM_ENIGMA_BERRY)return 1;
+    x->held_item=y->held_item;y->held_item=0;
+    if(y->item_name[0])memcpy(x->item_name,y->item_name,sizeof x->item_name);
+    else snprintf(x->item_name,sizeof x->item_name,"ITEM %u",(unsigned)x->held_item);
+    y->item_name[0]=0;
+    return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s stole %s's %s!",who(b,a),who(b,d),x->item_name);
+}
 /* The checks the status moves' scripts make before the accuracy roll
  * (0x80375FF6 sleep, 0x803765E1 poison, 0x80376AB9 bad poison, 0x80376B1D
  * paralysis, 0x80377CA2 Will-O-Wisp, 0x803769CF confusion): 1 goes on, 2
@@ -1887,6 +1913,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's super effective!"))return 0;
         if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's not very effective..."))return 0;
         if(effect==E_ABSORB&&x->hp&&landed)heal(b,a,dealt_total/2u?dealt_total/2u:1u);
+        /* The row's chance is 100: one draw, always met. */
+        if(effect==E_THIEF){if(!roll(b,100,&r)||!steal_item(b,p,a,d,x,y,id))return 0;}
         if(landed&&!y->hp&&!faint_message(b,d))return 0;
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
@@ -3242,6 +3270,9 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         const C3GeneralMon *m=&b->party[0][i];uint8_t *r=party[m->party_slot];unsigned slot=m->party_slot;
         uint32_t before=be32(r+0x5c),gain=m->exp>before?m->exp-before:0;
         put16(r+0x8a,m->hp);
+        /* fightTrainerBackFightPokemonToTemotiPokemon copies the battle
+         * record whole: an item taken with Thief or Covet is kept. */
+        put16(r+0x88,m->held_item);
         for(unsigned j=0;j<4;++j)if(m->own_moves[j])r[0x7a+4*j]=own_pp(m,j);
         /* Persistent condition: a fainted Pokemon keeps none. */
         {unsigned id=m->hp?status_to_record(m->status):0;

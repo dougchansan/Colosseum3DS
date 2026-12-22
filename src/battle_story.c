@@ -46,6 +46,16 @@ int c3_battle_story_prepare_bag(const C3GameState *state, const C3PdaAssets *ass
     if (!c3_game_state_summary(state, &summary)) memset(&summary, 0, sizeof summary);
     battle->bag_count = 0;
     memset(battle->bag, 0, sizeof battle->bag);
+    /* The held items' names, for Thief and Covet's line. */
+    for (unsigned side = 0; side < 2; ++side)
+        for (unsigned i = 0; i < battle->party_count[side] && i < C3_GB_PARTY; ++i) {
+            C3GeneralMon *m = &battle->party[side][i];
+            size_t n = 0; char name[64];
+            const uint8_t *row = assets && m->held_item ? c3_pda_entry(assets, 7, m->held_item, &n) : NULL;
+            m->item_name[0] = 0;
+            if (row && n == 40 && c3_pda_text(assets, rd32(row + 0x10), summary.name, summary.partner, name, sizeof name))
+                snprintf(m->item_name, sizeof m->item_name, "%.15s", name);
+        }
     for (unsigned k = 0; k < 2; ++k)
         for (unsigned slot = 0; slot < c3_inventory_capacity(pockets[k]); ++slot) {
             C3GameItem item;

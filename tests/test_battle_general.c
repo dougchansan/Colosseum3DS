@@ -188,6 +188,20 @@ static void synthetic(void)
     /* Effort: 2 Speed per foe faced, written to +0x98 (Speed is the sixth). */
     CHECK(b.party[0][0].ev_gain[5] + b.party[0][1].ev_gain[5] >= 4 && b.party[0][0].ev_gain[5] <= 4);
     for (unsigned i = 0; i < 2; ++i) CHECK(g16(copy[i] + 0x98 + 10) == b.party[0][i].ev_gain[5]);
+    {   /* The held item goes back with the record (an item taken with Thief
+         * stays); a trainer's Pokemon with item -1 holds none (#120). */
+        static C3GeneralBattle hb; C3BattlePack k = pack; k.bytes = malloc(pack.size); CHECK(k.bytes);
+        memcpy(k.bytes, pack.bytes, pack.size);
+        uint8_t *t = k.bytes + k.entries_at + 192;
+        p32(t + 0x10, 0xffffffffu); p32(t + 80 + 0x10, 205);
+        CHECK(c3_general_battle_begin(&hb, &k, 0, party, 7, error));
+        CHECK(!hb.party[1][0].held_item && hb.party[1][1].held_item == 205);
+        hb = b; hb.party[0][0].held_item = 205; hb.party[0][1].held_item = 0;
+        memcpy(copy, party, sizeof copy); p16(copy[1] + 0x88, 183);
+        CHECK(c3_general_battle_writeback(&hb, &pack, copy, &rw));
+        CHECK(g16(copy[0] + 0x88) == 205 && g16(copy[1] + 0x88) == 0);
+        free(k.bytes);
+    }
     {   /* backSaveDataFlag clear: result only, the party is untouched. */
         C3BattlePack k = pack; k.bytes = malloc(pack.size); CHECK(k.bytes);
         memcpy(k.bytes, pack.bytes, pack.size); k.bytes[k.entries_at + 88] = 0;

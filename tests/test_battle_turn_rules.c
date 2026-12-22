@@ -2762,6 +2762,123 @@ static void check_pursuit(C3GeneralBattle *b)
     }
 
 }
+/* #120, ninth batch: Thief and Covet (effect 105; SetMoveEffect case 31,
+ * script 0x8037958A). The hero's lead uses move 168 on the lone foe. */
+static void t_loot(C3GeneralBattle *b) { b->info.hero_steals = 1; mark(b)->held_item = 205; strcpy(mark(b)->item_name, "MIRACLE SEED"); }
+static void t_loot_unnamed(C3GeneralBattle *b) { t_loot(b); mark(b)->item_name[0] = 0; }
+static void t_loot_last_hp(C3GeneralBattle *b) { t_loot(b); mark(b)->hp = 1; }
+static void t_loot_full(C3GeneralBattle *b) { t_loot(b); lead(b)->held_item = 183; }
+static void t_loot_enigma(C3GeneralBattle *b) { t_loot(b); mark(b)->held_item = 175; }
+static void t_loot_ghost(C3GeneralBattle *b) { t_loot(b); mark(b)->types[1] = 7; }
+static void t_loot_none(C3GeneralBattle *b) { b->info.hero_steals = 1; }
+static void t_loot_dust(C3GeneralBattle *b) { t_loot(b); mark(b)->ability = 0x13; }
+static void t_loot_sticky(C3GeneralBattle *b) { t_loot(b); mark(b)->ability = 0x3C; }
+static void t_loot_sticky_full(C3GeneralBattle *b) { t_loot_full(b); mark(b)->ability = 0x3C; }
+static void t_loot_sticky_none(C3GeneralBattle *b) { t_loot_none(b); mark(b)->ability = 0x3C; }
+static void t_robbed(C3GeneralBattle *b) { b->info.hero_steals = 1; lead(b)->held_item = 205; strcpy(lead(b)->item_name, "MIRACLE SEED"); }
+static void t_robbed_free(C3GeneralBattle *b) { t_robbed(b); b->info.hero_steals = 0; }
+static void t_loot_cpu(C3GeneralBattle *b) { t_loot(b); b->info.cpu_side0 = 1; for (unsigned k = 1; k < 4; ++k) lead(b)->pp[k] = 0; }
+static int text_at(const C3GeneralBattle *b, const char *s)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, s)) return (int)i;
+    return -1;
+}
+static void check_thief(C3GeneralBattle *b)
+{
+    typed_row(168, 105, 40, 17, 0, 100);
+    pack.bytes[128 + 168 * 56 + 5] = 100;
+    {   /* The kind's byte 0x13 reaches the battle. */
+        uint8_t *k = pack.bytes + 128 + MOVES * 56 + SPECIES * 284 + 18 * 44 + 8 * 0x194 + 88 + 0x13;
+        C3BattleEncounterInfo info;
+        CHECK(c3_battle_pack_info(&pack, 0, &info) && !info.hero_steals);
+        *k = 1; CHECK(c3_battle_pack_info(&pack, 0, &info) && info.hero_steals == 1); *k = 0;
+    }
+    {   /* The hit, then the item changes hands with its name; Shield Dust
+         * does not stop it. */
+        static const Prep preps[2] = {t_loot, t_loot_dust};
+        for (unsigned i = 0; i < 2; ++i) {
+            own_turn(b, 3001 + i, 168, 1, preps[i], idle);
+            int hp = event_at(b, C3_GB_EVENT_HP, 2, 0), line = text_at(b, " stole ");
+            CHECK(hp >= 0 && line > hp && !strcmp(b->events[line].text, "HERO stole Foe FOE's MIRACLE SEED!"));
+            CHECK(lead(b)->held_item == 205 && !strcmp(lead(b)->item_name, "MIRACLE SEED"));
+            CHECK(!mark(b)->held_item && !mark(b)->item_name[0] && count_text(b, " stole ", -1) == 1);
+        }
+        own_turn(b, 3003, 168, 1, t_loot_unnamed, idle);
+        CHECK(text_at(b, "HERO stole Foe FOE's ITEM 205!") >= 0);
+    }
+    {   /* A Pokemon knocked out is robbed, before its faint is told. */
+        own_turn(b, 3010, 168, 1, t_loot_last_hp, idle);
+        int line = text_at(b, " stole "), faint = event_at(b, C3_GB_EVENT_FAINT, 2, 0);
+        CHECK(line >= 0 && faint > line && lead(b)->held_item == 205);
+    }
+    {   /* Silent: a user that holds something, an Enigma Berry, no item. */
+        own_turn(b, 3020, 168, 1, t_loot_full, idle);
+        CHECK(lead(b)->held_item == 183 && mark(b)->held_item == 205 && count_text(b, " stole ", -1) == 0 && hp_lost(b, 2) > 0);
+        own_turn(b, 3021, 168, 1, t_loot_enigma, idle);
+        CHECK(!lead(b)->held_item && mark(b)->held_item == 175 && count_text(b, " stole ", -1) == 0);
+        own_turn(b, 3022, 168, 1, t_loot_none, idle);
+        CHECK(!lead(b)->held_item && count_text(b, " stole ", -1) == 0);
+    }
+    {   /* Sticky Hold keeps the item and says so, even when the user could
+         * not take it; with no item there is nothing to say. */
+        static const Prep preps[2] = {t_loot_sticky, t_loot_sticky_full};
+        for (unsigned i = 0; i < 2; ++i) {
+            own_turn(b, 3030 + i, 168, 1, preps[i], idle);
+            CHECK(mark(b)->held_item == 205 && lead(b)->held_item == (i ? 183 : 0) && count_text(b, " stole ", -1) == 0);
+            CHECK(count_text(b, "Foe FOE's Sticky Hold made ", 2) == 1 && count_text(b, " ineffective!", -1) == 1 && hp_lost(b, 2) > 0);
+        }
+        own_turn(b, 3032, 168, 1, t_loot_sticky_none, idle);
+        CHECK(count_text(b, "Sticky Hold", -1) == 0);
+    }
+    {   /* Covet is the same effect, Normal type: a Ghost is not hit and
+         * keeps its item. */
+        typed_row(343, 105, 40, 0, 0, 100);
+        own_turn(b, 3035, 343, 1, t_loot, idle);
+        CHECK(lead(b)->held_item == 205 && !mark(b)->held_item && count_text(b, " stole ", -1) == 1);
+        own_turn(b, 3035, 343, 1, t_loot_ghost, idle);
+        CHECK(!lead(b)->held_item && mark(b)->held_item == 205 && count_text(b, " stole ", -1) == 0 && !lost_by(b, 2, 0));
+        own_turn(b, 3036, 168, 1, t_loot_ghost, idle);
+        CHECK(lead(b)->held_item == 205);
+    }
+    {   /* A miss steals nothing. */
+        unsigned hits = 0;
+        typed_row(168, 105, 40, 17, 0, 50);
+        for (uint32_t k = 0; k < 30; ++k) {
+            own_turn(b, spread(k) + 3040, 168, 1, t_loot, idle);
+            unsigned hit = lost_by(b, 2, 0) > 0; hits += hit;
+            CHECK((lead(b)->held_item == 205) == hit && (mark(b)->held_item == 0) == hit);
+        }
+        CHECK(hits > 3 && hits < 27);
+        typed_row(168, 105, 40, 17, 0, 100);
+    }
+    {   /* Where the kind keeps it for the hero, a foe's is a plain hit, and
+         * so is a CPU partner's side; elsewhere a foe steals too. */
+        unsigned taken = 0, spared = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 3060, 1, 168, t_robbed, idle);
+            spared += lost_by(b, 0, 2) > 0;
+            CHECK(uses_of(b, 2, 168) == 1 && lead(b)->held_item == 205 && !mark(b)->held_item && count_text(b, " stole ", -1) == 0);
+        }
+        CHECK(spared > 0);
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k) + 3060, 1, 168, t_robbed_free, idle);
+            if (!lost_by(b, 0, 2)) continue;
+            ++taken;
+            CHECK(mark(b)->held_item == 205 && !lead(b)->held_item && text_at(b, "Foe FOE stole HERO's MIRACLE SEED!") >= 0);
+        }
+        CHECK(taken > 0);
+        own_turn(b, 3090, 168, 1, t_loot_cpu, idle);
+        CHECK(uses_of(b, 0, 168) == 1 && mark(b)->held_item == 205 && count_text(b, " stole ", -1) == 0);
+    }
+    {   /* One draw more than a plain hit of the same power and type. */
+        own_turn(b, 3100, 168, 1, t_loot, idle);
+        uint64_t with = b->rng.draws;
+        typed_row(168, 0, 40, 17, 0, 100);
+        own_turn(b, 3100, 168, 1, t_loot, idle);
+        CHECK(with == b->rng.draws + 1 && mark(b)->held_item == 205);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -2902,7 +3019,8 @@ int main(void)
     check_uproar(&b);
     check_terrain_moves(&b);
     check_pursuit(&b);
+    check_thief(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief ok");
     return 0;
 }

@@ -66,6 +66,10 @@ typedef struct C3BattleEncounterInfo {
      * nigeru, getExp, getOkane, okanePool, doCriticalAttack and
      * darkpokemonHypermode. */
     uint8_t back_save, use_item, can_run, get_exp, get_money, money_pool, critical, hyper_mode;
+    /* Kind byte 0x13 (floor status 0x2F, fn_8020E2C0): with it set (every
+     * story, colosseum and Mt. Battle kind) only the hero's Pokemon take
+     * an item with Thief or Covet. */
+    uint8_t hero_steals;
     /* doHizukiAiFlag (kind +15, floor status 0x2B): the partner notices an
      * opposing Shadow Pokemon when it first comes out (fn_8022E6F0). */
     uint8_t partner_aura;
@@ -86,6 +90,7 @@ enum { C3_GB_NONE = 0, C3_GB_SLEEP, C3_GB_POISON, C3_GB_BURN, C3_GB_FREEZE,
 typedef struct C3GeneralMon {
     uint16_t species, hp, max_hp, stats[6]; /* HP Atk Def SpA SpD Spe */
     uint16_t moves[4], friendship, held_item, base_exp;
+    char item_name[C3_GB_NAME]; /* the held item's name (c3_battle_story_prepare_bag), empty when unknown */
     uint8_t pp[4], pp_max[4];
     uint8_t level, types[2], growth, status, status_turns, toxic_count;
     uint8_t confusion, flinch, protect, recharge, shadow, participated;
