@@ -3216,8 +3216,11 @@ int c3_field_story_tick(C3FieldStory *story,float seconds,uint16_t pressed,char 
              * overrun already covers ends in this tick: a loop that waits a
              * frame or two per pass still tests the hero once a tick (#94:
              * Lab B1's 2-unit ambush strip, stepped over at ~29 fps when
-             * each wait took its own tick). */
-            if(t->wait==W_SECONDS&&t->credit>0){
+             * each wait took its own tick). Not once a floor change is
+             * pending: the departure below stops every task at the end of
+             * this tick, so the original never runs past that wait (the
+             * Realgam elevator, script 01000007, after native 5F). */
+            if(t->wait==W_SECONDS&&t->credit>0&&!s->pending_floor){
                 t->remaining-=t->credit;t->credit=0;
                 if(t->remaining<=0){t->credit=fminf(-t->remaining,C3_STORY_WAIT_CARRY);if(!resume(s,t,0,error))return 0;continue;}
             }
