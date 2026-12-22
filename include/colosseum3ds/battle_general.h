@@ -141,6 +141,10 @@ typedef struct C3GeneralMon {
      * (Foresight / Odor Sleuth: evasion ignored, Normal and Fighting moves
      * hit a Ghost). */
     uint8_t trapped_by, focus_energy, curled, minimized, identified;
+    /* Mud Sport (joutai 0x38) and Water Sport (0x39), on until the user
+     * leaves the field; charged: Charge's count (0x24), 2 when used, less 1
+     * at each turn's end (#120). */
+    uint8_t mud_sport, water_sport, charged;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's
@@ -149,7 +153,7 @@ typedef struct C3GeneralMon {
      * (Leech Seed: the planter's battle position + 1, which the drain
      * heals), love (Attract: the position + 1 it loves, cleared when that
      * Pokemon leaves), tormented, taunt (turns left, 2), yawn (turns to
-     * sleep, 2), helping (Helping Hand this turn: power x1.5). gender: 0
+     * sleep, 2), helping (Helping Hand this turn: damage x1.5). gender: 0
      * male, 1 female, 2 none (pokemonGetSex). */
     uint16_t last_move, disabled_move, encore_move;
     uint8_t disable_turns, encore_slot, encore_turns, seeded_by, love, tormented, taunt, yawn, helping, gender;

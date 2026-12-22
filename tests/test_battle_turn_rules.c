@@ -2879,6 +2879,146 @@ static void check_thief(C3GeneralBattle *b)
     }
 }
 
+/* #120, tenth batch: Mud Sport (201), Water Sport (210), fn_802149B8, and
+ * Charge (174), WS_JUUDEN. Their halving is in fn_80232110, on the power;
+ * Charge's x2 and Helping Hand's x15/10 are in fightSeqDamageCalc, on the
+ * damage. Move 85 is Electric and 53 Fire (x2 on the foe). */
+static void s_mud(C3GeneralBattle *b) { lead(b)->mud_sport = 1; }
+static void s_water(C3GeneralBattle *b) { lead(b)->water_sport = 1; }
+static void s_mud_ally(C3GeneralBattle *b) { partner(b)->mud_sport = 1; }
+static void s_mud_foe(C3GeneralBattle *b) { mark(b)->mud_sport = 1; }
+static void s_mud_both(C3GeneralBattle *b) { s_mud(b); s_mud_foe(b); }
+static void s_mud_down(C3GeneralBattle *b) { s_mud_ally(b); partner(b)->hp = 0; }
+static void s_blaze(C3GeneralBattle *b) { s_water(b); lead(b)->ability = 0x42; lead(b)->hp = 1; lead(b)->stats[5] = 999; }
+static void s_sun(C3GeneralBattle *b) { b->weather = 1; b->weather_turns = 5; }
+static void s_sun_water(C3GeneralBattle *b) { s_sun(b); s_water(b); }
+static void s_charged(C3GeneralBattle *b) { lead(b)->charged = 2; }
+static void s_charged1(C3GeneralBattle *b) { lead(b)->charged = 1; }
+static void s_charged_mud(C3GeneralBattle *b) { s_charged(b); s_mud(b); }
+static void s_charged_foe(C3GeneralBattle *b) { mark(b)->charged = 2; }
+static void s_all_three(C3GeneralBattle *b) { s_mud(b); s_water(b); s_charged(b); }
+/* The range `move` hits for over 80 seeds; hi is the top roll. */
+static void sport_range(C3GeneralBattle *b, uint16_t move, Prep prep, unsigned *lo, unsigned *hi)
+{
+    *lo = 999; *hi = 0;
+    for (uint32_t k = 0; k < 80; ++k) {
+        own_turn(b, spread(k) + 4000, move, 1, prep, idle);
+        unsigned v = first_damage(b);
+        if (v < *lo) *lo = v;
+        if (v > *hi) *hi = v;
+    }
+}
+static void check_sports(C3GeneralBattle *b)
+{
+    unsigned lo, hi;
+    CHECK(c3_general_effect_modelled(201) && c3_general_effect_modelled(210) && c3_general_effect_modelled(174) && c3_general_effect_modelled(105));
+    typed_row(300, 201, 0, 4, 5, 100);
+    typed_row(346, 210, 0, 11, 5, 100);
+    typed_row(268, 174, 0, 13, 5, 100);
+    typed_row(85, 0, 40, 13, 0, 100);
+    typed_row(53, 0, 40, 10, 0, 100);
+    typed_row(89, 0, 40, 4, 0, 100);
+    {   /* The lines and flags; again on the same user it fails, PP spent. */
+        static const struct { uint16_t move; const char *line; } sports[2] = {
+            {300, "Electricity's power was weakened!"}, {346, "Fire's power was weakened!"}};
+        for (unsigned i = 0; i < 2; ++i) {
+            own_turn(b, 4500 + i, sports[i].move, 1, NULL, idle);
+            CHECK(count_text(b, sports[i].line, 0) == 1 && lead(b)->mud_sport == !i && lead(b)->water_sport == i);
+            unsigned pp = lead(b)->pp[0];
+            vol_again(b, 0);
+            CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "weakened!", -1) == 0 && lead(b)->pp[0] == pp - 1);
+            CHECK(lead(b)->mud_sport == !i && lead(b)->water_sport == i);
+        }
+        /* The other sport, or another Pokemon's, does not stop it. */
+        own_turn(b, 4502, 346, 1, s_mud, idle);
+        CHECK(lead(b)->mud_sport && lead(b)->water_sport && count_text(b, "But it failed!", 0) == 0);
+        own_turn(b, 4503, 300, 1, s_mud_ally, idle);
+        CHECK(lead(b)->mud_sport && count_text(b, "Electricity's power was weakened!", 0) == 1);
+        own_turn(b, 4504, 300, 1, s_mud_foe, idle);
+        CHECK(lead(b)->mud_sport && count_text(b, "But it failed!", 0) == 0);
+    }
+    {   /* Electric 40: 17 + 2 = 19 (16..19); halved 8 + 2 = 10 (8..10),
+         * whichever side the user is on and however many there are; not
+         * once it is down. Only its own type. */
+        static const struct { uint16_t move; Prep prep; unsigned lo, hi; } cases[] = {
+            {85, NULL, 16, 19}, {85, s_mud, 8, 10}, {85, s_mud_ally, 8, 10}, {85, s_mud_foe, 8, 10},
+            {85, s_mud_both, 8, 10}, {85, s_mud_down, 16, 19}, {85, s_water, 16, 19}, {89, s_mud, 16, 19},
+            {53, NULL, 32, 38}, {53, s_water, 17, 20}, {53, s_mud, 32, 38},
+            /* Charge: x2 after the +2, Electric only, the user's only. */
+            {85, s_charged, 32, 38}, {85, s_charged1, 32, 38}, {85, s_charged_mud, 17, 20},
+            {89, s_charged, 16, 19}, {85, s_charged_foe, 16, 19}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            sport_range(b, cases[i].move, cases[i].prep, &lo, &hi);
+            if (lo != cases[i].lo || hi != cases[i].hi) fprintf(stderr, "sport case %u: %u..%u\n", i, lo, hi);
+            CHECK(lo == cases[i].lo && hi == cases[i].hi);
+        }
+    }
+    {   /* Water Sport comes before Blaze: 95 -> 47 -> 70, 30 + 2, x2 = 64
+         * (the other way round 71 gives 66). */
+        typed_row(53, 0, 95, 10, 0, 100);
+        sport_range(b, 53, s_blaze, &lo, &hi);
+        CHECK(hi == 64);
+        typed_row(53, 0, 40, 10, 0, 100);
+    }
+    {   /* Helping Hand multiplies the damage: 55 gives 24 + 2 = 26, 39 (on
+         * the power 82 would give 38). */
+        typed_row(85, 0, 55, 13, 0, 100);
+        sport_range(b, 85, p_helper, &lo, &hi);
+        CHECK(hi == 39);
+        typed_row(85, 0, 40, 13, 0, 100);
+    }
+    {   /* The least damage of 1 before the +2 is for physical moves. */
+        typed_row(85, 0, 1, 13, 0, 100); typed_row(89, 0, 1, 4, 0, 100);
+        sport_range(b, 85, NULL, &lo, &hi); CHECK(lo == 1 && hi == 2);
+        sport_range(b, 89, NULL, &lo, &hi); CHECK(lo == 2 && hi == 3);
+        typed_row(85, 0, 40, 13, 0, 100); typed_row(89, 0, 40, 4, 0, 100);
+    }
+    {   /* Weather Ball is Fire in the sun, so Water Sport halves it:
+         * 100 -> 50, 22 * 1.5 + 2 = 35, x2 = 70. */
+        typed_row(311, 203, 50, 0, 0, 100);
+        sport_range(b, 311, s_sun, &lo, &hi); CHECK(hi == 136);
+        sport_range(b, 311, s_sun_water, &lo, &hi); CHECK(hi == 70);
+    }
+    {   /* Charge: this turn and the next, not used up by attacking; used
+         * again it starts over. */
+        own_turn(b, 4600, 268, 1, NULL, idle);
+        CHECK(count_text(b, "HERO began charging\npower!", 0) == 1 && lead(b)->charged == 1);
+        lead(b)->moves[1] = 85;
+        vol_again(b, 1);
+        CHECK(first_damage(b) >= 32 && !lead(b)->charged);
+        vol_again(b, 1);
+        CHECK(first_damage(b) >= 16 && first_damage(b) <= 19);
+        own_turn(b, 4601, 268, 1, s_charged1, idle);
+        CHECK(count_text(b, "But it failed!", 0) == 0 && lead(b)->charged == 1);
+        own_turn(b, 4602, 85, 1, s_charged, idle);
+        CHECK(lead(b)->charged == 1);
+    }
+    {   /* Haze leaves all three; leaving the field ends them. */
+        typed_row(114, 25, 0, 15, 7, 100);
+        own_turn(b, 4610, 114, 1, s_all_three, idle);
+        CHECK(lead(b)->mud_sport && lead(b)->water_sport && lead(b)->charged == 1);
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 4611, sp, 3); foes_use(b, 1); s_all_three(b);
+        unsigned was = b->active[0][0];
+        C3GeneralCommand c[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && b->active[0][0] == 2);
+        CHECK(!b->party[0][was].mud_sport && !b->party[0][was].water_sport && !b->party[0][was].charged);
+    }
+    {   /* No random draw of their own: as many as a move that only fails. */
+        own_turn(b, 4620, 300, 1, NULL, idle);
+        uint64_t used = b->rng.draws;
+        own_turn(b, 4620, 300, 1, s_mud, idle);
+        CHECK(used == b->rng.draws);
+        /* The link hash sees each of them. */
+        uint32_t h = c3_general_battle_hash(b);
+        C3GeneralMon *m = lead(b);
+        m->mud_sport ^= 1; CHECK(c3_general_battle_hash(b) != h); m->mud_sport ^= 1;
+        m->water_sport ^= 1; CHECK(c3_general_battle_hash(b) != h); m->water_sport ^= 1;
+        m->charged ^= 1; CHECK(c3_general_battle_hash(b) != h); m->charged ^= 1;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -3020,7 +3160,8 @@ int main(void)
     check_terrain_moves(&b);
     check_pursuit(&b);
     check_thief(&b);
+    check_sports(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports ok");
     return 0;
 }

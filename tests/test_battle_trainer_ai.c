@@ -1,4 +1,4 @@
-#define C3_FIXTURE_MOVES 229 /* Pursuit (228) */
+#define C3_FIXTURE_MOVES 347 /* Water Sport (346) */
 #include "colosseum3ds/battle_general.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +14,7 @@
 static char error[256];
 #include "battle_pack_fixture.h"
 
-enum { AI_ROWS = 2, CODES = 0x4D };
+enum { AI_ROWS = 2, CODES = 0x1D4 };
 
 /* ai_id: the opponent's AI row; singles: one Pokemon a side; switch_pct: row 1's +7. */
 static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, size_t *size)
@@ -36,7 +36,7 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
     p32(s, CODES); s += 4;
     static const struct { unsigned code; int value; } codes[] = {
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
-        {0x21, 50}, {0x23, -60}};
+        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -226,6 +226,63 @@ int main(void)
                 f->stats[5] = 999;
                 C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
                 CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                CHECK(foe_move(&b) == cases[i].want);
+            }
+        }
+    }
+    {   /* #120: the sports score +20 (0x3E), -200 (0x3D) once the user has
+         * the same one, which row +0x15 and +5 let it see; Charge +10 with
+         * another Electric move, -50 when charged. Moves 6 and 7 only
+         * Splash (0), 7 of the Electric type. want: picks of the first
+         * move, 2 always, 1 as often as not, 0 never. */
+        static const struct { uint16_t move, other; uint8_t value, hit, see, on, want; } cases[] = {
+            {300, 6, 1, 1, 1, 0, 2}, {346, 6, 1, 1, 1, 0, 2}, {300, 6, 1, 1, 1, 1, 0}, {346, 6, 1, 1, 1, 1, 0},
+            {300, 6, 1, 0, 1, 1, 2}, {300, 6, 1, 1, 0, 1, 2}, {300, 6, 0, 1, 1, 0, 1},
+            {268, 7, 1, 1, 1, 0, 2}, {268, 6, 1, 1, 1, 0, 1}, {268, 7, 1, 1, 1, 1, 0}, {268, 7, 1, 1, 0, 1, 2}, {268, 7, 0, 1, 1, 0, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see;
+            static const struct { uint16_t id, effect; uint8_t type; } rows[] = {{300, 201, 4}, {346, 210, 11}, {268, 174, 13}, {6, 85, 0}, {7, 85, 13}};
+            for (unsigned k = 0; k < 5; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = 5; m[4] = 100; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = cases[i].other; f->pp[1] = 10;
+                f->stats[5] = 999;
+                if (cases[i].on) { f->mud_sport = cases[i].move == 300; f->water_sport = cases[i].move == 346; f->charged = cases[i].move == 268 ? 2 : 0; }
+                C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+                CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                picks += foe_move(&b) == cases[i].move;
+            }
+            if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "sport score case %u: %u\n", i, picks);
+            CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+    }
+    {   /* The estimates count them: move 4 against a Ground 40 (move 5). */
+        static const struct { uint8_t type, power, mud, water, charged; uint16_t want; } cases[] = {
+            {13, 60, 0, 0, 0, 4}, {13, 60, 1, 0, 0, 5}, {13, 60, 0, 1, 0, 4}, {10, 20, 0, 0, 0, 4}, {10, 20, 0, 1, 0, 5},
+            {13, 30, 0, 0, 0, 5}, {13, 30, 0, 0, 2, 4}, {4, 30, 0, 0, 2, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *m4 = pack.bytes + 128 + 4 * 56, *m5 = pack.bytes + 128 + 5 * 56;
+            memset(m4, 0, 56); memset(m5, 0, 56);
+            m4[1] = 10; m4[2] = cases[i].type; m4[4] = 100; p16(m4 + 22, cases[i].power);
+            m5[1] = 10; m5[2] = 4; m5[4] = 100; p16(m5 + 22, 40);
+            for (uint32_t seed = 0; seed < 10; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                b.party[0][0].hp = b.party[0][0].max_hp = b.party[0][0].stats[0] = 999;
+                b.party[0][0].mud_sport = cases[i].mud; b.party[0][0].water_sport = cases[i].water;
+                C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 4; f->pp[0] = 10; f->moves[1] = 5; f->pp[1] = 10;
+                f->charged = cases[i].charged; f->stats[5] = 999; f->stats[1] = f->stats[3] = 500; /* the +2 counts for little */
+                C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+                CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                if (foe_move(&b) != cases[i].want) fprintf(stderr, "sport estimate case %u\n", i);
                 CHECK(foe_move(&b) == cases[i].want);
             }
         }

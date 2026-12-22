@@ -483,7 +483,9 @@ enum {
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
-    E_THIEF=105
+    E_THIEF=105,
+    /* Electric and Fire power halved, Electric damage doubled (#120). */
+    E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174
 };
 #define MOVE_PURSUIT 228u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
@@ -581,7 +583,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_ENDEAVOR:case E_ERUPTION:case E_LOW_KICK:
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
-    case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:return 1;
+    case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
+    case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:return 1;
     default:return 0;
     }
 }
@@ -860,6 +863,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
     C3GeneralMon *m=at(b,pos);
     if(m){memset(m->stages,0,sizeof m->stages);m->confusion=0;m->charge=0;m->vanish=0;m->flash_fire=0;
         m->trapped_by=0;m->focus_energy=0;m->curled=0;m->minimized=0;m->identified=0;
+        m->mud_sport=0;m->water_sport=0;m->charged=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
@@ -1076,6 +1080,15 @@ static unsigned low_kick_power(const C3BattlePack *p,const C3GeneralMon *y)
     const uint8_t *s=species_row(p,y->species);unsigned w=s?be16(s+12):0;
     return w<100?20u:w<250?40u:w<500?60u:w<1000?80u:w<2000?100u:120u;
 }
+/* fn_80232110's power / 2 (fightFloorCheckFightOutPokemonPtrAryJoutaiDataId):
+ * Electric while any Pokemon up on either side has used Mud Sport, Fire
+ * with Water Sport; two users count once. */
+static unsigned sport_power(C3GeneralBattle *b,unsigned type,unsigned power)
+{
+    for(unsigned q=0;q<4;++q){const C3GeneralMon *m=at(b,q);
+        if(m&&m->hp&&((type==13&&m->mud_sport)||(type==10&&m->water_sport)))return power/2u;}
+    return power;
+}
 /* The type a move hits with (Weather Ball changes with the weather). */
 static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
 {
@@ -1091,8 +1104,6 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
      * hail (fn_80234A0C's type table) and double power in any weather. */
     unsigned type=mv[2];
     if(id==MOVE_WEATHER_BALL&&w){static const uint8_t ball[5]={0,10,11,5,15};type=ball[w];power*=2u;}
-    /* Helping Hand (fight_seq.c, status on the attacker): power x15/10. */
-    if(x->helping)power=power*15u/10u;
     unsigned special=type>=10;
     /* fn_802274F0 skips STAB, Levitate, type effectiveness and Wonder Guard
      * for Struggle and Shadow Rush: neutral, no effectiveness message. */
@@ -1125,6 +1136,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(special&&((x->ability==AB_PLUS&&ability_out(b,AB_MINUS))||(x->ability==AB_MINUS&&ability_out(b,AB_PLUS))))sa=sa*150u/100u;
     if(!special&&x->ability==AB_GUTS&&x->status)sa=sa*150u/100u;
     if(!special&&y->ability==AB_MARVEL_SCALE&&y->status)sd=sd*150u/100u;
+    power=sport_power(b,type,power);
     {static const uint8_t pinch[][2]={{AB_OVERGROW,12},{AB_BLAZE,10},{AB_TORRENT,11},{AB_SWARM,6}};
      for(unsigned k=0;k<4;++k)if(x->ability==pinch[k][0]&&type==pinch[k][1]&&x->max_hp/3u>=x->hp)power=power*150u/100u;}
     if(!special&&be16(mv+26)==E_EXPLOSION)sd>>=1;
@@ -1134,7 +1146,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
      * then burn /2 (physical, not with Guts), the screen (/3*2 with two
      * Pokemon on the defender's side in a double battle, else /2; not on a
      * critical hit), the both-foes halving (range 4, two defenders), at
-     * least 1, +2. */
+     * least 1 (physical only), +2. */
     uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
     if(!special&&x->status==C3_GB_BURN&&x->ability!=AB_GUTS)v/=2u;
     unsigned side=d/2,defenders=0;
@@ -1151,7 +1163,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(w==W_SUN){if(type==10)v=v*15u/10u;else if(type==11)v/=2u;}
     /* Flash Fire's boost (status 0x3A on the attacker): Fire x1.5. */
     if(x->flash_fire&&type==10)v=v*15u/10u;
-    if(!v)v=1;
+    if(!v&&!special)v=1;
     v+=2u;
     if(*critical)v*=2u;
     /* The script's damage multiplier (fightWaza 0x2C, floor 0x39 = 2), with
@@ -1160,6 +1172,10 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
      * Astonish, Needle Arm, Extrasensory on one that used Minimize (0x23);
      * Pursuit on a Pokemon switching out. */
     {unsigned eff=be16(mv+26);if(doubled_on(y->vanish,id,eff)||(eff==E_STOMP&&y->minimized)||b->pursuing)v*=2u;}
+    /* fightSeqDamageCalc then doubles a charged user's Electric damage
+     * (0x24) and gives Helping Hand's x15/10. */
+    if(x->charged&&type==13)v*=2u;
+    if(x->helping)v=v*15u/10u;
     if(!typeless&&(type==x->types[0]||type==x->types[1]))v=v*3u/2u;
     v=v**num/ *den;
     if(!roll(b,16,&r))return 0;
@@ -1570,7 +1586,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         return ok;
     }
     /* Helping Hand (0x75DC, priority +5, no Protect, no accuracy): the
-     * partner's next move this turn has x1.5 power; no partner on the
+     * partner's next move this turn does x1.5 damage; no partner on the
      * field, or either already helped, fails (#120). */
     if(effect==E_HELPING_HAND){unsigned q=a^1u;C3GeneralMon *y=b->active_count>1?at(b,q):NULL;
         if(!y||!y->hp||x->helping||y->helping)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
@@ -1591,6 +1607,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_FOCUS_ENERGY:
             if(x->focus_energy)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->focus_energy=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is getting pumped!",who(b,a));
+        /* Mud Sport and Water Sport (fn_802149B8, 0x75F1 / 0x75F2): fail
+         * only when this Pokemon already has the same one. Charge
+         * (WS_JUUDEN, 0x75D6) never fails: used again, it starts over. */
+        case E_MUD_SPORT:case E_WATER_SPORT:{uint8_t *f=effect==E_MUD_SPORT?&x->mud_sport:&x->water_sport;
+            if(*f)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            *f=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's power was weakened!",effect==E_MUD_SPORT?"Electricity":"Fire");}
+        case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Defense Curl (WS_MARUKUNARU, 0x1A) and Minimize (WS_CHIISAKUNARU,
          * 0x23): the flag stays set even when the stage won't go higher. */
         case E_DEFENSE_CURL:x->curled=1;return change_stage(b,a,1,1);
@@ -2095,7 +2118,8 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  *     a target and a move (fn_8023A308): a random target (AI +0x11) or the
  *     scored one, a random move (AI +0x12) or fn_8023A740's scores.
  * fn_8023A740: each usable move's score is its value function's (AI +0x13;
- * the per-move fightTrainerAiWazaValue* functions are not ported: 0), then
+ * of the per-move fightTrainerAiWazaValue* functions only the sports' and
+ * Charge's are ported: else 0), then
  * the AI value codes (pack: s32 per code, added with the +-200 clamp of
  * fn_80239984): 0x3C the move can hit (the per-move hit functions and the
  * ability immunities aiWazaHitCheck reads are not modelled: always), 0x3F
@@ -2169,6 +2193,7 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     if(effect==E_STOMP&&y->minimized)power*=2u;
     if(effect==E_ROLLOUT&&x->curled)power*=2u;   /* Damage117: Defense Curl only, not the count */
     if(doubled_on(y->vanish,id,effect))power*=2u;
+    power=sport_power(b,type,power);
     if(effect==E_DRAGON_RAGE)return 40;
     if(effect==E_SONICBOOM)return 20;
     if(effect==E_LEVEL_DAMAGE)return x->level;
@@ -2183,8 +2208,9 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     int doubles=b->active_count==2;
     if(b->screens[side][special]&&a/2!=d/2)v=doubles&&defenders>=2?v/3u*2u:v/2u;
     if(doubles&&mv[3]==4&&defenders>=2)v/=2u;
-    if(!v)v=1;
+    if(!v&&!special)v=1;
     v+=2u;
+    if(x->charged&&type==13)v*=2u;
     if(type==x->types[0]||type==x->types[1])v=v*3u/2u;
     /* fightTrainerAiWazaDamage128: Pursuit always counts double. */
     return effect==E_PURSUIT?v*num/den*2u:v*num/den;
@@ -2213,7 +2239,19 @@ static void ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai
     for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
         int32_t sc=0;int damaging=mv&&be16(mv+22);
         unsigned type=mv?ai_move_type(ai,id,mv):9;
-        sc=ai_add(sc,ai_code(p,0x3C));
+        /* The sports: Hit201 / Hit210 give 0 when the user has the same one
+         * (AI +0x15, and +5 to see it), else ValueToriaezutukae's 0x3E.
+         * Charge (ValueJyuuden): 0x1D2 with another Electric move to use,
+         * 0x1D3 when already charged. */
+        unsigned eff=mv?be16(mv+26):0u,can=0x3C;
+        if(eff==E_MUD_SPORT||eff==E_WATER_SPORT)
+            can=ai[0x15]==1&&ai[5]==1&&(eff==E_MUD_SPORT?x->mud_sport:x->water_sport)?0x3Du:ai[0x13]==1?0x3Eu:0x3Cu;
+        if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
+            for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
+                spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
+            if(spark)sc=ai_add(sc,ai_code(p,0x1D2));
+            if(ai[5]==1&&x->charged)sc=ai_add(sc,ai_code(p,0x1D3));}
+        sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y&&ai[0xB]==1){unsigned code=ai_effect_code(p,type,y);
             if(code==0x42)sc=ai_add(sc,ai_code(p,0x3F));
             if(code==0x43)sc=ai_add(sc,ai_code(p,0x40));}
@@ -2917,6 +2955,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(m->moves[m->encore_slot&3u]!=m->encore_move){m->encore_turns=0;m->encore_move=0;}
             else if(!--m->encore_turns||!m->pp[m->encore_slot&3u]){m->encore_turns=0;m->encore_move=0;
                 if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's ENCORE ended!",who(b,pos)))return 0;}}
+        if(m->charged)--m->charged;   /* Charge (80211A00 7449), quietly */
         if(m->taunt)--m->taunt;
         /* Yawn's second end of turn: sleep for 2..5 turns (0x754D) unless
          * statused or Insomnia / Vital Spirit; Safeguard is not asked again. */
@@ -3176,7 +3215,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         n=64;MIX(n);
         put16(buf,m->bound_move);buf[2]=m->bound_by;buf[3]=m->bound_turns;buf[4]=m->bound_count;buf[5]=m->fresh;
         buf[6]=m->rampage;buf[7]=m->rampage_turns;buf[8]=m->rampage_count;buf[9]=m->rollout;buf[10]=m->lock_target;buf[11]=m->fury;buf[12]=m->uproar;buf[13]=m->uproar_count;buf[14]=m->uproar_stop;
-        n=15;MIX(n);
+        buf[15]=m->mud_sport;buf[16]=m->water_sport;buf[17]=m->charged;
+        n=18;MIX(n);
     }
 #undef MIX
     return h;
