@@ -495,7 +495,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,E_CONVERSION2=93,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -617,7 +617,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:return 1;
     default:return 0;
     }
 }
@@ -1095,6 +1095,26 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d)
  * Synchronize, the contact abilities, the user's Synchronize. */
 static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact)
 {return synchronize(b,d,a)&&(!contact||touched(b,a,d))&&synchronize(b,a,d);}
+/* tryfaintmon (fn_80224158) after a's hit on d. Grudge (script 0x80379167,
+ * 0x75EC): the move the attacker chose, not the one it called, loses all its
+ * PP; not found, the slot in use does. A lock on it goes on. Destiny Bond
+ * (0x80378D54): the attacker loses all its HP, 0x75BC, its faint, then the
+ * target's; what the other targets' damage reads of it is kept until the
+ * move is over. 2: it took the attacker with it; 0: the log is full. */
+static int knock_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t chosen,unsigned slot,int bound,int grudged)
+{
+    C3GeneralMon *x=at(b,a),*y=at(b,d);
+    if(y->hp)return 1;
+    if(grudged&&x->hp){int k=slot_of(x,chosen);char gn[C3_GB_NAME];if(k<0)k=(int)(slot&3u);
+        x->pp[k]=0;
+        c3_battle_pack_move_name(p,x->moves[k],gn);
+        if(!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\nlost all its PP due to the GRUDGE!",who(b,a),gn))return 0;}
+    if(bound&&x->hp){C3GeneralMon was=*x;
+        if(!hurt_as(b,a,x->hp,0,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
+           !faint_message(b,a)||!faint_message(b,d))return 0;
+        *x=was;x->hp=0;return 2;}
+    return faint_message(b,d);
+}
 /* moveend case 0 (fight_range_8021FAD4.c:141): a foe's hit that took HP from
  * a Pokemon in a Rage raises its Attack a stage (0x75B4), silent at +6. */
 static int rage_builds(C3GeneralBattle *b,unsigned a,unsigned d)
@@ -1320,6 +1340,31 @@ static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
     static const uint8_t ball[5]={0,10,11,5,15};unsigned w=weather_now(b,1);
     return id==MOVE_WEATHER_BALL&&w?ball[w]:mv[2];
 }
+/* WS_CRITICAL_CHECK's stages over the table at 0x80478D58: +1 for a
+ * high-critical move, +2 with Focus Energy (#120), at most 4.
+ * doCriticalAttackFlag: colosseum and Mt. Battle kinds have none. Battle
+ * Armor (4) and Shell Armor (0x4B) on the defender skip the roll (no draw)
+ * and the hit is never critical. */
+static int critical_roll(C3GeneralBattle *b,const C3GeneralMon *x,const C3GeneralMon *y,uint16_t id,const uint8_t *mv,int *critical)
+{
+    static const uint8_t table[5]={16,8,4,3,2};
+    unsigned r,stage=(be16(mv+26)==E_HIGH_CRITICAL?1u:0u)+(x->focus_energy?2u:0u);
+    *critical=0;
+    if((!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)return 1;
+    if(!roll(b,table[stage>4?4:stage],&r))return 0;
+    *critical=r==0;
+    if(!*critical&&x->hyper&&id==SHADOW_RUSH){if(!roll(b,100,&r))return 0;*critical=r<90;}
+    return 1;
+}
+/* Beat Up's strike by m (fn_80216A58, and fn_80216CF8 in the AI's estimate): the
+ * two species' base Attack and Defense, m's level and the row's power. No
+ * type, stage, ability, item or screen is asked. */
+static uint32_t beat_up_damage(const C3BattlePack *p,const C3GeneralMon *m,const C3GeneralMon *y,unsigned power)
+{
+    const uint8_t *ms=species_row(p,m->species),*ys=species_row(p,y->species);
+    unsigned def=ys?be16(ys+0x88):0;
+    return (ms?be16(ms+0x86):0u)*power*(2u*m->level/5u+2u)/(def?def:1u)/50u+2u;
+}
 /* stock: 0, or for Spit Up (fn_8021C308) the Stockpile count its damage is
  * multiplied by; its script has neither a critical hit nor the random factor.
  * critical: NULL for a hit whose script never asks for one (a crash). num:
@@ -1341,15 +1386,8 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     int typeless=id==STRUGGLE||id==SHADOW_RUSH;
     if(num&&typeless)*num=*den=1;
     else if(num&&!effectiveness(p,type,y,num,den)){*out=0;return 1;}
-    /* WS_CRITICAL_CHECK's stages over the table at 0x80478D58: +1 for a high-critical move, +2 with Focus Energy (#120), at most 4. */
-    static const uint8_t crit_table[5]={16,8,4,3,2};
-    unsigned crit_stage=(be16(mv+26)==E_HIGH_CRITICAL?1u:0u)+(x->focus_energy?2u:0u),crit_rate=crit_table[crit_stage>4?4:crit_stage];
-    /* doCriticalAttackFlag: colosseum and Mt. Battle kinds have none.
-     * WS_CRITICAL_CHECK: Battle Armor (4) and Shell Armor (0x4B) on the
-     * defender skip the roll (no draw) and the hit is never critical. */
-    if(stock||!asked||(!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)*critical=0;
-    else{if(!roll(b,crit_rate,&r))return 0;*critical=r==0;
-        if(!*critical&&x->hyper&&id==SHADOW_RUSH){if(!roll(b,100,&r))return 0;*critical=r<90;}}
+    if(stock||!asked)*critical=0;
+    else if(!critical_roll(b,x,y,id,mv,critical))return 0;
     int as=x->stages[special?2:0],ds=y->stages[special?3:1];
     if(*critical){if(as<0)as=0;if(ds>0)ds=0;}
     /* fn_80232110's ability terms on the raw stats (before the stages) and
@@ -2425,6 +2463,32 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Rage's state is set once the hit check passes, a Ghost's too. */
         if(effect==E_RAGE)x->rage=1;
         {int ab=absorbs(b,p,d,id,mv,power);if(ab<0)return 0;if(ab)continue;}
+        /* Beat Up (script 0x80377943): after the one accuracy roll, a strike
+         * by each of the user's own trainer's Pokemon in party order that is
+         * up and has no status, the user too, until the target is down. Each
+         * has a critical roll and a draw % 16, its line (0x75D4, the name
+         * alone) before the bar, and the end of a move's exchange. No one to
+         * strike: 0x7647. Helping Hand on the user counts for them all. */
+        if(effect==E_BEAT_UP){unsigned strikes=0,side=a/2u;
+            int bound=y->bond&&side!=d/2u,grudged=y->grudge&&side!=d/2u;
+            for(unsigned i=0;i<b->party_count[side]&&i<C3_GB_PARTY&&y->hp;++i){
+                const C3GeneralMon *m=&b->party[side][i];int critical,down;unsigned before=y->hp;
+                if(!m->hp||m->status||(b->owner_split&&b->owner[side][i]!=a%2u))continue;
+                uint32_t v=beat_up_damage(p,m,y,power);
+                if(x->helping)v=v*15u/10u;
+                if(!critical_roll(b,x,y,id,mv,&critical)||!roll(b,16,&r))return 0;
+                if(critical)v*=2u;
+                v=v*(100u-r)/100u;if(!v)v=1;
+                ++strikes;bide_store(y,v,a);
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack!",m->name)||!hurt_as(b,d,v,1,0))return 0;
+                if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
+                y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
+                if(!(down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged)))return 0;
+                if(down==2){taken=1;break;}
+                if(!rage_builds(b,a,d)||!after_hit(b,a,d,0))return 0;
+                move_landed(b,p,a,d,chosen,id,mv[2]);}
+            if(!strikes&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
+            continue;}
         if(!power){
             if(is_stat&&!self){int kept=!at_floor(b,d,effect_stage[s]);
                 if(!lower_stage(b,d,effect_stage[s],delta,1))return 0;
@@ -2717,22 +2781,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             unsigned rv=dealt_total/(effect==E_RECOIL?4u:3u);
             if(id==SHADOW_RUSH){if(!roll(b,3,&r))return 0;rv=x->max_hp/16u+r;rv=rv?rv-1u:0;}
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is hit with recoil!",who(b,a))||!hurt(b,a,rv?rv:1,0))return 0;}
-        /* Grudge (fn_80224158, 0x80379167, 0x75EC): the move the attacker
-         * chose, not the one it called, loses all its PP; not found, the
-         * slot in use does. A lock on it goes on. */
-        if(landed&&!y->hp&&grudged&&x->hp){int k=slot_of(x,chosen);char gn[C3_GB_NAME];if(k<0)k=c.slot&3;
-            x->pp[k]=0;
-            c3_battle_pack_move_name(p,x->moves[k],gn);
-            if(!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\nlost all its PP due to the GRUDGE!",who(b,a),gn))return 0;}
-        /* Destiny Bond (tryfaintmon, script 0x80378D54): the attacker loses
-         * all its HP, 0x75BC, its faint, then the target's. What the other
-         * targets' damage reads of it is kept until the move is over. */
-        if(landed&&!y->hp&&bound&&x->hp){C3GeneralMon was=*x;
-            if(!hurt_as(b,a,x->hp,0,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
-               !faint_message(b,a)||!faint_message(b,d))return 0;
-            *x=was;x->hp=0;taken=1;met=NO_MON;contact=0;struck=0;
-            continue;}
-        if(landed&&!y->hp&&!faint_message(b,d))return 0;
+        if(landed){int down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged);if(!down)return 0;
+            if(down==2){taken=1;met=NO_MON;contact=0;struck=0;continue;}}
         if(landed)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
@@ -3033,6 +3083,11 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
 static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see)
 {
     const uint8_t *mv=move_row(p,id);unsigned eff=mv?be16(mv+26):0u;
+    /* Damage154: every living Pokemon of the side, those with a status too. */
+    if(eff==E_BEAT_UP){uint32_t v=0;const C3GeneralMon *y=at(b,d);
+        for(unsigned i=0;y&&i<b->party_count[a/2u]&&i<C3_GB_PARTY;++i){const C3GeneralMon *m=&b->party[a/2u][i];
+            if(m->hp)v+=beat_up_damage(p,m,y,be16(mv+22));}
+        return v;}
     if(eff==E_TRIPLE_KICK)return ai_damage_at(b,p,a,d,id,see,10)+ai_damage_at(b,p,a,d,id,see,20)+ai_damage_at(b,p,a,d,id,see,30);
     return ai_damage_at(b,p,a,d,id,see,0)*(eff==E_MULTI_HIT?3u:eff==E_DOUBLE_HIT||eff==E_TWINEEDLE?2u:1u);
 }

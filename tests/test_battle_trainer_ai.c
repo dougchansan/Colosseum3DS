@@ -877,6 +877,34 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Beat Up counts as every living member of the side, 3 each here
+         * (40 x 10 x 22 / 100 / 50 + 2), against an attack worth 5 or 7. */
+        static const struct { uint8_t attack, how, want; } cases[] = {{18, 0, 2}, {29, 0, 0}, {18, 1, 0}, {18, 2, 2}, {18, 4, 2}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            static const uint16_t codes[] = {0x3E, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == 0x44 ? 20 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40; row1[0x13] = row1[0x15] = row1[5] = row1[0xC] = row1[0xB] = row1[0xE] = 1; row1[0x19] = 0;
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + (k ? 33 : 251) * 56; memset(m, 0, 56); m[1] = 10; m[2] = k ? 9 : 17; m[4] = 100; p16(m + 22, k ? 40 : 10); p16(m + 26, k ? 0 : 154); memcpy(m + 52, pack.bytes + 128 + 1 * 56 + 52, 3);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *o = &b.party[1][b.active[1][0] ^ 1]; C3GeneralCommand k;
+                CHECK(b.party_count[1] == 2);
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 251; f->pp[0] = 10; f->moves[1] = 33; f->pp[1] = 10; f->ability = 0; f->level = o->level = 50; f->types[0] = f->types[1] = 3;
+                f->stats[1] = f->stats[3] = cases[i].attack; for (unsigned q = 0; q < 2; ++q) { C3GeneralMon *y = &b.party[0][q]; y->hp = y->max_hp = 999; y->stats[2] = y->stats[4] = 100; y->types[0] = y->types[1] = 3; y->ability = 0; }
+                if (cases[i].how == 1) o->hp = 0;
+                if (cases[i].how == 2) o->status = C3_GB_POISON;
+                if (cases[i].how == 4) f->status = C3_GB_POISON;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 101 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
     {   /* Conversion 2: Role Play's draw, and never refused, whatever landed. */
         static const struct { uint8_t value, hit; uint16_t only, landed, want; } cases[] = {{1, 1, 0x1CB, 0, 3}, {1, 1, 0x1CB, 1, 3}, {0, 1, 0x1CB, 0, 1}, {1, 1, 0, 0, 1}, {1, 1, 0x3D, 0, 1}, {1, 1, 0x3D, 0xFFFFu, 1}};
         static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42, 0x1CB};

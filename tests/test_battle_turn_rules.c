@@ -6138,8 +6138,126 @@ static void check_conversion_2(C3GeneralBattle *b)
     memcpy(chart, was, sizeof was);
 }
 
+/* The strikes of a turn: "X's attack!" lines, the HP bars after them. */
+static unsigned bu_strikes(const C3GeneralBattle *b, unsigned hurt[6], char who[7])
+{
+    unsigned n = 0; who[0] = 0;
+    for (uint32_t i = 0; i + 1 < b->event_count; ++i) {
+        const char *s = strstr(b->events[i].text, "'s attack!");
+        if (!s || strstr(b->events[i].text, "took")) continue;
+        CHECK(n < 6 && b->events[i + 1].kind == C3_GB_EVENT_HP); hurt[n] = b->events[i + 1].damage; who[n++] = b->events[i].text[0]; who[n] = 0;
+    }
+    return n;
+}
+static void bu_party(C3GeneralBattle *b)
+{
+    /* A: HERO 50; B: FOE 100; C: HERO 20; D: FOE 50 (base Attack 100 and 40). */
+    static const uint8_t species[4] = {1, 2, 1, 2}, level[4] = {50, 100, 20, 50};
+    for (unsigned i = 0; i < 4; ++i) { C3GeneralMon *m = &b->party[0][i]; m->species = species[i]; m->level = level[i]; m->party_slot = (uint8_t)i; snprintf(m->name, sizeof m->name, "%c", 'A' + (int)i); }
+    b->party[1][b->active[1][1]].hp = 0;
+}
+static Prep bu_more;
+static void bu_turn(C3GeneralBattle *b, uint32_t seed, uint16_t move, uint16_t foe, Prep prep)
+{
+    const unsigned sp[4] = {90, 1, 2, 3}; bu_more = prep;
+    setup(b, seed, sp, 4); lead(b)->moves[0] = move; foes_use(b, foe); bu_party(b); if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static void bu_sick(C3GeneralBattle *b) { lead(b)->status = C3_GB_POISON; b->party[0][2].status = C3_GB_SLEEP; }
+static void bu_down(C3GeneralBattle *b) { b->party[0][1].hp = 0; }
+static void bu_none(C3GeneralBattle *b) { for (unsigned i = 0; i < 4; ++i) b->party[0][i].status = C3_GB_POISON; }
+static void bu_order(C3GeneralBattle *b) { for (unsigned i = 0; i < 4; ++i) b->party[0][i].party_slot = 0; }   /* as a CPU side's or a link party's */
+static void bu_wall(C3GeneralBattle *b)
+{
+    C3GeneralMon *m = mark(b), *l = lead(b); m->stats[2] = m->stats[4] = 999; m->stages[1] = m->stages[3] = 6; m->types[0] = m->types[1] = 8; m->ability = 0x19; b->screens[1][0] = b->screens[1][1] = 5;
+    l->stats[1] = l->stats[3] = 1; l->stages[0] = l->stages[2] = -6; l->types[0] = 17; l->ability = 0x25;
+}
+static void bu_help(C3GeneralBattle *b) { C3GeneralMon *m = &b->party[0][b->active[0][1]]; m->moves[1] = 270; m->pp[1] = 10; }
+static void bu_split(C3GeneralBattle *b) { b->owner_split = 1; b->owner[0][0] = b->owner[0][3] = 0; b->owner[0][1] = b->owner[0][2] = 1; }
+static void bu_weak(C3GeneralBattle *b) { mark(b)->hp = 15; }
+static void bu_grudge(C3GeneralBattle *b) { bu_weak(b); mark(b)->grudge = 1; }
+static void bu_bond(C3GeneralBattle *b) { bu_weak(b); mark(b)->bond = 1; lead(b)->stages[4] = 2; }
+static void bu_rage(C3GeneralBattle *b) { mark(b)->rage = 1; mark(b)->moves[0] = 99; }
+static void bu_bide(C3GeneralBattle *b) { mark(b)->bide = 1; mark(b)->bide_count = 0; mark(b)->moves[0] = 117; }
+static void bu_crit(C3GeneralBattle *b) { b->info.critical = 1; lead(b)->focus_energy = 1; }
+static void bu_shell(C3GeneralBattle *b) { bu_crit(b); mark(b)->ability = 0x4B; }
+static void bu_endure(C3GeneralBattle *b) { mark(b)->hp = 5; mark(b)->protect = 2; }
+static void bu_even(C3GeneralBattle *b) { lead(b)->stats[1] = mark(b)->stats[2] = 100; lead(b)->types[0] = lead(b)->types[1] = 3; }
+static void check_beat_up(C3GeneralBattle *b)
+{
+    unsigned hurt[6]; char who[7]; static C3GeneralBattle a;
+    static uint8_t was[18 * 44]; uint8_t *chart = pack.bytes + pack.types_at, *rows = pack.bytes + 128; memcpy(was, chart, sizeof was);
+    CHECK(c3_general_effect_modelled(154));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(251, 154, 10, 17, 0, 100); rows[251 * 56 + 7] = rows[251 * 56 + 10] = 1; typed_row(243, 144, 1, 14, 0, 100); rows[243 * 56] = (uint8_t)-5; typed_row(1, 0, 40, 0, 0, 100);
+    typed_row(99, 81, 20, 0, 0, 0); typed_row(270, 176, 0, 0, 5, 0); rows[270 * 56] = 5; typed_row(117, 26, 1, 0, 0, 100);
+    p16(chart + 17 * 44 + 8 + 8 * 2, 0x43);   /* Steel would not feel a Dark move at all. */
+
+    /* Base Attack 100 and 60, base Defense 90 and the target's 40:
+     * 100 x 10 x 22 / 40 / 50 + 2 = 13; 60 x 10 x 42 / 40 / 50 + 2 = 14; 100 x 10 x 10 / 40 / 50 + 2 = 7; 60 x 10 x 22 / 40 / 50 + 2 = 8. */
+    static const unsigned full[4] = {13, 14, 7, 8}, half[4] = {19, 21, 10, 12};
+    uint8_t *stat = pack.bytes + pack.species_at, old[4]; memcpy(old, stat + 284 + 0x88, 2); memcpy(old + 2, stat + 2 * 284 + 0x86, 2); p16(stat + 284 + 0x88, 90); p16(stat + 2 * 284 + 0x86, 60);
+    static const struct { Prep prep; const char *who; unsigned draws; } cases[] = {
+        {NULL, "ABCD", 5}, {bu_sick, "BD", 3}, {bu_down, "ACD", 4}, {bu_none, "", 1}, {bu_order, "ABCD", 5}, {bu_wall, "ABCD", 5}, {bu_help, "ABCD", 5}, {bu_split, "AD", 3}, {bu_shell, "ABCD", 5}, {bu_crit, "ABCD", 9}, {bu_rage, "ABCD", 5}, {bu_bide, "ABCD", 5}};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        unsigned low[4] = {999, 999, 999, 999}, high[4] = {0}, crits = 0, ever = 0;
+        for (uint32_t seed = 0; seed < 120; ++seed) {
+            bu_turn(&a, spread(seed), 150, 150, cases[i].prep); const uint64_t none = a.rng.draws;
+            bu_turn(b, spread(seed), 251, 150, cases[i].prep);
+            const unsigned n = bu_strikes(b, hurt, who); unsigned sum = 0;
+            CHECK(!strcmp(who, cases[i].who) && n == strlen(who) && b->rng.draws - none == cases[i].draws && lead(b)->pp[0] == 29);
+            CHECK(count_text(b, "But it failed!", 0) == !n && count_text(b, "time(s)", -1) + count_text(b, "effective", -1) + count_text(b, "affect", -1) == 0);
+            for (unsigned k = 0; k < n; ++k) {
+                const unsigned w = (unsigned)(who[k] - 'A'); sum += hurt[k];
+                if (cases[i].prep == bu_crit) { const unsigned c = hurt[k] > full[w]; crits += c; CHECK(hurt[k] <= full[w] * 2 && hurt[k] >= full[w] * 85 / 100); continue; }
+                if (hurt[k] < low[w]) low[w] = hurt[k];
+                if (hurt[k] > high[w]) high[w] = hurt[k];
+            }
+            CHECK(999u - mark(b)->hp == sum);
+            CHECK(mark(b)->mirror_move == (n ? 251 : 0));
+            if (cases[i].prep == bu_crit) CHECK(count_text(b, "A critical hit!", -1) >= crits);   /* one at the lowest rolls may not show */
+            ever += crits; crits = 0;
+            if (cases[i].prep == bu_rage) CHECK(count_text(b, "RAGE is building!", 2) == 4 && mark(b)->stages[0] == 4);
+        }
+        CHECK((ever > 60) == (cases[i].prep == bu_crit));
+        for (const char *w = cases[i].who; *w && cases[i].prep != bu_crit; ++w) {   /* The draw takes 0..15 % off. */
+            const unsigned top = cases[i].prep == bu_help ? half[*w - 'A'] : full[*w - 'A'];
+            CHECK(high[*w - 'A'] == top && low[*w - 'A'] == top * 85 / 100);
+        }
+    }
+    {   /* The draw itself takes off 0..15 %: an ordinary hit of 100 at the same place in the stream shows it. */
+        typed_row(100, 0, 223, 2, 0, 100);
+        for (uint32_t seed = 0; seed < 60; ++seed) {
+            bu_turn(b, spread(seed), 100, 150, bu_even); const unsigned lost = 999u - mark(b)->hp; CHECK(lost >= 85 && lost <= 100);
+            bu_turn(b, spread(seed), 251, 150, bu_even); (void)bu_strikes(b, hurt, who); CHECK(hurt[0] == 13 * (100 - (lost - 85)) / 100);
+        }
+    }
+    {   /* The partner's: the same party, whoever leads it. On one's own side there is neither bond nor grudge. */
+        const unsigned sp[4] = {90, 1, 2, 3}; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}}, on[2] = {{0, 0, 1}, {0, 1, 0}};
+        setup(b, 8210, sp, 4); lead(b)->moves[0] = 150; foes_use(b, 150); bu_party(b); C3GeneralMon *q = &b->party[0][b->active[0][1]]; q->moves[0] = 251; q->pp[0] = 10;
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && bu_strikes(b, hurt, who) == 4 && !strcmp(who, "ABCD"));
+        setup(b, 8211, sp, 4); lead(b)->moves[0] = 251; foes_use(b, 150); bu_party(b); q = &b->party[0][b->active[0][1]]; q->hp = 15; q->grudge = q->bond = 1;
+        CHECK(c3_general_battle_turn(b, &pack, on, error) && bu_strikes(b, hurt, who) >= 1 && !b->party[0][1].hp && b->party[0][0].hp == 999 && b->party[0][0].pp[0] == 29 && count_text(b, "with it!", -1) + count_text(b, "GRUDGE", -1) == 0);
+    }    /* Down after the second strike, no more after it. */
+    bu_turn(b, 8200, 251, 150, bu_weak); CHECK(bu_strikes(b, hurt, who) == 2 && !strcmp(who, "AB") && hurt[1] >= 15 - hurt[0] && !b->party[1][0].hp && event_at(b, C3_GB_EVENT_FAINT, 2, 0) > text_at(b, "B's attack!"));
+    bu_turn(b, 8201, 251, 150, bu_grudge); CHECK(count_text(b, "'s ?\nlost all its PP due to the GRUDGE!", 0) == 1 && !b->party[0][0].pp[0] && b->party[0][1].pp[0] == 30 && bu_strikes(b, hurt, who) == 2);
+    bu_turn(b, 8202, 251, 150, bu_bond); CHECK(!b->party[0][0].hp && !b->party[0][0].stages[4] && b->party[0][1].hp == 999 && !b->party[1][0].hp && bu_strikes(b, hurt, who) == 2 && event_at(b, C3_GB_EVENT_FAINT, 0, 0) >= 0 && event_at(b, C3_GB_EVENT_FAINT, 0, 0) < event_at(b, C3_GB_EVENT_FAINT, 2, 0));
+    bu_turn(b, 8203, 251, 150, bu_endure); CHECK(mark(b)->hp >= 1 && bu_strikes(b, hurt, who) == 4);
+    /* A user that is down on its luck still sends the others; one roll misses for all. */
+    typed_row(251, 154, 10, 17, 0, 1); rows[251 * 56 + 7] = 1;
+    bu_turn(b, 8204, 251, 150, NULL); CHECK(count_text(b, "missed!", -1) == 1 && bu_strikes(b, hurt, who) == 0 && mark(b)->hp == 999 && count_text(b, "fail", -1) == 0);
+    typed_row(251, 154, 10, 17, 0, 100); rows[251 * 56 + 7] = 1; typed_row(182, 111, 0, 0, 5, 0); rows[182 * 56] = 3;
+    bu_turn(b, 8205, 251, 182, NULL); CHECK(count_text(b, "protected itself!", 2) && bu_strikes(b, hurt, who) == 0);
+    /* Mirror Coat answers the last strike; what Bide stores is all of them. */
+    bu_turn(b, 8206, 251, 243, NULL); CHECK(bu_strikes(b, hurt, who) == 4 && hp_lost(b, 0) == 2 * hurt[3]);
+    bu_turn(b, 8207, 251, 117, bu_bide); (void)bu_strikes(b, hurt, who); CHECK(count_text(b, "storing energy!", 2) == 1 && mark(b)->bide_damage == hurt[0] + hurt[1] + hurt[2] + hurt[3] && mark(b)->bide_by == 1);
+    /* A foe's: its own party in order, without "Foe". */
+    bu_turn(b, 8208, 150, 251, NULL); { const unsigned n = bu_strikes(b, hurt, who); unsigned up = 0; for (unsigned i = 0; i < b->party_count[1]; ++i) up += b->party[1][i].hp != 0; CHECK(n == up && who[0] == 'F' && count_text(b, "FOE's attack!", -1) == n && count_text(b, "Foe FOE's attack!", -1) == 0); }
+    memcpy(chart, was, sizeof was); memcpy(stat + 284 + 0x88, old, 2); memcpy(stat + 2 * 284 + 0x86, old + 2, 2);
+}
+
 int main(void)
-{    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
+{
+    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
     move_row(1, 0, 0, 1);    /* TACKLE stand-in: power 1 so nobody faints */
     move_row(2, 0, 0, 1);
@@ -6304,6 +6422,7 @@ int main(void)
     check_wish_and_future(&b);
     check_grudge_and_camouflage(&b);
     check_conversion_2(&b);
+    check_beat_up(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;
