@@ -40,7 +40,9 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10},
         {0x197, 20}, {0x198, 10}, {0x1CB, 20},
         {0x1AC, 20}, {0x1AD, 5}, {0x1AE, 10}, {0x1AF, 15}, {0x1C4, 15}, {0x1C5, 10}, {0x1C6, 5},
-        {0x1A9, 20}, {0x1AA, 10}, {0x1AB, -30}};
+        {0x1A9, 20}, {0x1AA, 10}, {0x1AB, -30},
+        {0x210, 30}, {0x211, 10}, {0x212, -30}, {0x213, -30}, {0x1D4, 10}, {0x1D5, 5}, {0x1D6, 2}, {0x147, 20}, {0x179, 10}, {0x17A, -10},
+        {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -536,6 +538,75 @@ int main(void)
             int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
             if (!ok) fprintf(stderr, "round 90 score case %u: %u\n", i, picks);
             CHECK(ok);
+        }
+    }
+    {   /* Belly Drum, the Stockpile moves, Lock-On and what follows it, each
+         * value code alone: own is the user's, foe the target's state. */
+        enum { L_HALF = 1, L_FULL = 2, L_ATK6 = 4, L_ATK2 = 8, L_FOLLOW = 16, L_DRY = 32, L_DOWN = 64, L_SLOW = 128, L_FAST = 256, L_GHOST = 512, L_PAR = 1024, L_CONF = 2048, L_BLIND = 4096, L_ATK1 = 8192 };
+        static const struct { uint16_t move, only; uint8_t value, hit, see, stock, lock, ability; uint16_t how; uint8_t want; } cases[] = {
+            {187, 0x210, 1, 1, 1, .want = 2}, {187, 0x210, 0, 1, 1, .want = 1}, {187, 0x210, 1, 1, 1, .how = L_ATK2, .want = 1}, {187, 0x210, 1, 1, 1, .how = L_ATK1, .want = 2},
+            {187, 0x212, 1, 1, 1, .how = L_ATK2, .want = 0}, {187, 0x212, 1, 1, 1, .how = L_ATK1, .want = 1}, {187, 0x212, 0, 1, 1, .how = L_ATK2, .want = 1},
+            {187, 0x211, 1, 1, 1, .how = L_FOLLOW, .want = 2}, {187, 0x211, 1, 1, 1, .want = 1}, {187, 0x211, 1, 1, 1, .how = L_FOLLOW | L_DRY, .want = 1}, {187, 0x211, 1, 1, 1, .how = L_FOLLOW | L_DOWN, .want = 1},
+            {187, 0x213, 1, 0, 1, .how = L_HALF, .want = 0}, {187, 0x213, 1, 0, 1, .want = 1}, {187, 0, 1, 1, 1, .how = L_HALF, .want = 0}, {187, 0, 1, 1, 1, .how = L_ATK6, .want = 0}, {187, 0, 1, 0, 1, .how = L_ATK6, .want = 1},
+            {254, 0x1D4, 1, 1, 1, 0, .want = 2}, {254, 0x1D4, 1, 1, 1, 1, .want = 1}, {254, 0x1D5, 1, 1, 1, 1, .want = 2}, {254, 0x1D6, 1, 1, 1, 2, .want = 2}, {254, 0x1D4, 0, 1, 1, 0, .want = 1},
+            {254, 0, 1, 1, 1, 3, .want = 0}, {254, 0, 1, 0, 1, 3, .want = 1}, {254, 0x1D4, 1, 1, 0, 3, .want = 2},
+            {255, 0, 1, 1, 1, 1, .want = 1}, {255, 0, 1, 1, 1, 0, .want = 0}, {255, 0, 1, 0, 1, 0, .want = 1}, {255, 0, 1, 1, 1, 1, .how = L_GHOST, .want = 0}, {255, 0, 1, 1, 0, 3, .want = 0},
+            {256, 0x147, 1, 1, 1, 1, .how = L_HALF, .want = 2}, {256, 0x147, 1, 1, 1, 1, .want = 1}, {256, 0x147, 0, 1, 1, 1, .how = L_HALF, .want = 1}, {256, 0, 1, 1, 1, 0, .want = 0}, {256, 0, 1, 1, 1, 1, .how = L_FULL, .want = 0},
+            {256, 0, 1, 0, 1, 0, .how = L_FULL, .want = 1},
+            {199, 0x179, 1, 1, 1, .want = 2}, {199, 0x179, 1, 1, 1, .lock = 3, .want = 1}, {199, 0x179, 1, 1, 1, .lock = 4, .want = 1}, {199, 0x17A, 1, 1, 1, .lock = 3, .want = 0}, {199, 0x17A, 1, 1, 1, .lock = 4, .want = 1},
+            {199, 0x17A, 1, 1, 1, .want = 1}, {199, 0x179, 0, 1, 1, .want = 1}, {199, 0x179, 1, 1, 0, .lock = 3, .want = 2},
+            {192, 0x108, 1, 1, 1, .lock = 3, .want = 2}, {192, 0x108, 1, 1, 1, .lock = 4, .want = 1}, {192, 0x108, 1, 1, 0, .lock = 3, .want = 1}, {192, 0x108, 0, 1, 1, .lock = 3, .want = 1},
+            {192, 0x107, 1, 1, 1, .how = L_SLOW, .want = 2}, {192, 0x107, 1, 1, 1, .want = 1}, {192, 0x107, 1, 1, 1, .how = L_FAST, .want = 1},
+            {192, 0x109, 1, 1, 1, .how = L_PAR, .want = 0}, {192, 0x109, 1, 1, 0, .how = L_PAR, .want = 1}, {192, 0x109, 1, 1, 1, .ability = 7, .want = 0}, {192, 0x109, 1, 1, 1, .ability = 0x13, .want = 0},
+            {192, 0x109, 1, 1, 1, .ability = 7, .how = L_BLIND, .want = 1}, {192, 0x109, 1, 1, 1, .want = 1},
+            {223, 0x10A, 1, 1, 1, .lock = 3, .want = 2}, {223, 0x10A, 1, 1, 1, .want = 1}, {223, 0x10B, 1, 1, 1, .want = 2}, {223, 0x10B, 0, 1, 1, .want = 1},
+            {223, 0x10C, 1, 1, 1, .how = L_CONF, .want = 0}, {223, 0x10C, 1, 1, 0, .how = L_CONF, .want = 1}, {223, 0x10C, 1, 1, 1, .ability = 0x14, .want = 0}, {223, 0x10C, 1, 1, 1, .ability = 0x14, .how = L_BLIND, .want = 1}, {223, 0x10C, 1, 1, 1, .want = 1}};
+        static const uint16_t codes[] = {0x210, 0x211, 0x212, 0x213, 0x1D4, 0x1D5, 0x1D6, 0x147, 0x179, 0x17A, 0x107, 0x108, 0x109, 0x10A, 0x10B, 0x10C, 0x44, 0x45, 0x46, 0x47, 0x42};
+        static const struct { uint16_t id, effect, power; uint8_t range; } rows[] = {{187, 142, 0, 5}, {254, 160, 0, 5}, {255, 161, 100, 0}, {256, 162, 0, 5}, {199, 94, 0, 0}, {192, 6, 100, 0}, {223, 76, 100, 0}, {6, 85, 0, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) if (codes[k] != cases[i].only) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = !(how & L_BLIND); row1[0xB] = 1; row1[0xF] = 44; row1[0x19] = 0; row1[0xE] = 0;
+            p32(pack.bytes + pack.ai_value_at + 0x40 * 4, 0); p32(pack.bytes + pack.ai_value_at + 0x3F * 4, 0);
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = rows[k].range; m[4] = 100; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                f->max_hp = 101; f->hp = how & L_HALF ? 50 : how & L_FULL ? 101 : 51; f->stockpile = cases[i].stock;
+                f->stages[0] = how & L_ATK6 ? 6 : how & L_ATK2 ? 2 : how & L_ATK1 ? 1 : 0;
+                y->types[0] = y->types[1] = how & L_GHOST ? 7 : 0; y->locked_by = cases[i].lock; y->locked_turns = cases[i].lock ? 1 : 0; y->ability = cases[i].ability;
+                y->status = how & L_PAR ? C3_GB_PARALYSIS : 0; y->confusion = how & L_CONF ? 3 : 0;
+                if (how & (L_FOLLOW)) {
+                    b.active_count = 2; b.party_count[1] = 2; b.active[1][1] = b.active[1][0] ? 0 : 1; C3GeneralMon *o = &b.party[1][b.active[1][1]];
+                    *o = *f; o->hp = how & L_DOWN ? 0 : 10; o->moves[3] = 266; o->pp[3] = how & L_DRY ? 0 : 5; b.active[0][1] = 255;
+                }
+                f->species = how & L_FAST ? 1 : 2; y->species = how & L_SLOW ? 1 : 2;   /* base Speed 81 and 80 */
+                p16(pack.bytes + pack.species_at + 1 * 284 + 0x8E, 81); p16(pack.bytes + pack.species_at + 2 * 284 + 0x8E, 80);
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 91 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+        /* Spit Up's estimate goes by the stock the trainer sees. */
+        for (unsigned i = 0; i < 4; ++i) {
+            load(1, 1, 0); const uint8_t stock = i == 0 ? 1 : i == 3 ? 0 : 2; unsigned picks = 0;
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40; row1[0x13] = 0; row1[0x15] = 0; row1[5] = i != 2; row1[0xE] = 1; row1[0x19] = 0;
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + (k ? 6 : 255) * 56; memset(m, 0, 56); m[1] = 10; m[4] = 100; p16(m + 22, k ? 150 : 100); p16(m + 26, k ? 0 : 161);}
+            for (uint32_t seed = 0; seed < 30; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 255; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->stockpile = stock; y->hp = y->max_hp = 9999; y->types[0] = y->types[1] = 0;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+            }
+            CHECK(picks == (i == 1 ? 30u : 0u));
         }
     }
     {   /* Whom the trainer passes to: one draw among the first group with

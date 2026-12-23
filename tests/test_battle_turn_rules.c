@@ -4567,6 +4567,207 @@ static void check_snatch(C3GeneralBattle *b)
     }
 }
 
+/* #120, eighteenth batch: Belly Drum (142), Stockpile (160), Spit Up (161),
+ * Swallow (162), Lock-On and Mind Reader (94), and what one-hit KO moves
+ * (38) had wrong. */
+static unsigned l_stock, l_hp, l_max, l_from, l_turns, l_hidden, l_level;
+static int l_stage;
+static void l_lead(C3GeneralBattle *b)
+{
+    lead(b)->stockpile = (uint8_t)l_stock; lead(b)->max_hp = (uint16_t)l_max; lead(b)->hp = (uint16_t)l_hp; lead(b)->stages[0] = (int8_t)l_stage;
+}
+static void l_ghost(C3GeneralBattle *b) { l_lead(b); p_ghost(b); }
+static void l_burnt(C3GeneralBattle *b) { l_lead(b); lead(b)->status = C3_GB_BURN; }
+static void l_screen(C3GeneralBattle *b) { l_lead(b); b->screens[1][0] = 5; }
+static void l_helped(C3GeneralBattle *b) { l_lead(b); partner(b)->moves[1] = 225; }
+static void l_lucky(C3GeneralBattle *b) { l_lead(b); b->info.critical = 1; }
+static void l_frail(C3GeneralBattle *b) { l_lead(b); mark(b)->hp = 20; }
+static void l_mark(C3GeneralBattle *b) { mark(b)->locked_by = (uint8_t)l_from; mark(b)->locked_turns = (uint8_t)l_turns; lead(b)->moves[1] = 60; partner(b)->moves[2] = 60; }
+static void l_dodgy(C3GeneralBattle *b) { l_mark(b); mark(b)->stages[6] = 6; lead(b)->stages[5] = -6; }
+static void l_hide(C3GeneralBattle *b) { l_mark(b); mark(b)->vanish = (uint8_t)l_hidden; mark(b)->charge = 1; mark(b)->charge_target = 0; mark(b)->moves[0] = 19; mark(b)->ability = 0x0C; }
+static void l_hide_ghost(C3GeneralBattle *b) { l_hide(b); lead(b)->types[0] = 7; }
+static void l_hide_two(C3GeneralBattle *b) { p_reserves(b); l_hide(b); }
+static C3BattleRng l_rng;
+static void l_levels(C3GeneralBattle *b) { l_mark(b); lead(b)->level = (uint8_t)l_level; mark(b)->ability = guard; l_rng = b->rng; }
+static void l_levels_ghost(C3GeneralBattle *b) { l_levels(b); p_ghost(b); }
+static void l_levels_hidden(C3GeneralBattle *b) { l_levels(b); mark(b)->vanish = 1; mark(b)->charge = 1; mark(b)->moves[0] = 19; }
+static void l_levels_dodgy(C3GeneralBattle *b) { l_levels(b); mark(b)->stages[6] = 6; lead(b)->ability = 0x37; }
+static unsigned own_draws(C3GeneralBattle *b, uint32_t seed, uint16_t move, uint16_t foe, Prep prep)
+{
+    /* What the hero's move draws: the turn's count over the same turn with nothing used. */
+    own_turn(b, seed, 150, foe, prep, idle); const uint64_t none = b->rng.draws;
+    own_turn(b, seed, move, foe, prep, idle); return (unsigned)(b->rng.draws - none);
+}
+static void l_stat(unsigned stock, unsigned hp, unsigned max, int stage) { l_stock = stock; l_hp = hp; l_max = max; l_stage = stage; }
+static void check_stock_and_aim(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    static const uint16_t made[5] = {142, 160, 161, 162, 94};
+    for (unsigned i = 0; i < 5; ++i) CHECK(c3_general_effect_modelled(made[i]));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(182, 111, 0, 0, 5, 0); pack.bytes[128 + 182 * 56] = 3;
+    n_row(187, 142, 5); n_row(254, 160, 5); n_row(256, 162, 5); typed_row(255, 161, 100, 0, 0, 100); pack.bytes[128 + 255 * 56 + 7] = 1;
+    typed_row(289, 195, 0, 17, 1, 100); pack.bytes[128 + 289 * 56] = 4;
+    typed_row(114, 25, 0, 15, 7, 0); typed_row(225, 176, 0, 0, 5, 0); pack.bytes[128 + 225 * 56] = 5;
+    flagged_row(199, 94, 0, 0, 0); pack.bytes[128 + 199 * 56 + 7] = 1;
+    typed_row(60, 0, 40, 0, 0, 1); pack.bytes[128 + 60 * 56 + 7] = 1; typed_row(61, 0, 40, 0, 0, 100); typed_row(19, 155, 40, 2, 0, 0);
+    typed_row(46, 28, 0, 0, 0, 100); typed_row(212, 106, 0, 0, 0, 100); typed_row(281, 187, 0, 0, 0, 100); typed_row(272, 178, 0, 14, 0, 100); typed_row(174, 109, 0, 9, 0, 0);
+    typed_row(12, 38, 1, 0, 0, 30); typed_row(90, 38, 1, 4, 0, 30); typed_row(226, 127, 0, 0, 5, 0);
+    pack.bytes[128 + 12 * 56 + 7] = 1;
+    for (unsigned k = 0; k < 2; ++k) {const unsigned q[2] = {212, 281}; pack.bytes[128 + q[k] * 56 + 7] = 1;}
+    guard = 0;
+
+    {   /* Belly Drum: strictly more than half its HP, any stage under +6. */
+        static const struct { unsigned hp, max; int stage; unsigned left; } cases[] = {
+            {999, 999, 0, 500}, {500, 999, 0, 1}, {499, 999, 0, 0}, {500, 1000, 0, 0}, {501, 1000, 0, 1}, {999, 999, -6, 500}, {999, 999, 5, 500},
+            {999, 999, 6, 0}, {1, 1, 0, 0}, {2, 2, 0, 1}, {3, 3, 0, 2}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            l_stat(0, cases[i].hp, cases[i].max, cases[i].stage);
+            CHECK(own_draws(b, 6900 + i, 187, 150, l_lead) == 0 && lead(b)->pp[0] == 29);
+            if (!cases[i].left) { CHECK(lead(b)->hp == cases[i].hp && lead(b)->stages[0] == cases[i].stage && count_text(b, "But it failed!", 0) == 1); continue; }
+            CHECK(lead(b)->hp == cases[i].left && lead(b)->stages[0] == 6 && count_text(b, "ATTACK", 0) == 1);
+            int said = text_at(b, "HERO cut its own HP and\nmaximized ATTACK!");
+            CHECK(said > 0 && b->events[said - 1].kind == C3_GB_EVENT_HP && b->events[said - 1].target == 0 && b->events[said].stat == 0 && b->events[said].stat_delta == 6 - cases[i].stage);
+        }
+        /* Stolen, the thief pays and gains; one at half its HP fails. */
+        l_stat(0, 999, 999, 0); own_turn(b, 6915, 289, 187, l_lead, idle);
+        CHECK(lead(b)->hp == 500 && lead(b)->stages[0] == 6 && mark(b)->hp == 999 && !mark(b)->stages[0]);
+        l_stat(0, 499, 999, 0); own_turn(b, 6915, 289, 187, l_lead, idle);
+        CHECK(lead(b)->hp == 499 && !lead(b)->stages[0] && mark(b)->hp == 999 && count_text(b, "But it failed!", 0) == 1);
+    }
+    {   /* Stockpile: three at most; it outlasts turns and Haze, and moves no stage. */
+        static const char *const said[3] = {"HERO STOCKPILED 1!", "HERO STOCKPILED 2!", "HERO STOCKPILED 3!"};
+        l_stat(0, 999, 999, 0); CHECK(own_draws(b, 6920, 254, 150, l_lead) == 0 && !lead(b)->stages[1] && !lead(b)->stages[3]);
+        lead(b)->moves[1] = 114;
+        for (unsigned i = 0; i < 3; ++i) {
+            CHECK(lead(b)->stockpile == i + 1 && count_text(b, said[i], 0) == 1);
+            vol_again(b, 1); CHECK(count_text(b, "eliminated", -1) == 1 && lead(b)->stockpile == i + 1);
+            vol_again(b, 0);
+        }
+        CHECK(lead(b)->stockpile == 3 && count_text(b, "HERO can't STOCKPILE\nany more!", 0) == 1 && lead(b)->pp[0] == 26 && !lead(b)->stages[1] && !lead(b)->stages[3]);
+        own_turn(b, 6921, 289, 254, NULL, idle); CHECK(lead(b)->stockpile == 1 && !mark(b)->stockpile);
+    }
+    {   /* Swallow: 1/4, 1/2 or all, used up at full HP too. */
+        static const struct { unsigned stock, hp, max, left; } cases[] = {{1, 100, 999, 349}, {2, 100, 999, 599}, {3, 100, 999, 999}, {1, 990, 999, 999}, {1, 1, 3, 2}, {2, 999, 999, 999}, {0, 100, 999, 100}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            l_stat(cases[i].stock, cases[i].hp, cases[i].max, 0);
+            CHECK(own_draws(b, 6930 + i, 256, 150, l_lead) == 0 && lead(b)->hp == cases[i].left && !lead(b)->stockpile && lead(b)->pp[0] == 29);
+            CHECK(count_text(b, "But it failed to SWALLOW a thing!", 0) == (cases[i].stock == 0) && count_text(b, "HERO's HP is full!", 0) == (cases[i].hp == cases[i].max));
+        }
+        l_stat(2, 100, 999, 0); own_turn(b, 6938, 289, 256, l_lead, idle); CHECK(lead(b)->hp == 599 && !lead(b)->stockpile);   /* stolen: the thief's stock */
+    }
+    {   /* Spit Up: (44 + 2) x stock x STAB, the same on every seed, never critical. */
+        for (unsigned stock = 1; stock < 4; ++stock) for (uint32_t seed = 0; seed < 12; ++seed) {
+            l_stat(stock, 999, 999, 0); own_turn(b, 6940 + seed, 255, 150, l_lucky, idle);
+            CHECK(lost_by(b, 2, 0) == 46 * stock * 3 / 2 && !lead(b)->stockpile && count_text(b, "critical", -1) == 0);
+        }
+        l_stat(3, 999, 999, 0);
+        own_turn(b, 6952, 255, 150, l_burnt, idle); CHECK(lost_by(b, 2, 0) == 24 * 3 * 3 / 2);
+        own_turn(b, 6952, 255, 150, l_screen, idle); CHECK(lost_by(b, 2, 0) == 24 * 3 * 3 / 2);
+        own_turn(b, 6952, 255, 150, l_helped, idle); CHECK(lost_by(b, 2, 0) == 46 * 3 * 15 / 10 * 3 / 2);
+        own_turn(b, 6952, 255, 150, l_frail, idle); CHECK(!b->party[1][0].hp && count_text(b, "FOE fainted", -1) == 1);
+        /* The draws: accuracy and the empty side effect. */
+        CHECK(own_draws(b, 6953, 255, 150, l_lead) == 2 && own_draws(b, 6953, 255, 150, l_lucky) == 2);
+        CHECK(own_draws(b, 6953, 255, 150, l_ghost) == 1 && !lead(b)->stockpile && count_text(b, "It doesn't affect", 2) == 1 && lost_by(b, 2, 0) == 0);
+        CHECK(own_draws(b, 6953, 255, 182, l_lead) == 0 && !lead(b)->stockpile && lead(b)->pp[0] == 29 && lost_by(b, 2, 0) == 0 && count_text(b, "FOE protected itself!", 2) == 2);
+        l_stat(0, 999, 999, 0);
+        CHECK(own_draws(b, 6953, 255, 150, l_lead) == 1 && count_text(b, "But it failed to SPIT UP a thing!", 0) == 1 && lost_by(b, 2, 0) == 0 && lead(b)->pp[0] == 29);
+        CHECK(own_draws(b, 6953, 255, 182, l_lead) == 0 && count_text(b, "SPIT UP a thing", 0) == 1 && count_text(b, "FOE protected itself!", 2) == 1);
+        /* A miss keeps the stock, and comes before the want of one. */
+        pack.bytes[128 + 255 * 56 + 4] = 1; unsigned misses = 0;
+        for (uint32_t seed = 0; seed < 20; ++seed) {
+            l_stat(2, 999, 999, 0); own_turn(b, 6960 + seed, 255, 150, l_lead, idle);
+            if (count_text(b, "attack missed!", 2) != 1) continue;
+            ++misses; CHECK(lead(b)->stockpile == 2 && lost_by(b, 2, 0) == 0);
+            l_stat(0, 999, 999, 0); own_turn(b, 6960 + seed, 255, 150, l_lead, idle); CHECK(count_text(b, "attack missed!", 2) == 1 && count_text(b, "SPIT UP a", -1) == 0);
+        }
+        CHECK(misses > 15); pack.bytes[128 + 255 * 56 + 4] = 100;
+    }
+    {   /* Lock-On: that user's moves at that target land to the end of the next turn. */
+        unsigned late = 0, mates = 0;
+        for (uint32_t seed = 0; seed < 20; ++seed) {
+            l_from = l_turns = 0; own_turn(b, 6980 + seed, 199, 150, l_mark, idle);
+            CHECK(count_text(b, "HERO took aim at\nFoe FOE!", 2) == 1 && mark(b)->locked_by == 1 && mark(b)->locked_turns == 1 && mark(b)->mirror_move == 199 && mark(b)->hp == 999);
+            const C3GeneralCommand both[2] = {{0, 1, 2}, {0, 2, 2}};
+            CHECK(c3_general_battle_turn(b, &pack, both, error) && lost_by(b, 2, 0) > 0 && !mark(b)->locked_by && !mark(b)->locked_turns);
+            mates += lost_by(b, 2, 1) > 0;
+            vol_again(b, 1); late += lost_by(b, 2, 0) > 0;
+        }
+        CHECK(late < 4 && mates < 4);
+        l_turns = 2;
+        for (uint32_t seed = 0; seed < 10; ++seed) {
+            l_from = 1; own_turn(b, 7000 + seed, 60, 150, l_dodgy, idle); CHECK(lost_by(b, 2, 0) > 0);
+            unsigned with = own_draws(b, 7000 + seed, 61, 150, l_mark); l_from = 0; CHECK(own_draws(b, 7000 + seed, 61, 150, l_mark) == with + 1);
+        }
+        /* Used again it starts over; another's is replaced; a Ghost is no bar. */
+        for (l_from = 1; l_from < 3; ++l_from) { l_turns = 1; own_turn(b, 7010, 199, 150, l_mark, idle); CHECK(mark(b)->locked_by == 1 && mark(b)->locked_turns == 1); }
+        own_turn(b, 7010, 199, 150, p_ghost, idle); CHECK(mark(b)->locked_by == 1);
+        l_from = 0; CHECK(own_draws(b, 7011, 199, 150, l_mark) == 1);
+        /* Protect stops it, and what it has aimed. */
+        CHECK(own_draws(b, 7012, 199, 182, l_mark) == 0 && !mark(b)->locked_by && !mark(b)->mirror_move);
+        l_from = 1; l_turns = 2; own_turn(b, 7012, 60, 182, l_mark, idle); CHECK(lost_by(b, 2, 0) == 0 && count_text(b, "FOE protected itself!", 2) == 2);
+    }
+    {   /* A hidden target: found by whoever has locked on, by most moves. */
+        for (l_hidden = 1; l_hidden < 4; ++l_hidden) for (l_from = 0; l_from < 3; ++l_from) {
+            l_turns = 2; const unsigned on = l_from == 1;
+            own_turn(b, 7020, 61, 150, l_hide, idle); CHECK((unsigned)(lost_by(b, 2, 0) > 0) == on && count_text(b, "HERO's attack missed!", 2) == !on);
+            own_turn(b, 7021, 199, 150, l_hide, idle); CHECK((unsigned)(mark(b)->locked_by == 1) == on && count_text(b, "took aim", 2) == on);
+            own_turn(b, 7022, 212, 150, l_hide, idle); CHECK(!mark(b)->trapped_by && count_text(b, "HERO's attack missed!", 2) == 1);
+            own_turn(b, 7023, 281, 150, l_hide, idle); CHECK(count_text(b, "drowsy", 2) == on);
+            own_turn(b, 7024, 272, 150, l_hide, idle); CHECK(count_text(b, "But it failed!", 0) == !on && count_text(b, "copied", 2) == on);
+            own_turn(b, 7025, 174, 150, l_hide_ghost, idle); CHECK(count_text(b, "laid a CURSE", 2) == on && count_text(b, "But it failed!", 0) == !on);
+            own_turn(b, 7026, 46, 150, l_hide_two, idle); CHECK(count_text(b, "dragged out!", -1) == on);
+        }
+    }
+    {   /* One-hit KO: under 30 + the levels' difference from 1..100, whatever
+         * the stages and abilities; a higher level is unaffected. */
+        unsigned hits = 0, edge = 0;
+        l_from = l_turns = 0;
+        for (uint32_t seed = 0; seed < 400; ++seed) {
+            l_level = seed & 1 ? 50 : 60; own_turn(b, spread(seed), 150, 150, l_levels, idle);
+            uint64_t before = b->rng.draws - l_rng.draws;   /* the foe's choice, ahead of the move, and one draw as it acts */
+            own_turn(b, spread(seed), 12, 150, seed & 2 ? l_levels_dodgy : l_levels, idle);
+            uint16_t v; do CHECK(c3_battle_rng_next16(&l_rng, &v)); while (--before); const unsigned r = v % 100u, need = l_level == 50 ? 29 : 39;
+            const unsigned hit = r < need; hits += hit; edge |= r == need ? 1u : r == need - 1 ? 2u : 0u;
+            CHECK((unsigned)(b->party[1][0].hp == 0) == hit && count_text(b, "It's a one-hit KO!", 2) == hit && count_text(b, "HERO's attack missed!", 2) == !hit);
+        }
+        CHECK(hits > 80 && edge == 3);
+        l_level = 49; CHECK(own_draws(b, 7600, 12, 150, l_levels) == 1);
+        for (uint32_t seed = 0; seed < 20; ++seed) { own_turn(b, spread(seed), 12, 150, l_levels, idle); CHECK(mark(b)->hp == 999 && count_text(b, "Foe FOE is unaffected!", 2) == 1 && count_text(b, "missed", -1) == 0); }
+        l_level = 100; CHECK(own_draws(b, 7601, 12, 150, l_levels_ghost) == 0 && count_text(b, "It doesn't affect", 2) == 1);
+        guard = 0x1A; CHECK(own_draws(b, 7601, 90, 150, l_levels) == 0 && count_text(b, "with Levitate!", 2) == 1);
+        guard = 0x05; CHECK(own_draws(b, 7601, 12, 150, l_levels) == 0 && count_text(b, "protected by Sturdy!", 2) == 1);
+        own_turn(b, 7601, 12, 150, l_levels_ghost, idle); CHECK(count_text(b, "It doesn't affect", 2) == 1 && count_text(b, "Sturdy", -1) == 0);
+        own_turn(b, 7601, 12, 150, l_levels_hidden, idle); CHECK(count_text(b, "HERO's attack missed!", 2) == 1 && count_text(b, "Sturdy", -1) == 0);
+        /* Locked on: no roll, but the level, Sturdy and Protect still count. */
+        l_from = 1; l_turns = 2; CHECK(own_draws(b, 7602, 12, 150, l_levels) == 0 && count_text(b, "protected by Sturdy!", 2) == 1);
+        guard = 0; l_level = 50;
+        for (uint32_t seed = 0; seed < 10; ++seed) { own_turn(b, 7610 + seed, 12, 150, l_levels, idle); CHECK(!b->party[1][0].hp); own_turn(b, 7610 + seed, 12, 150, l_levels_hidden, idle); CHECK(!b->party[1][0].hp); }
+        own_turn(b, 7611, 12, 182, l_levels, idle); CHECK(mark(b)->hp == 999);
+        l_level = 49; CHECK(own_draws(b, 7612, 12, 150, l_levels) == 0 && mark(b)->hp == 999 && count_text(b, "is unaffected!", 2) == 1);
+    }
+    {   /* Leaving the field: the stock goes, and the aim both ways. */
+        const C3GeneralCommand away[2] = {{1, 2, 0}, {0, 1, 0}};
+        bp_setup(b, 7700, 3, 150, 0); lead(b)->stockpile = 2; mark(b)->locked_by = 1; mark(b)->locked_turns = 2; partner(b)->locked_by = 3; partner(b)->locked_turns = 2;
+        b->party[0][b->active[0][0]].locked_by = 3; b->party[0][b->active[0][0]].locked_turns = 2;
+        C3GeneralMon *was = lead(b);
+        CHECK(c3_general_battle_turn(b, &pack, away, error) && !was->stockpile && !was->locked_by && !was->locked_turns && !lead(b)->locked_by && !mark(b)->locked_by && !mark(b)->locked_turns);
+        CHECK(partner(b)->locked_by == 3 && partner(b)->locked_turns == 1);
+        /* Baton Pass hands on the aim taken (its count kept) and the aim
+         * held (a foe's count starts over, the partner's goes on). */
+        bp_setup(b, 7701, 3, 150, 0); lead(b)->stockpile = 2; mark(b)->locked_by = 1; mark(b)->locked_turns = 1; lead(b)->locked_by = 3; lead(b)->locked_turns = 2;
+        partner(b)->locked_by = 1; partner(b)->locked_turns = 1;
+        bp_turn(b); CHECK(b->active[0][0] == 2 && !lead(b)->stockpile && !b->party[0][0].stockpile && lead(b)->locked_by == 3 && lead(b)->locked_turns == 1 && !b->party[0][0].locked_by);
+        CHECK(mark(b)->locked_by == 1 && mark(b)->locked_turns == 1 && !partner(b)->locked_by && !partner(b)->locked_turns);
+        bp_setup(b, 7702, 3, 150, 0); partner(b)->locked_by = 1; partner(b)->locked_turns = 2; bp_turn(b); CHECK(partner(b)->locked_by == 1 && partner(b)->locked_turns == 1);
+        bp_setup(b, 7703, 3, 150, 0); mark(b)->locked_by = 2; mark(b)->locked_turns = 2; bp_turn(b); CHECK(mark(b)->locked_by == 2 && mark(b)->locked_turns == 1 && !lead(b)->locked_by);
+    }
+    {   own_turn(b, 7710, 254, 150, NULL, idle); mark(b)->locked_by = 1; mark(b)->locked_turns = 1; lead(b)->locked_by = 4; lead(b)->locked_turns = 2; uint32_t h = c3_general_battle_hash(b);
+        ++lead(b)->stockpile; CHECK(c3_general_battle_hash(b) != h); --lead(b)->stockpile; ++mark(b)->locked_by; CHECK(c3_general_battle_hash(b) != h); --mark(b)->locked_by;
+        ++mark(b)->locked_turns; CHECK(c3_general_battle_hash(b) != h); --mark(b)->locked_turns; CHECK(c3_general_battle_hash(b) == h);
+        c3_general_battle_mirror(b, &a); CHECK(lead(&a)->locked_by == 3 && mark(&a)->locked_by == 2);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -4724,6 +4925,7 @@ int main(void)
     check_perish(&b);
     check_spikes(&b);
     check_snatch(&b);
+    check_stock_and_aim(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch ok");
     return 0;

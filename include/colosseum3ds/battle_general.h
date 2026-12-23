@@ -171,6 +171,12 @@ typedef struct C3GeneralMon {
     /* Snatch (joutai 0x33) until the turn's end: 0 no, else its place among
      * those waiting, 1 for who used it first. */
     uint8_t snatch;
+    /* Stockpile (joutai 0x2D): 0..3 stored, until Spit Up, Swallow or the
+     * Pokemon leaves the field. */
+    uint8_t stockpile;
+    /* Lock-On, Mind Reader (joutai 0x1D, on the target): battle position + 1
+     * of the one aiming, and the turn ends left (2 when used). */
+    uint8_t locked_by, locked_turns;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's
