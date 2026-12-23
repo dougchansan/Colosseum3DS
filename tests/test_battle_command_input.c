@@ -497,6 +497,32 @@ int main(void)
         }
     }
 
+    {   /* Baton Pass: the same menu opens in the middle of the turn, with no
+         * way out of it; the choice plays the rest, then commands open. */
+        uint8_t four[6][0x138]; make_party(four, 1, 50, 4, 0);
+        uint8_t *row = pack.bytes + 128 + 2 * 56, saved[56];
+        memcpy(saved, row, 56); memset(row, 0, 56); row[1] = 30; row[3] = 5; p16(row + 26, 127);
+        CHECK(c3_general_battle_begin(&b, &pack, 0, four, 7, error));
+        b.choose_replace = 1; b.info.critical = 0;
+        for (unsigned i = 0; i < b.party_count[1]; ++i) b.party[1][i].hp = b.party[1][i].max_hp = 999;
+        C3GeneralMon *m = &b.party[0][b.active[0][0]]; m->moves[0] = m->own_moves[0] = 2; m->pp[0] = 30; m->stats[5] = 999;
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(&b, &pack, c, error) && b.replace_pending == 1u && b.passing);
+        uint32_t turn = b.turn;
+        loop_begin(&l, &b, &pack, 30);
+        idle(&l, 60, 1);
+        CHECK(l.ui.page == C3_GUI_REPLACE && l.ui.position == 0 && l.ui.cursor == 2);
+        press(&l, C3_PAD_B, 1);
+        CHECK(l.ui.page == C3_GUI_REPLACE && b.replace_pending == 1u);
+        press(&l, C3_PAD_DOWN, 1);
+        CHECK(l.ui.cursor == 3 && press_result(&l, C3_PAD_A) == 1);
+        CHECK(!b.replace_pending && !b.passing && b.active[0][0] == 3 && b.turn == turn && l.ui.page == C3_GUI_EVENTS && b.event_count > 2);
+        CHECK(!c3_general_ui_event_text(&b, &b.events[0])[0] && strstr(b.events[1].text, "Go, "));
+        idle(&l, 400, 1);
+        CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 0);
+        memcpy(row, saved, 56);
+    }
+
     {   /* Defect #65: once a turn is committed, the frames before its first
          * event plays show the positions as they stood before the turn, not
          * its end-of-turn HP or a replacement already in the slot. Then each

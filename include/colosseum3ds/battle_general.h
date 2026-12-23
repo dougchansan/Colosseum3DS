@@ -204,6 +204,13 @@ typedef struct C3GeneralCommand {
                      * index, plus 16 x the move slot for a move-selective item (Ether) */
 } C3GeneralCommand;
 
+/* A turn under way: the commands, the acting order, who has acted, the
+ * order index reached and the positions switched in. */
+typedef struct C3GeneralTurnRun {
+    C3GeneralCommand cmd[4];
+    uint8_t order[4], acted[4], next, came_in;
+} C3GeneralTurnRun;
+
 /* ---- the bag (fight_menu.c _fightMenuFightTrainerGcHeroOpenMenuSubItem) --
  * The hero's Items and Berries pockets as the battle began; balls stay in
  * balls[] (the Snag Machine). use is the item row's battleUseFunc
@@ -340,6 +347,12 @@ typedef struct C3GeneralBattle {
      * a side-0 CPU trainer always). replace_pending: the hero positions (bit
      * 0/1) waiting for that choice; no other command is taken meanwhile. */
     uint8_t choose_replace, replace_pending;
+    /* Baton Pass (#120) by the hero while choose_replace is set: the turn
+     * stops at the move with its position in replace_pending, passing set
+     * and the rest of the turn in run; c3_general_battle_replace makes the
+     * pass and plays that rest. Never in link battles; not in the hash. */
+    uint8_t passing;
+    C3GeneralTurnRun run;
     /* The battle positions as they stood before this log's first event
      * (same shape as C3GeneralEvent hp/max_hp/mon): what the HUD keeps
      * showing once a turn is committed until its first event plays. */

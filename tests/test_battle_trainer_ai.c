@@ -14,7 +14,7 @@
 static char error[256];
 #include "battle_pack_fixture.h"
 
-enum { AI_ROWS = 2, CODES = 0x1D4 };
+enum { AI_ROWS = 2, CODES = 0x215 };
 
 /* ai_id: the opponent's AI row; singles: one Pokemon a side; switch_pct: row 1's +7. */
 static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, size_t *size)
@@ -36,7 +36,7 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
     p32(s, CODES); s += 4;
     static const struct { unsigned code; int value; } codes[] = {
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
-        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}};
+        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -333,6 +333,69 @@ int main(void)
             memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
             C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
             CHECK(c3_general_battle_turn(&b, &pack, c, error) && (b.active[1][0] == act) == (rooted != 0));
+        }
+    }
+    {   /* Baton Pass (226): +30 once the stages add up to AI +0xF (42 when
+         * all are 0), -200 without a reserve. */
+        static const struct { int8_t atk, eva; uint8_t limit, value, hit, reserve, want; } cases[] = {
+            {2, 0, 44, 1, 1, 1, 2}, {1, 0, 44, 1, 1, 1, 1}, {1, 0, 43, 1, 1, 1, 2}, {3, -2, 44, 1, 1, 1, 1}, {0, 2, 44, 1, 1, 1, 2},
+            {6, 6, 44, 0, 1, 1, 1}, {6, 6, 44, 1, 1, 0, 0}, {0, 0, 44, 1, 0, 0, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[0xF] = cases[i].limit; row1[0x19] = 0;
+            static const struct { uint16_t id, effect; } rows[] = {{226, 127}, {6, 85}};
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[3] = 5; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 226; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                f->stages[0] = cases[i].atk; f->stages[6] = cases[i].eva;
+                if (!cases[i].reserve) b.party[1][1 - b.active[1][0]].hp = 0;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "pass score case %u: %u\n", i, picks);
+            CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+    }
+    {   /* Whom the trainer passes to: one draw among the first group with
+         * anyone in it (key player 3, 1, 0, then any; part 2 first). */
+        static const struct { uint8_t kind[4], part[4], see_kind, see_part, any, want; } cases[] = {
+            {{0, 3, 1, 3}, {1, 1, 2, 2}, 1, 1, 0, 8}, {{0, 3, 1, 3}, {1, 1, 2, 1}, 1, 1, 0, 10}, {{0, 1, 1, 0}, {1, 1, 2, 1}, 1, 1, 0, 4},
+            {{0, 1, 1, 2}, {1, 1, 1, 1}, 1, 1, 0, 6}, {{0, 2, 0, 0}, {1, 1, 2, 1}, 1, 1, 0, 4}, {{0, 2, 2, 0}, {1, 1, 1, 1}, 1, 1, 0, 9},
+            {{2, 2, 2, 2}, {1, 1, 1, 1}, 1, 1, 0, 15}, {{0, 3, 1, 3}, {1, 1, 1, 1}, 0, 1, 0, 15}, {{0, 3, 1, 3}, {1, 1, 2, 2}, 1, 0, 0, 10},
+            {{0, 3, 1, 3}, {1, 1, 2, 2}, 1, 1, 1, 15}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40, seen = 0;
+            row1[0] = cases[i].any; row1[4] = cases[i].see_kind; row1[0x14] = cases[i].see_part;
+            static const struct { uint16_t id, effect; } rows[] = {{226, 127}, {6, 85}};
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[3] = 5; p16(m + 26, rows[k].effect);}
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                uint64_t draws[2];
+                for (unsigned splash = 0; splash < 2; ++splash) {
+                    make_party(party, 1, 50, 1, 0);
+                    CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 3u, error));
+                    b.active[1][0] = 0; b.party_count[1] = 5;
+                    for (unsigned k = 1; k < 5; ++k) { b.party[1][k] = b.party[1][0]; b.party[1][k].hp = 90;
+                        b.party[1][k].key_player = cases[i].kind[k - 1]; b.party[1][k].part = cases[i].part[k - 1]; }
+                    C3GeneralMon *f = &b.party[1][0];
+                    memset(f->moves, 0, sizeof f->moves); f->moves[0] = splash ? 6 : 226; f->pp[0] = 10;
+                    b.party[0][0].moves[0] = 6; b.party[0][0].pp[0] = 10;
+                    C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+                    CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                    draws[splash] = b.rng.draws;
+                    if (!splash) { CHECK(b.active[1][0] >= 1 && b.active[1][0] <= 4); seen |= (uint8_t)(1u << (b.active[1][0] - 1)); }
+                }
+                CHECK(draws[0] == draws[1] + 1);
+            }
+            if (seen != cases[i].want) fprintf(stderr, "pass group case %u: %u\n", i, seen);
+            CHECK(seen == cases[i].want);
         }
     }
     {   /* The estimates count them: move 4 against a Ground 40 (move 5). */

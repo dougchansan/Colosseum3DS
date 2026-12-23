@@ -479,7 +479,7 @@ enum {
     E_TRI_ATTACK=36,E_BIND=42,E_RAPID_SPIN=129,E_STOMP=150,E_FAKE_OUT=158,E_BRICK_BREAK=186,
     E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
     /* The battle terrain's moves (#120). */
-    E_NATURE_POWER=173,E_SECRET_POWER=197,
+    E_NATURE_POWER=173,E_SECRET_POWER=197,E_BATON_PASS=127,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -589,7 +589,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
     case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
     case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
-    case E_INGRAIN:case E_MIRROR_MOVE:return 1;
+    case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:return 1;
     default:return 0;
     }
 }
@@ -1460,12 +1460,34 @@ static int hyper_before_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     return 1;
 }
 /* A Pokemon leaving by a switch or Roar: leave_field, then Natural Cure
- * (0x1E, fn_80214C04, switchoutabilities) takes its status. */
+ * (0x1E, fn_80214C04, switchoutabilities) takes its status; bad poison
+ * starts its count again (fn_8021F664). */
 static void switch_out(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);
     leave_field(b,pos);
-    if(m&&m->ability==AB_NATURAL_CURE){m->status=0;m->status_turns=0;m->toxic_count=0;}
+    if(m)m->toxic_count=0;
+    if(m&&m->ability==AB_NATURAL_CURE){m->status=0;m->status_turns=0;}
+}
+/* Baton Pass (script 0x803775BE) once the replacement is chosen: the user
+ * returns without a line, Pursuit never catches it, and fn_8021F664 copies
+ * the states of 0x80279FE0 to the newcomer. A foe the user's Mean Look
+ * holds stays held (fn_80232D28 with 0x7F). The newcomer takes no turn of
+ * its own (b->dragged). */
+static int baton_pass(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsigned index)
+{
+    unsigned s=pos/2;const C3GeneralMon old=*at(b,pos);uint8_t held_foes=0;
+    if(!say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s",""))return 0;
+    for(unsigned i=0;i<C3_GB_PARTY;++i)if(b->party[1-s][i].trapped_by==pos+1u)held_foes|=(uint8_t)(1u<<i);
+    switch_out(b,pos);
+    for(unsigned i=0;i<C3_GB_PARTY;++i)if(held_foes>>i&1u)b->party[1-s][i].trapped_by=(uint8_t)(pos+1u);
+    C3GeneralMon *m=&b->party[s][index];
+    memcpy(m->stages,old.stages,sizeof m->stages);m->focus_energy=old.focus_energy;m->confusion=old.confusion;
+    m->trapped_by=old.trapped_by;m->seeded_by=old.seeded_by;m->rooted=old.rooted;
+    m->mud_sport=old.mud_sport;m->water_sport=old.water_sport;
+    b->active[s][pos%2]=(uint8_t)index;b->dragged|=(uint8_t)(1u<<pos);m->fresh=2;
+    mark_faced(b);sent_out(b,p,s,index);announce_send(b,s,pos%2,m);dark_check_appear(b,pos);
+    return on_entry(b,pos);
 }
 /* Roar / Whirlwind after the hit check (#120; script 0x80376433, command
  * fn_8021B484): fn_801F87CC lists the target trainer's Pokemon that can
@@ -1503,6 +1525,8 @@ static void missed_lock(C3GeneralMon *x,unsigned effect,unsigned locked,unsigned
     if(effect==E_FURY_CUTTER)x->fury=0;
     if(locked&&(effect==E_THRASH||effect==E_UPROAR))spend_pp(x,slot);
 }
+static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side);
+static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass);
 static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4])
 {
     C3GeneralMon *x=at(b,a);unsigned r;
@@ -1700,6 +1724,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_INGRAIN:
             if(x->rooted)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->rooted=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s planted its roots!",who(b,a));
+        /* Baton Pass: only an empty bench fails it, not Mean Look or
+         * Ingrain. The hero's choice stops the turn (turn_rest). */
+        case E_BATON_PASS:{int n=next_healthy(b,a/2,a%2);
+            if(n<0)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(a/2==0&&b->choose_replace&&!b->link&&!b->info.cpu_side0){b->passing=1;b->replace_pending=(uint8_t)(1u<<a);return 1;}
+            {const uint8_t *ai=ai_row(b,p,a/2);if(ai)n=ai_select_dasu(b,p,ai,a/2,NULL,1);}
+            return n>=0&&baton_pass(b,p,a,(unsigned)n);}
         /* Destiny Bond (WS_MICHIDURE, 0x75BB): no roll; its failure rule
          * (kind byte 0x18) is off in every encounter's kind. */
         case E_DESTINY_BOND:x->bond=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is trying to take its\nfoe with it!",who(b,a));
@@ -2370,6 +2401,11 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(k&&ai[0x13]==1&&!ai_draw(b,0,&r))return 0;
             if(k&&ai[0x15]==1&&!ai_draw(b,0,&r))return 0;
             if(ai[0x15]==1&&!k&&!x->mirror_move)can=0x3D;}
+        /* Baton Pass (ValueBatontatti): 0x214 when the stages, counted 0..12
+         * each, add up to AI +0xF; Hit127 asks for a reserve. */
+        if(eff==E_BATON_PASS){int sum=0;for(unsigned j=0;j<7;++j)sum+=6+x->stages[j];
+            if(ai[0x13]==1&&sum>=ai[0xF])sc=ai_add(sc,ai_code(p,0x214));
+            if(ai[0x15]==1&&next_healthy(b,pos/2,pos%2)<0)can=0x3D;}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
             for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
@@ -2497,7 +2533,10 @@ static int ai_can_hit(const C3BattlePack *p,const uint8_t *ai,uint16_t id,const 
     if(!mv||!be16(mv+22))return 1;
     return ai_type_against(p,ai,ai_move_type(ai,id,mv),y,(int16_t)be16(mv+22))!=0x43;
 }
-static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY])
+/* pass: for Baton Pass the trainer takes one draw among the first of these
+ * groups with anyone in it (key player kind, part; 255 any, 0x8027A434),
+ * with no scoring (fight_trainer_ai_irekae_parent.c:237). */
+static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass)
 {
     uint8_t cand[C3_GB_PARTY];unsigned count=0,r;int32_t values[C3_GB_PARTY]={0};
     for(unsigned i=0;i<b->party_count[s];++i){int used=reserved&&reserved[i];
@@ -2510,6 +2549,12 @@ static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t
         if(o!=NO_MON&&b->party[s][o].hp)allies[na++]=&b->party[s][o];}
     for(unsigned i=0;reserved&&i<b->party_count[s];++i)if(reserved[i]&&b->party[s][i].hp)allies[na++]=&b->party[s][i];
     if(ai[0]==1){if(!ai_draw(b,0,&r))return -2;return cand[(r&0xFFFFu)%count];}
+    static const uint8_t groups[7][2]={{3,2},{3,255},{1,2},{1,255},{0,2},{0,255},{255,255}};
+    for(unsigned g=0;pass&&g<7;++g){uint8_t in[C3_GB_PARTY];unsigned n=0;
+        for(unsigned i=0;i<count;++i){const C3GeneralMon *m=&b->party[s][cand[i]];
+            unsigned kind=ai[4]==1?m->key_player:0,part=ai[0x14]==1?m->part:1;
+            if((groups[g][0]==255||groups[g][0]==kind)&&(groups[g][1]==255||groups[g][1]==part))in[n++]=cand[i];}
+        if(n)return ai_draw(b,n,&r)?in[r]:-2;}
     uint32_t max_speed=0;int32_t max_score=-0xFFFF;
     for(unsigned i=0;i<count;++i){const C3GeneralMon *m=&b->party[s][cand[i]];int32_t t=ai_type_score(p,ai,m);
         if(max_speed<m->stats[5])max_speed=m->stats[5];
@@ -2572,7 +2617,7 @@ static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     if(!hittable)value=ai_add(value,ai_code(p,6));
     if(faster)value=ai_add(value,ai_code(p,7));
     if(value<=0)return 0;
-    int pick=ai_select_dasu(b,p,ai,pos/2,reserved);
+    int pick=ai_select_dasu(b,p,ai,pos/2,reserved,0);
     if(pick==-2)return -1;
     if(pick<0)return 0;
     c->kind=1;c->slot=(uint8_t)pick;c->target=0;return 1;
@@ -2917,7 +2962,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
         uint8_t i=b->active[s][a];
         if(i!=NO_MON&&b->party[s][i].hp)continue;
         const uint8_t *ai=ai_row(b,p,s);
-        int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s,NULL):next_healthy(b,s,a);
+        int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s,NULL,0):next_healthy(b,s,a);
         if(n==-2)return 0;
         b->active[s][a]=n<0?NO_MON:(uint8_t)n;
         /* After the turn's end count: 1, for the next turn only (Gen 3's
@@ -2948,6 +2993,7 @@ int c3_general_battle_can_replace(const C3GeneralBattle *b,unsigned pos,unsigned
     for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]==index)return 0;
     return 1;
 }
+static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *r);
 int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const uint8_t choice[2],char *e)
 {
     if(!out||!p||!choice||out->magic!=MAGIC||out->outcome!=C3_GB_RUNNING||!out->replace_pending)
@@ -2959,7 +3005,11 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
     }
     C3GeneralBattle *b=malloc(sizeof *b);if(!b)return fail(e,"Turn allocation failed.");
     *b=*out;begin_log(b);
-    int ok=replace_fainted(p,b,choice);
+    int ok;
+    if(b->passing){C3GeneralTurnRun r=b->run;unsigned a=b->replace_pending&1u?0:1;   /* the rest of a Baton Pass's turn: b->dragged skips the newcomer */
+        b->passing=0;b->replace_pending=0;memset(&b->run,0,sizeof b->run);
+        ok=baton_pass(b,p,a,choice[a])&&turn_rest(b,p,&r);
+    }else ok=replace_fainted(p,b,choice);
     if(ok){*out=*b;if(e)e[0]=0;}
     else fail(e,"Battle turn failed: random-number or table bounds.");
     free(b);return ok;
@@ -3184,6 +3234,76 @@ static void say_prize(C3GeneralBattle *b)
     money[k]=0;
     say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s got $%s for winning!",b->side_name[0][0]?b->side_name[0]:"Player",money);
 }
+/* The turn from the action r->next on, then its end and the battle's. A
+ * Baton Pass that waits for the hero's choice stops it (b->run keeps r). */
+static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *r)
+{
+    C3GeneralCommand *cmd=r->cmd;uint8_t *acted=r->acted;
+    for(;r->next<4;++r->next){unsigned pos=r->order[r->next];
+        if(pos>=4)continue;
+        if(acted[pos])continue;   /* Pursuit spent its turn at a switch */
+        if(!alive(b,pos)){acted[pos]=1;continue;}
+        /* Dragged in by Roar this turn: it has no command of its own. */
+        if(b->dragged>>pos&1u){acted[pos]=1;continue;}
+        if(cmd[pos].kind==1){
+            /* With a Pursuit coming, "come back" is only a message: the
+             * return to the ball (returnatktoball) follows the hits, a
+             * silent recall, and is skipped once the switcher has fainted. */
+            int chased=pursued(b,cmd,pos);
+            say(b,chased?C3_GB_EVENT_MESSAGE:C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
+            if(chased){if(!pursue(b,p,pos,cmd,acted))return 0;
+                if(alive(b,pos))say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s","");}
+            switch_out(b,pos);
+            r->came_in|=(uint8_t)(1u<<pos);b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
+            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);
+        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
+        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!call_pokemon(b,p,pos))return 0;}
+        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
+        else{if(!use_move(b,p,pos,cmd[pos],acted))return 0;
+            if(b->passing){b->run=*r;return 1;}
+            /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
+             * its move (flinch, paralysis, confusion, Disable...) loses the lock. */
+            C3GeneralMon *m=at(b,pos);
+            if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);
+            else if(m&&m->uproar&&m->last_move==0xFFFFu)m->uproar_stop=1;}
+        acted[pos]=1;
+        check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
+    }
+    if(b->outcome==C3_GB_RUNNING){if(!end_of_turn(b,p,(unsigned)(r->came_in|b->dragged)))return 0;check_outcome(b);}
+    /* The hero's forced choice comes first: the turn stops here (after the
+     * experience) and c3_general_battle_replace finishes the replacements.
+     * A decided battle sends nobody out (#96): the faint check's send-outs
+     * run only while nobody has won (fightFloorLoopValidFightTrainer), so
+     * after the last foe or the hero's last Pokemon falls only the
+     * experience is paid before the outcome lines. */
+    if(b->outcome!=C3_GB_RUNNING)award_fainted(p,b);
+    else if(b->turn<C3_GB_MAX_TURNS&&(b->replace_pending=replace_wanted(b)))award_fainted(p,b);
+    else if(!replace_fainted(p,b,NULL))return 0;
+    if(b->outcome==C3_GB_RUNNING&&b->turn>=C3_GB_MAX_TURNS)b->outcome=C3_GB_DRAW;
+    if(b->outcome!=C3_GB_RUNNING&&b->link){
+        unsigned foe=1u-b->viewer;int won=b->outcome==(b->viewer?C3_GB_LOST:C3_GB_WON);
+        if(b->outcome==C3_GB_DRAW)say(b,C3_GB_EVENT_OUTCOME,255,255,0,"The battle with %s ended in a draw.",b->side_name[foe]);
+        else say(b,C3_GB_EVENT_OUTCOME,255,255,0,won?"You won the battle against %s!":"You lost the battle against %s...",b->side_name[foe]);
+    }else if(b->outcome!=C3_GB_RUNNING&&b->info.cpu_side0)
+        say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_DRAW?"The battle ended in a draw.":"%s %s won the battle!",
+            b->outcome==C3_GB_WON?b->info.side0_title:b->info.title,b->outcome==C3_GB_WON?b->info.side0_trainer:b->info.trainer);
+    else if(b->outcome==C3_GB_LOST){
+        /* fightActionFlowSyuuryou on a loss (buff 3): fight_common 0x7547
+         * "{13} is out of usable POKeMON!", the trainer's win line (trainer
+         * status 8/1, not in the battle pack), then 0x7548 "{13} whited
+         * out!"; control 0x13 is the hero trainer's name. The whiteout
+         * itself (money, party, return point) is fn_8020DAD0's, after the
+         * battle (c3_battle_story_apply). */
+        const char *w=b->side_name[0][0]?b->side_name[0]:"Player";
+        say(b,C3_GB_EVENT_OUTCOME,255,255,0,"%s is out of usable\nPOK\xc3\xa9MON!",w);
+        say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s whited out!",w);
+    }else if(b->outcome!=C3_GB_RUNNING){
+        say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_WON?"You defeated %s %s!":
+            "The battle with %s %s ended in a draw.",b->info.title,b->info.trainer);
+        if(pays_prize(b))say_prize(b);
+    }
+    return 1;
+}
 /* link: player holds all four positions' commands and nothing is drawn
  * for the opponent; otherwise player[0..1] is the hero and the opponent
  * policy picks side 1's commands from the battle RNG. */
@@ -3207,7 +3327,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
     }
     C3GeneralBattle *b=malloc(sizeof *b);if(!b)return fail(e,"Turn allocation failed.");
     *b=*out;begin_log(b);++b->turn;
-    C3GeneralCommand cmd[4]={{0}};uint8_t order[4],count=0,acted[4]={0};unsigned came_in=0;int ok=0;
+    C3GeneralTurnRun run={0};C3GeneralCommand *cmd=run.cmd;int ok=0;
     b->dragged=0;
     /* The turn reset (fight_range_80213558) ends any Helping Hand. */
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];
@@ -3239,74 +3359,12 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->rampage-1u);cmd[pos].target=255;
                 if(lm&&lm[3]==0&&others>=2)cmd[pos].target=m->lock_target;
                 else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
-    if(!order_actors(b,p,cmd,1,order))goto failed;
-    count=4;
+    if(!order_actors(b,p,cmd,1,run.order))goto failed;
     /* fn_8022FE20: a Rage ends before anyone acts unless Rage (99) is the
      * move chosen again. */
     for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);
         if(m&&(cmd[pos].kind||cmd[pos].slot>=4||m->moves[cmd[pos].slot]!=MOVE_RAGE))m->rage=0;}
-    for(unsigned i=0;i<count;++i){unsigned pos=order[i];
-        if(pos>=4)continue;
-        if(acted[pos])continue;   /* Pursuit spent its turn at a switch */
-        if(!alive(b,pos)){acted[pos]=1;continue;}
-        /* Dragged in by Roar this turn: it has no command of its own. */
-        if(b->dragged>>pos&1u){acted[pos]=1;continue;}
-        if(cmd[pos].kind==1){
-            /* With a Pursuit coming, "come back" is only a message: the
-             * return to the ball (returnatktoball) follows the hits, a
-             * silent recall, and is skipped once the switcher has fainted. */
-            int chased=pursued(b,cmd,pos);
-            say(b,chased?C3_GB_EVENT_MESSAGE:C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
-            if(chased){if(!pursue(b,p,pos,cmd,acted))goto failed;
-                if(alive(b,pos))say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s","");}
-            switch_out(b,pos);
-            came_in|=1u<<pos;b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
-            announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);dark_check_appear(b,pos);on_entry(b,pos);
-        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!throw_ball(b,p,pos,cmd[pos]))goto failed;}   /* fightSeqSpecificationActionCounterInit */
-        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!call_pokemon(b,p,pos))goto failed;}
-        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!use_bag_item(b,pos,cmd[pos]))goto failed;}
-        else{if(!use_move(b,p,pos,cmd[pos],acted))goto failed;
-            /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
-             * its move (flinch, paralysis, confusion, Disable...) loses the lock. */
-            C3GeneralMon *m=at(b,pos);
-            if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);
-            else if(m&&m->uproar&&m->last_move==0xFFFFu)m->uproar_stop=1;}
-        acted[pos]=1;
-        check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
-    }
-    if(b->outcome==C3_GB_RUNNING){if(!end_of_turn(b,p,came_in|b->dragged))goto failed;check_outcome(b);}
-    /* The hero's forced choice comes first: the turn stops here (after the
-     * experience) and c3_general_battle_replace finishes the replacements.
-     * A decided battle sends nobody out (#96): the faint check's send-outs
-     * run only while nobody has won (fightFloorLoopValidFightTrainer), so
-     * after the last foe or the hero's last Pokemon falls only the
-     * experience is paid before the outcome lines. */
-    if(b->outcome!=C3_GB_RUNNING)award_fainted(p,b);
-    else if(b->turn<C3_GB_MAX_TURNS&&(b->replace_pending=replace_wanted(b)))award_fainted(p,b);
-    else if(!replace_fainted(p,b,NULL))goto failed;
-    if(b->outcome==C3_GB_RUNNING&&b->turn>=C3_GB_MAX_TURNS)b->outcome=C3_GB_DRAW;
-    if(b->outcome!=C3_GB_RUNNING&&b->link){
-        unsigned foe=1u-b->viewer;int won=b->outcome==(b->viewer?C3_GB_LOST:C3_GB_WON);
-        if(b->outcome==C3_GB_DRAW)say(b,C3_GB_EVENT_OUTCOME,255,255,0,"The battle with %s ended in a draw.",b->side_name[foe]);
-        else say(b,C3_GB_EVENT_OUTCOME,255,255,0,won?"You won the battle against %s!":"You lost the battle against %s...",b->side_name[foe]);
-    }else if(b->outcome!=C3_GB_RUNNING&&b->info.cpu_side0)
-        say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_DRAW?"The battle ended in a draw.":"%s %s won the battle!",
-            b->outcome==C3_GB_WON?b->info.side0_title:b->info.title,b->outcome==C3_GB_WON?b->info.side0_trainer:b->info.trainer);
-    else if(b->outcome==C3_GB_LOST){
-        /* fightActionFlowSyuuryou on a loss (buff 3): fight_common 0x7547
-         * "{13} is out of usable POKeMON!", the trainer's win line (trainer
-         * status 8/1, not in the battle pack), then 0x7548 "{13} whited
-         * out!"; control 0x13 is the hero trainer's name. The whiteout
-         * itself (money, party, return point) is fn_8020DAD0's, after the
-         * battle (c3_battle_story_apply). */
-        const char *w=b->side_name[0][0]?b->side_name[0]:"Player";
-        say(b,C3_GB_EVENT_OUTCOME,255,255,0,"%s is out of usable\nPOK\xc3\xa9MON!",w);
-        say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s whited out!",w);
-    }else if(b->outcome!=C3_GB_RUNNING){
-        say(b,C3_GB_EVENT_OUTCOME,255,255,0,b->outcome==C3_GB_WON?"You defeated %s %s!":
-            "The battle with %s %s ended in a draw.",b->info.title,b->info.trainer);
-        if(pays_prize(b))say_prize(b);
-    }
+    if(!turn_rest(b,p,&run))goto failed;
     *out=*b;ok=1;if(e)e[0]=0;
     goto done;
 failed:fail(e,"Battle turn failed: random-number or table bounds.");

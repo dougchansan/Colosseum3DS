@@ -3468,6 +3468,182 @@ static void check_mirror_move(C3GeneralBattle *b)
     }
 }
 
+/* #120, thirteenth batch: Baton Pass (127, script 0x803775BE). The hero's
+ * party is `n` strong, the lead at 90 speed passes; a lone foe acts after. */
+static void bp_setup(C3GeneralBattle *b, uint32_t seed, unsigned n, uint16_t foe_move, int choose)
+{
+    const unsigned sp[4] = {90, 1, 20, 3};
+    setup(b, seed, sp, n);
+    lead(b)->moves[0] = 226; lead(b)->moves[1] = 150; partner(b)->moves[1] = 150;
+    b->party[1][b->active[1][1]].hp = 0;
+    foes_use(b, foe_move); b->choose_replace = (uint8_t)choose;
+}
+static void bp_turn(C3GeneralBattle *b)
+{
+    const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static unsigned moved_by(const C3GeneralBattle *b, unsigned pos)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i) n += b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == pos;
+    return n;
+}
+static void check_baton_pass(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    static const C3GeneralTurnRun none;
+    typed_row(226, 127, 0, 0, 5, 0);
+    typed_row(150, 85, 0, 0, 5, 0);
+    typed_row(1, 0, 40, 0, 0, 0);
+    CHECK(c3_general_effect_modelled(127));
+    {   /* What goes over and what does not. */
+        bp_setup(b, 6000, 4, 150, 0);
+        C3GeneralMon *o = lead(b);
+        const int8_t st[7] = {3, -2, 1, -1, 2, -3, 1};
+        memcpy(o->stages, st, sizeof st);
+        o->focus_energy = 1; o->confusion = 0; o->trapped_by = 3; o->seeded_by = 3; o->rooted = 1; o->mud_sport = 1; o->water_sport = 1;
+        o->curled = o->minimized = o->identified = o->flash_fire = o->tormented = 1; o->charged = 2; o->yawn = 2;
+        o->rage = 0; o->mirror_move = 1; o->mirror_from[0] = 1; o->called_move = 1; o->bound_by = 3; o->bound_move = 1; o->bound_turns = 4; o->fury = 3;
+        o->status = C3_GB_TOXIC; o->toxic_count = 5; o->encore_move = 226; o->encore_turns = 3; o->disabled_move = 4; o->disable_turns = 3;
+        b->party[0][2].hp = 500;
+        bp_turn(b);
+        C3GeneralMon *n = &b->party[0][2]; o = &b->party[0][0];
+        CHECK(b->active[0][0] == 2 && b->active[0][1] == 1 && !b->replace_pending && !b->passing);
+        CHECK(!memcmp(n->stages, st, sizeof st) && n->focus_energy && n->trapped_by == 3 && n->seeded_by == 3 && n->rooted && n->mud_sport && n->water_sport);
+        CHECK(!n->curled && !n->minimized && !n->identified && !n->flash_fire && !n->tormented && !n->charged && !n->yawn && !n->status && !n->toxic_count);
+        CHECK(!n->mirror_move && !n->mirror_from[0] && !n->called_move && !n->bound_by && !n->bound_turns && !n->fury && !n->encore_turns && !n->disable_turns && !n->last_move);
+        CHECK(!o->stages[0] && !o->focus_energy && !o->trapped_by && !o->seeded_by && !o->rooted && !o->mud_sport && !o->water_sport && !o->last_move);
+        CHECK(o->pp[0] == 29 && o->status == C3_GB_TOXIC && !o->toxic_count && o->hp == 999);
+        /* Its first end of turn: Ingrain 62 more, Leech Seed 124 less. */
+        CHECK(count_text(b, "nutrients", 0) == 1 && n->hp == 500 + 62 - 124 && n->fresh == 1);
+        CHECK(c3_general_battle_trapped(b, 0));
+        /* No "come back": a silent recall, then "Go". */
+        int go = text_at(b, "Go, HERO!");
+        CHECK(count_text(b, "come back", -1) == 0 && go > 1 && b->events[go - 1].kind == C3_GB_EVENT_SWITCH && !b->events[go - 1].text[0]);
+        CHECK(b->events[go - 1].mon[0] == 0 && b->events[go].mon[0] == 2 && b->events[go - 2].kind == C3_GB_EVENT_MOVE && b->events[go - 2].move == 226);
+        CHECK(!c3_general_view_send_out(b, (uint32_t)go - 1, NULL, NULL) && c3_general_view_send_out(b, (uint32_t)go, NULL, NULL));
+        bp_setup(b, 6001, 4, 150, 0); lead(b)->confusion = 4;
+        for (uint32_t k = 0; k < 20 && b->active[0][0] == 0; ++k) { bp_setup(b, 6001 + k, 4, 150, 0); lead(b)->confusion = 4; bp_turn(b); }
+        CHECK(b->active[0][0] == 2 && b->party[0][2].confusion == 3 && !b->party[0][0].confusion);
+    }
+    {   /* Only an empty bench fails it: no reserve, or a fainted one. */
+        bp_setup(b, 6010, 2, 150, 1); bp_turn(b);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && !b->replace_pending && b->active[0][0] == 0 && lead(b)->pp[0] == 29 && lead(b)->last_move == 226);
+        bp_setup(b, 6011, 3, 150, 1); b->party[0][2].hp = 0; bp_turn(b);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && !b->replace_pending && b->active[0][0] == 0);
+    }
+    {   /* The hero's choice: the turn stops at the move, before the foe and
+         * the turn's end; the choice then plays the rest of it. */
+        bp_setup(b, 6020, 4, 1, 1); lead(b)->rooted = 1; b->party[0][3].hp = 500;
+        uint32_t turn = b->turn + 1;
+        bp_turn(b);
+        CHECK(b->replace_pending == 1 && b->passing && b->outcome == C3_GB_RUNNING && b->active[0][0] == 0 && b->turn == turn);
+        CHECK(b->events[b->event_count - 1].kind == C3_GB_EVENT_MOVE && moved_by(b, 2) == 0 && moved_by(b, 1) == 0 && lead(b)->pp[0] == 29);
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(!c3_general_battle_turn(b, &pack, c, error) && strstr(error, "send out"));
+        CHECK(!c3_general_battle_can_replace(b, 0, 0, 255) && !c3_general_battle_can_replace(b, 0, 1, 255) && !c3_general_battle_can_replace(b, 1, 2, 255));
+        CHECK(c3_general_battle_can_replace(b, 0, 2, 255) && c3_general_battle_can_replace(b, 0, 3, 255));
+        const uint8_t self[2] = {0, 255}, pick[2] = {3, 255};
+        CHECK(!c3_general_battle_replace(b, &pack, self, error) && b->passing && b->replace_pending == 1);
+        CHECK(c3_general_battle_replace(b, &pack, pick, error));
+        CHECK(!b->passing && !b->replace_pending && b->active[0][0] == 3 && b->turn == turn && !memcmp(&b->run, &none, sizeof none));
+        CHECK(b->events[0].kind == C3_GB_EVENT_SWITCH && !b->events[0].text[0] && !strcmp(b->events[1].text, "Go, HERO!") && b->log_start_mon[0] == 0);
+        CHECK(moved_by(b, 2) == 1 && moved_by(b, 1) == 1 && moved_by(b, 0) == 0);
+        CHECK(lost_by(b, 0, 2) > 0 && b->party[0][0].hp == 999 && b->party[0][3].hp == 500 - lost_by(b, 0, 2) + 62);
+        CHECK(!c3_general_battle_replace(b, &pack, pick, error));
+        bp_turn(b); CHECK(b->turn == turn + 1);
+    }
+    for (uint32_t k = 0; k < 12; ++k) {   /* The automatic pick, chosen by hand, gives the same battle; whoever is faster. */
+        const uint8_t pick[2] = {2, 255};
+        bp_setup(&a, spread(k) + 6030, 4, 1, 0); bp_setup(b, spread(k) + 6030, 4, 1, 1);
+        if (k & 1u) mark(&a)->stats[5] = mark(b)->stats[5] = 200;
+        if (k & 2u) partner(&a)->stats[5] = partner(b)->stats[5] = 150;
+        bp_turn(&a); bp_turn(b);
+        unsigned foe = moved_by(b, 2), mate = moved_by(b, 1);
+        CHECK(foe == (k & 1u) && mate == (k >> 1 & 1u) && b->passing);
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && c3_general_battle_hash(b) == c3_general_battle_hash(&a));
+        CHECK(foe + moved_by(b, 2) == 1 && mate + moved_by(b, 1) == 1 && b->active[0][0] == 2);
+    }
+    {   /* Both pass in one turn: the second may bring the first back. */
+        const uint8_t one[2] = {2, 255}, two[2] = {255, 0};
+        bp_setup(b, 6040, 4, 150, 1); partner(b)->moves[1] = 226; partner(b)->stats[5] = 80; lead(b)->stages[0] = 2; partner(b)->stages[1] = 1;
+        bp_turn(b);
+        CHECK(b->replace_pending == 1 && c3_general_battle_replace(b, &pack, one, error));
+        CHECK(b->replace_pending == 2 && b->passing && b->active[0][0] == 2 && b->active[0][1] == 1 && moved_by(b, 2) == 0);
+        CHECK(c3_general_battle_can_replace(b, 1, 0, 255) && c3_general_battle_can_replace(b, 1, 3, 255) && !c3_general_battle_can_replace(b, 1, 2, 255));
+        CHECK(c3_general_battle_replace(b, &pack, two, error) && !b->replace_pending && !b->passing);
+        CHECK(b->active[0][0] == 2 && b->active[0][1] == 0 && b->party[0][2].stages[0] == 2 && b->party[0][0].stages[1] == 1 && !b->party[0][0].stages[0]);
+        CHECK(moved_by(b, 2) == 1);
+    }
+    {   /* The passer's own holds: Mean Look stays, Attract, a bind and the
+         * foe's Mirror Move record end. An ordinary switch frees them all. */
+        for (unsigned swap = 0; swap < 2; ++swap) {
+            bp_setup(b, 6050, 4, 150, 0);
+            mark(b)->trapped_by = 1; mark(b)->love = 1; mark(b)->bound_by = 1; mark(b)->bound_turns = 5; mark(b)->bound_move = 1; mark(b)->mirror_move = 1; mark(b)->seeded_by = 1;
+            const C3GeneralCommand c[2] = {{(uint8_t)swap, (uint8_t)(swap ? 2 : 0), 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error) && b->active[0][0] == 2);
+            CHECK(mark(b)->trapped_by == !swap && !mark(b)->love && !mark(b)->bound_by && !mark(b)->mirror_move && mark(b)->seeded_by == 1);
+        }
+        /* A reserve foe is never held by it. */
+        bp_setup(b, 6051, 4, 150, 0); p_reserves(b); bp_turn(b);
+        CHECK(!mark(b)->trapped_by && !b->party[1][2].trapped_by);
+    }
+    {   /* An ordinary switch starts bad poison's count again too. */
+        bp_setup(b, 6055, 4, 150, 0); lead(b)->status = C3_GB_TOXIC; lead(b)->toxic_count = 6;
+        const C3GeneralCommand c[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && b->party[0][0].status == C3_GB_TOXIC && !b->party[0][0].toxic_count);
+        bp_setup(b, 6056, 4, 150, 0); lead(b)->status = C3_GB_TOXIC; lead(b)->status_turns = 2; lead(b)->ability = 0x1E;
+        bp_turn(b); CHECK(!b->party[0][0].status && !b->party[0][0].status_turns);
+    }
+    {   /* Pursuit does not catch it: an ordinary hit on the newcomer. */
+        typed_row(228, 128, 40, 17, 0, 0);
+        for (uint32_t k = 0; k < 12; ++k) {
+            bp_setup(b, spread(k) + 6060, 4, 228, 0); partner(b)->hp = 0; bp_turn(b);
+            CHECK(b->party[0][0].hp == 999 && b->party[0][2].hp >= 999 - 19 && b->party[0][2].hp <= 999 - 16);
+            CHECK(event_at(b, C3_GB_EVENT_MOVE, 2, 0) > text_at(b, "Go, HERO!"));
+        }
+    }
+    {   /* The newcomer: its entry ability, its share of the experience, no
+         * Speed Boost on the turn it comes in. */
+        bp_setup(b, 6070, 4, 150, 0); b->party[0][2].ability = 0x16; bp_turn(b);
+        CHECK(mark(b)->stages[0] == -1 && (b->party[1][b->active[1][0]].participated >> 2 & 1u));
+        bp_setup(b, 6071, 4, 150, 0); b->party[0][2].ability = 0x03; lead(b)->stages[4] = 2; bp_turn(b);
+        CHECK(b->party[0][2].stages[4] == 2);
+        bp_turn(b); CHECK(b->party[0][2].stages[4] == 3);
+    }
+    {   /* The rest of the turn may end the battle, or need a replacement. */
+        const uint8_t pick[2] = {2, 255}, next3[2] = {3, 255};
+        bp_setup(b, 6080, 4, 150, 1); mark(b)->hp = 1; partner(b)->moves[1] = 1;
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 2}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && b->passing && c3_general_battle_replace(b, &pack, pick, error));
+        CHECK(b->outcome == C3_GB_WON && count_text(b, "You defeated", -1) == 1 && !b->replace_pending);
+        CHECK(b->party[0][2].exp > b->party[0][3].exp);   /* the newcomer shares in it */
+        bp_setup(b, 6081, 4, 1, 1); b->party[0][2].hp = 1; bp_turn(b);
+        for (uint32_t k = 0; k < 12; ++k) {
+            bp_setup(b, spread(k) + 6081, 4, 1, 1); b->party[0][2].hp = 1; bp_turn(b);
+            CHECK(c3_general_battle_replace(b, &pack, pick, error) && !b->passing);
+            if (!b->party[0][2].hp) break;
+        }
+        CHECK(!b->party[0][2].hp && b->replace_pending == 1 && !b->passing);
+        CHECK(c3_general_battle_replace(b, &pack, next3, error) && b->active[0][0] == 3 && !b->replace_pending && moved_by(b, 2) == 0);
+    }
+    {   /* A foe passes at once, and nobody waits in a link battle or for a
+         * computer trainer on the hero's side. */
+        bp_setup(b, 6090, 4, 226, 1); p_reserves(b); lead(b)->moves[0] = 150; mark(b)->stages[2] = 4;
+        bp_turn(b);
+        CHECK(b->active[1][0] == 2 && !b->replace_pending && b->party[1][2].stages[2] == 4 && b->events[text_at(b, "sent out")].mon[2] == 2);
+        bp_setup(b, 6091, 4, 150, 1); b->link = 1;
+        const C3GeneralCommand c[4] = {{0, 0, 2}, {0, 1, 0}, {0, 0, 0}, {0, 0, 0}};
+        CHECK(c3_general_battle_turn_link(b, &pack, c, error) && b->active[0][0] == 2 && !b->replace_pending && !b->passing);
+        bp_setup(b, 6092, 4, 150, 1); b->link = 1; b->owner_split = 1; b->owner[0][1] = b->owner[0][2] = 1;
+        CHECK(c3_general_battle_turn_link(b, &pack, c, error) && b->active[0][0] == 3);
+        bp_setup(b, 6093, 4, 150, 1); b->link = 1; b->owner_split = 1; b->owner[0][1] = b->owner[0][3] = 1;
+        lead(b)->moves[0] = 150; partner(b)->moves[1] = 226;
+        CHECK(c3_general_battle_turn_link(b, &pack, c, error) && b->active[0][0] == 0 && b->active[0][1] == 3);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -3615,7 +3791,8 @@ int main(void)
     check_rage(&b);
     check_ingrain(&b);
     check_mirror_move(&b);
+    check_baton_pass(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass ok");
     return 0;
 }
