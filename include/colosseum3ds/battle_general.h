@@ -312,6 +312,15 @@ typedef struct C3GeneralBattle {
     uint8_t safeguard[2], mist[2];
     /* Spikes laid on each side's ground (side joutai 0x4A), 0..3 layers. */
     uint8_t spikes[2];
+    /* What waits at a battle position, whoever stands there by then (#120).
+     * Wish (joutai 0x35): 2, then 1; wish_by is the wisher's party index on
+     * that side, for its name. Future Sight and Doom Desire (0x34) by the
+     * position they will strike: 3 down to 1, the user's position, the move
+     * and the damage worked out at its use, before the random factor. */
+    uint8_t wish[4], wish_by[4];
+    uint8_t future[4], future_by[4];
+    uint16_t future_move[4];
+    uint32_t future_damage[4];
     /* Weather (#102; fightFloorGetNowTenkouDataId): 0 none, 1 sun, 2 rain,
      * 3 sandstorm, 4 hail. weather_turns counts down from 5 for a move's
      * weather; weather_permanent marks an ability's (Drizzle, Sand Stream,

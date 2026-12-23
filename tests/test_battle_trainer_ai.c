@@ -813,6 +813,41 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Wish (Hit179) and Future Sight, Doom Desire (Hit148, Damage148),
+         * whose value function is a name alone: 0x3E, or 0x3D while one waits. */
+        enum { U_UNTYPED = 1, U_DARK = 2, U_STAB = 4, U_HELPED = 8, U_WONDER = 16, U_WEAK = 32 };
+        static const struct { uint16_t move, only, other; uint8_t hit, see, wish, future, how, want; } cases[] = {
+            {273, 0x3E, 6, 1, 1, .want = 2}, {273, 0, 6, 1, 1, .want = 1}, {273, 0x3E, 6, 1, 1, .wish = 4, .want = 0}, {273, 0x3E, 6, 0, 1, .wish = 4, .want = 2}, {273, 0x3E, 6, 1, 0, .wish = 4, .want = 2}, {273, 0x3E, 6, 1, 1, .wish = 11, .future = 15, .want = 2},
+            {248, 0x3E, 6, 1, 1, .want = 2}, {353, 0x3E, 6, 1, 1, .want = 2}, {248, 0, 6, 1, 1, .want = 1}, {248, 0x3E, 6, 1, 1, .future = 1, .want = 0}, {353, 0x3E, 6, 1, 1, .future = 1, .want = 0}, {248, 0x3E, 6, 0, 1, .future = 1, .want = 2}, {248, 0x3E, 6, 1, 0, .future = 1, .want = 2}, {248, 0x3E, 6, 1, 1, .wish = 15, .future = 14, .want = 2},
+            {248, 0x3E, 6, 1, 1, .how = U_DARK, .want = 2}, {248, 0x3E, 6, 1, 1, .how = U_WONDER | U_UNTYPED, .want = 2}, {248, 0x40, 6, 1, 1, .how = U_DARK, .want = 1},
+            {248, 0x44, 33, 1, 1, .want = 0}, {248, 0x44, 34, 1, 1, .want = 2}, {248, 0x44, 34, 1, 1, .how = U_DARK, .want = 2}, {248, 0x44, 33, 1, 1, .how = U_STAB, .want = 0}, {248, 0x44, 33, 1, 1, .how = U_WEAK, .want = 0}, {248, 0x44, 33, 1, 1, .how = U_HELPED, .want = 2}};
+        static const uint16_t codes[] = {0x3E, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{273, 179, 0, 0, 5}, {248, 148, 80, 14, 0}, {353, 148, 120, 8, 0}, {6, 85, 0, 0, 5}, {33, 0, 100, 10, 0}, {34, 0, 60, 10, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == cases[i].only ? codes[k] == 0x40 ? (uint32_t)-100 : 20 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40, *types = pack.bytes + pack.types_at;
+            row1[0x13] = 1; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = 1; row1[0xB] = !(how & U_UNTYPED); row1[0x19] = 0; row1[0xE] = 1;
+            for (unsigned d = 0; d < 18; ++d) { p16(types + 14 * 44 + 8 + d * 2, d == 17 ? 0x43 : d == 1 ? 0x41 : 0x3F); p16(types + 10 * 44 + 8 + d * 2, 0x3F); }
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = rows[k].range; m[4] = 100; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = cases[i].other; f->pp[1] = 10; f->ability = 0; f->hp = f->max_hp = y->hp = y->max_hp = 999;
+                f->types[0] = f->types[1] = how & U_STAB ? 14 : 3; f->helping = !!(how & U_HELPED); y->types[0] = y->types[1] = how & U_DARK ? 17 : how & U_WEAK ? 1 : 3; y->ability = how & U_WONDER ? 0x19 : 0;
+                f->stats[1] = f->stats[3] = 200; y->stats[2] = y->stats[4] = 100;
+                for (unsigned q = 0; q < 4; ++q) { b.wish[q] = cases[i].wish >> q & 1; b.future[q] = cases[i].future >> q & 1; }
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 98 score case %u (move %u code %x): %u\n", i, cases[i].move, cases[i].only, picks);
+            CHECK(ok);
+        }
+    }
     {   /* The trainer knows what a Hidden Power is: its power in the estimate
          * (against a Dark 50), its type for Charge, for switching out, and
          * for the Pokemon it sends in (0x1F, 0x22 and the hero's, 0x23). */

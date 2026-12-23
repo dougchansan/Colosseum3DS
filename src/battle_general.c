@@ -486,7 +486,7 @@ enum {
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
     E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,E_MAGIC_COAT=183,
     E_DREAM_EATER=8,E_SMELLING_SALT=171,E_REVENGE=185,E_CRASH=45,E_TRIPLE_KICK=104,
-    E_FOCUS_PUNCH=170,E_TEETER_DANCE=199,
+    E_FOCUS_PUNCH=170,E_FUTURE_SIGHT=148,E_WISH=179,E_TEETER_DANCE=199,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -502,6 +502,7 @@ enum {
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
 #define MOVE_FOCUS_PUNCH 264u
+#define MOVE_DOOM_DESIRE 353u
 #define MOVE_REVENGE 279u
 #define MOVE_HEAL_BELL 215u
 #define MOVE_SNORE 173u
@@ -610,7 +611,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
-    case E_FOCUS_PUNCH:case E_TEETER_DANCE:return 1;
+    case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:return 1;
     default:return 0;
     }
 }
@@ -1269,7 +1270,9 @@ static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
 }
 /* stock: 0, or for Spit Up (fn_8021C308) the Stockpile count its damage is
  * multiplied by; its script has neither a critical hit nor the random factor.
- * critical: NULL for a hit whose script never asks for one (a crash). */
+ * critical: NULL for a hit whose script never asks for one (a crash). num:
+ * NULL for Future Sight's base (fn_80232110 and Helping Hand alone): no
+ * types, STAB or random factor, and so no draw. */
 static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,
                   unsigned power,unsigned stock,uint32_t *out,int *critical,unsigned *num,unsigned *den)
 {
@@ -1284,8 +1287,8 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     /* fn_802274F0 skips STAB, Levitate, type effectiveness and Wonder Guard
      * for Struggle and Shadow Rush: neutral, no effectiveness message. */
     int typeless=id==STRUGGLE||id==SHADOW_RUSH;
-    if(typeless)*num=*den=1;
-    else if(!effectiveness(p,type,y,num,den)){*out=0;return 1;}
+    if(num&&typeless)*num=*den=1;
+    else if(num&&!effectiveness(p,type,y,num,den)){*out=0;return 1;}
     /* WS_CRITICAL_CHECK's stages over the table at 0x80478D58: +1 for a high-critical move, +2 with Focus Energy (#120), at most 4. */
     static const uint8_t crit_table[5]={16,8,4,3,2};
     unsigned crit_stage=(be16(mv+26)==E_HIGH_CRITICAL?1u:0u)+(x->focus_energy?2u:0u),crit_rate=crit_table[crit_stage>4?4:crit_stage];
@@ -1341,6 +1344,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     if(x->flash_fire&&type==10)v=v*15u/10u;
     if(!v&&!special)v=1;
     v+=2u;
+    if(!num){*out=x->helping?v*15u/10u:v;return 1;}
     if(stock)v*=stock;
     if(*critical)v*=2u;
     /* The script's damage multiplier (fightWaza 0x2C, floor 0x39 = 2), with
@@ -2045,6 +2049,19 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             y->confusion=(uint8_t)(2+r);
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}
         return 1;}
+    /* Future Sight, Doom Desire (0x80377848, fn_80216D9C): only what will
+     * strike the target's position is worked out now, from both as they
+     * are. Neither Protect, hiding nor accuracy is asked, and nothing is
+     * drawn; it fails while one already waits there. 0x75D1, 0x75D3. */
+    if(effect==E_FUTURE_SIGHT){uint8_t one[3];int k=targets_of(b,a,range,c.target,one);uint32_t v;
+        if(k<0)return 0;
+        if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
+        unsigned d=one[0];
+        if(b->future[d])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        if(!damage(b,p,a,d,id,mv,power,0,&v,NULL,NULL,NULL))return 0;
+        b->future[d]=3;b->future_by[d]=(uint8_t)a;b->future_move[d]=id;b->future_damage[d]=v;
+        return id==MOVE_DOOM_DESIRE?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s chose\n%s as its destiny!",who(b,a),name):
+                                    say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s foresaw an attack!",who(b,a));}
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -2127,6 +2144,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(x->imprison||!shared)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->imprison=1;
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sealed the\nopponent's move!",who(b,a));}
+        /* Wish (fn_80215AEC): one at a position; nothing is said. */
+        case E_WISH:
+            if(b->wish[a])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            b->wish[a]=2;b->wish_by[a]=b->active[a/2][a%2];return 1;
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
         case E_INGRAIN:
@@ -2830,8 +2851,8 @@ static int32_t ai_add(int32_t v,int32_t d)
 static int32_t ai_add_scaled(int32_t v,uint8_t x,int32_t code)
 {int16_t f=(int16_t)(x*100/255-50);return ai_add(v,(int16_t)(f*code/50));}
 static int ai_draw(C3GeneralBattle *b,unsigned n,unsigned *out){uint16_t v;if(!c3_battle_rng_next16(&b->rng,&v))return 0;*out=n?v%n:v;return 1;}
-/* fn_802395C8 with the type check flag: Struggle, Shadow Rush, Beat Up and
- * 0x161 count as typeless (9). */
+/* fn_802395C8 with the type check flag: Struggle, Shadow Rush, Future
+ * Sight and Doom Desire count as typeless (9). */
 static unsigned ai_move_type(const uint8_t *ai,uint16_t id,const uint8_t *mv)
 {return ai[0xB]==1&&(id==0xa5||id==0x164||id==0xf8||id==0x161)?9u:mv[2];}
 /* fn_8023793C's result: 0x43 no effect, 0x42 resisted, 0x41 super
@@ -2850,6 +2871,8 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     C3GeneralMon *x=at(b,a),*y=at(b,d);uint8_t row[56];const uint8_t *mv=x?mon_row(p,x,id,row):NULL;
     if(!x||!y||!mv)return 0;
     /* fightTrainerAiWazaDamage091: below nothing when it would heal. */
+    if(be16(mv+26)==E_FUTURE_SIGHT){uint32_t v=0;   /* Damage148: what it would store */
+        return damage(b,p,a,d,id,mv,be16(mv+22),0,&v,NULL,NULL,NULL)?v:0;}
     if(be16(mv+26)==E_PAIN_SPLIT)return y->hp-((unsigned)x->hp+y->hp)/2u;
     unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
     if(!power)return 0;
@@ -2949,6 +2972,10 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         unsigned eff=mv?be16(mv+26):0u,can=0x3C;
         if(eff==E_MUD_SPORT||eff==E_WATER_SPORT||eff==E_INGRAIN)
             can=ai[0x15]==1&&ai[5]==1&&(eff==E_INGRAIN?x->rooted:eff==E_MUD_SPORT?x->mud_sport:x->water_sport)?0x3Du:0x3Eu;
+        /* Wish (Hit179), Future Sight and Doom Desire (Hit148), of that kind
+         * too: one already waits at the position. */
+        if(eff==E_WISH||eff==E_FUTURE_SIGHT)
+            can=ai[0x15]==1&&ai[5]==1&&(eff==E_WISH?b->wish[pos]:b->future[target])?0x3Du:0x3Eu;
         /* Imprison (Hit192), of that kind too: in force already, or no foe
          * out shares a move. */
         if(eff==E_IMPRISON){int shared=0;unsigned foe=(1u-pos/2u)*2u;
@@ -3014,8 +3041,9 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
                 (eff==E_DREAM_EATER&&!(ai[5]==1&&y->status==C3_GB_SLEEP))||
                 (eff==E_OHKO&&(x->level<y->level||(ai[0xC]==1&&y->ability==AB_STURDY)))))can=0x3D;}
         /* The attacks' hit functions (Hit000 and its kin) refuse what the
-         * type cannot touch; Pain Split's and Fake Out's do not ask. */
-        if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
+         * type cannot touch; Pain Split's, Fake Out's and Future Sight's do
+         * not ask. */
+        if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&eff!=E_FUTURE_SIGHT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
         /* Teeter Dance (ValueHurahuradansu, Hit199): what the partner has
          * against confusion; one foe it would confuse is enough. */
         if(eff==E_TEETER_DANCE){int any=0;const C3GeneralMon *o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
@@ -3781,6 +3809,34 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
     free(b);return ok;
 }
 static int order_actors(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralCommand *cmd,int use_pri,uint8_t ary[4]);
+static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b);
+/* Future Sight and Doom Desire land (fn_80230318, 0x80378F39) at the end of
+ * the second turn after their use, once everyone's own effects and the
+ * experience for those are done: position by position (0, 2, 1, 3), on
+ * whoever stands there; an empty one keeps its count. The accuracy step is
+ * taken now, by the Pokemon at the user's position or else its partner,
+ * though that one has fainted too (target kind 0xE is the slot itself);
+ * the miss script first clears every other mark, so all misses read "But it
+ * failed!". Then the random factor. Bide and Destiny Bond take no notice,
+ * Rage does. */
+static int future_lands(C3GeneralBattle *b,const C3BattlePack *p)
+{
+    static const uint8_t turn[4]={0,2,1,3};
+    award_fainted(p,b);
+    for(unsigned k=0;k<4;++k){unsigned d=turn[k],by=b->future_by[d],r;C3GeneralMon *y=at(b,d);int hit=0;
+        if(!alive(b,d)||!b->future[d]||--b->future[d])continue;
+        if(!alive(b,by)&&at(b,by^1u))by^=1u;
+        const uint8_t *mv=move_row(p,b->future_move[d]);
+        if(!mv||!at(b,by))continue;
+        if((!y->vanish||y->locked_by==by+1u)&&!hit_roll(b,by,d,mv,E_FUTURE_SIGHT,&hit))return 0;
+        char name[C3_GB_NAME];c3_battle_pack_move_name(p,b->future_move[d],name);
+        if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s took\n%s's attack!",who(b,d),name))return 0;
+        if(!hit){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!"))return 0;continue;}
+        if(!roll(b,16,&r))return 0;
+        if(!hurt_as(b,d,b->future_damage[d]*(85u+r)/100u,0,0)||(!y->hp&&!faint_message(b,d))||!rage_builds(b,by,d))return 0;
+        award_fainted(p,b);}
+    return 1;
+}
 /* fn_80213270: the side counters first (Reflect, Light Screen:
  * fn_802317E4), then each Pokemon in speed order (fn_80230568: poison /8,
  * bad poison max/16 x count, burn /8, each stopping at a faint), then the
@@ -3801,6 +3857,16 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
     for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);if(m){m->flinch=0;m->protect=0;m->helping=0;}}
     uint8_t ary[4];
     if(!order_actors(b,p,NULL,0,ary))return 0;
+    /* Wish (fn_80232024, 0x80379052), before the weather: whoever stands
+     * at the position gets half its own max HP; the turn after
+     * its use, or later when nobody stood there. 0x75E3, the bar, 0x7576,
+     * or 0x7577 at full HP. */
+    for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
+        if(!m||!m->hp||!b->wish[pos]||--b->wish[pos])continue;
+        int full=m->hp>=m->max_hp;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's WISH came true!",b->party[pos/2][b->wish_by[pos]].name)||
+           (!full&&!set_hp(b,pos,m->hp+m->max_hp/2u))||
+           !say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,full?"%s's HP is full!":"%s regained health!",who(b,pos)))return 0;}
     /* fn_802317E4's weather block, after the side counters: rain, then
      * sandstorm, sun, hail (only one is ever up). A move's weather counts
      * up to its 5 turns and ends with a message; an ability's goes on. A
@@ -3919,6 +3985,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
         if(m->hyper&&!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is in Hyper Mode!",m->name))return 0;
     }
+    if(!future_lands(b,p))return 0;
     /* Perish Song's counts (fn_802301A8): a pass of its own after everyone's
      * other effects, in the same order, decided battle or not. 3 at the end
      * of the turn it was used, then 2, 1 and, on 0, the faint: the bar,
@@ -4187,6 +4254,9 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
     memcpy(buf+23,b->active,4);memcpy(buf+27,b->screens,4);
     buf[31]=b->weather;buf[32]=b->weather_turns;buf[33]=b->weather_permanent;
     memcpy(buf+34,b->safeguard,2);memcpy(buf+36,b->mist,2);memcpy(buf+38,b->spikes,2);n=40;MIX(n);
+    memcpy(buf,b->wish,4);memcpy(buf+4,b->wish_by,4);memcpy(buf+8,b->future,4);memcpy(buf+12,b->future_by,4);
+    for(unsigned q=0;q<4;++q){put16(buf+16+2*q,b->future_move[q]);put32(buf+24+4*q,b->future_damage[q]);}
+    n=40;MIX(n);
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<b->party_count[s]&&i<C3_GB_PARTY;++i){
         const C3GeneralMon *m=&b->party[s][i];
         put16(buf,m->species);put16(buf+2,m->hp);put16(buf+4,m->max_hp);
@@ -4234,6 +4304,10 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
     {uint8_t q=out->safeguard[0];out->safeguard[0]=out->safeguard[1];out->safeguard[1]=q;
      q=out->mist[0];out->mist[0]=out->mist[1];out->mist[1]=q;
      q=out->spikes[0];out->spikes[0]=out->spikes[1];out->spikes[1]=q;}
+#define SWAP(f,type) do{type v=out->f[q];out->f[q]=out->f[q+2];out->f[q+2]=v;}while(0)
+    for(unsigned q=0;q<2;++q){SWAP(wish,uint8_t);SWAP(wish_by,uint8_t);SWAP(future,uint8_t);SWAP(future_by,uint8_t);SWAP(future_move,uint16_t);SWAP(future_damage,uint32_t);}
+#undef SWAP
+    for(unsigned q=0;q<4;++q)if(out->future_move[q])out->future_by[q]=flip(out->future_by[q]);
     uint8_t t;
     t=out->party_count[0];out->party_count[0]=out->party_count[1];out->party_count[1]=t;
     for(unsigned k=0;k<2;++k){t=out->active[0][k];out->active[0][k]=out->active[1][k];out->active[1][k]=t;

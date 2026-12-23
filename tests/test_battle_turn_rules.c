@@ -5654,6 +5654,187 @@ static void check_teeter_and_focus(C3GeneralBattle *b)
     z_more = NULL;
 }
 
+/* Wish (179, fn_80215AEC, fn_80232024) and Future Sight / Doom Desire (148,
+ * fn_80216D9C, fn_80230318) (#120): what waits at a position. */
+static void wf_next(C3GeneralBattle *b, uint16_t move)
+{
+    lead(b)->moves[0] = move; C3GeneralCommand c[2] = {{0, 0, 2}, idle};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static void wf_low(C3GeneralBattle *b) { p_alone(b); lead(b)->hp = 100; }
+static void wf_second(C3GeneralBattle *b) { partner(b)->moves[1] = 273; snprintf(partner(b)->name, sizeof partner(b)->name, "BETA"); }
+static void wf_two(C3GeneralBattle *b) { other_foe(b)->hp = 999; }
+static void wf_neutral(C3GeneralBattle *b)
+{
+    p_alone(b);
+    for (unsigned q = 0; q < 4; ++q) { C3GeneralMon *m = &b->party[q / 2][b->active[q / 2][q % 2]]; m->types[0] = m->types[1] = 3; m->ability = 0; }
+    lead(b)->stats[1] = 210; lead(b)->stats[3] = 190; mark(b)->stats[2] = 120; mark(b)->stats[4] = 140;
+}
+static void wf_screened(C3GeneralBattle *b) { wf_neutral(b); b->screens[1][0] = 5; b->screens[1][1] = 5; }
+static void wf_burnt(C3GeneralBattle *b) { wf_neutral(b); lead(b)->status = C3_GB_BURN; }
+static void wf_raised(C3GeneralBattle *b) { wf_neutral(b); lead(b)->stages[0] = 2; lead(b)->stages[2] = 3; mark(b)->stages[1] = -1; mark(b)->stages[3] = -2; }
+static void wf_huge(C3GeneralBattle *b) { wf_neutral(b); lead(b)->ability = 0x25; }
+static void wf_stab(C3GeneralBattle *b) { wf_neutral(b); lead(b)->types[0] = 14; lead(b)->types[1] = 8; }
+static void wf_dark(C3GeneralBattle *b) { wf_neutral(b); mark(b)->types[0] = mark(b)->types[1] = 17; }
+static void wf_wonder(C3GeneralBattle *b) { wf_neutral(b); mark(b)->ability = 0x19; }
+static void wf_crit(C3GeneralBattle *b) { wf_neutral(b); b->info.critical = 1; lead(b)->focus_energy = 1; }
+static void wf_guard(C3GeneralBattle *b) { wf_neutral(b); mark(b)->protect = 1; }
+static void wf_hidden(C3GeneralBattle *b) { wf_neutral(b); mark(b)->vanish = 1; }
+static void wf_helped(C3GeneralBattle *b) { wf_neutral(b); partner(b)->hp = 999; partner(b)->moves[1] = 270; }
+static void wf_assist(C3GeneralBattle *b) { wf_neutral(b); partner(b)->hp = 999; memset(partner(b)->moves, 0, sizeof partner(b)->moves); partner(b)->moves[0] = 248; partner(b)->moves[1] = 2; }
+/* The turn a waiting Future Sight of damage v from `by` strikes position 2. */
+static void wf_wait(C3GeneralBattle *b, unsigned at, unsigned by, uint16_t id, uint32_t v)
+{
+    b->future[at] = 1; b->future_by[at] = (uint8_t)by; b->future_move[at] = id; b->future_damage[at] = v;
+}
+static uint8_t wf_case;
+static void wf_due(C3GeneralBattle *b)
+{
+    wf_neutral(b); if (wf_case) wf_wait(b, 2, 0, 248, 200);
+    switch (wf_case) {
+    case 3: mark(b)->locked_by = 1; mark(b)->locked_turns = 3; break;   /* 2, 3, 4: it flew up this turn */
+    case 4: mark(b)->locked_by = 2; mark(b)->locked_turns = 3; break;
+    case 5: mark(b)->types[0] = mark(b)->types[1] = 17; break;
+    case 6: mark(b)->protect = 1; b->screens[1][1] = 5; break;
+    case 7: mark(b)->hp = 1; mark(b)->protect = 2; break;
+    case 8: partner(b)->hp = 999; b->future_by[2] = 1; lead(b)->stages[5] = 6; partner(b)->stages[5] = -6; break;
+    default: break;
+    }
+}
+static void check_wish_and_future(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a, m;
+    uint8_t *rows = pack.bytes + 128; static uint8_t was[18 * 44]; uint8_t *chart = pack.bytes + pack.types_at; memcpy(was, chart, sizeof was);
+    CHECK(c3_general_effect_modelled(179) && c3_general_effect_modelled(148));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0);
+    flagged_row(273, 179, 0, 0, 5); flagged_row(248, 148, 80, 14, 0); flagged_row(353, 148, 120, 8, 0); rows[248 * 56 + 14] = 1;
+
+    CHECK(own_draws(b, 7900, 273, 150, wf_low) == 0);
+    CHECK(lead(b)->hp == 100 && lead(b)->pp[0] == 29 && count_text(b, "WISH", -1) == 0 && count_text(b, "fail", -1) == 0 && b->wish[0] == 1);
+    own_turn(&a, 7900, 150, 150, wf_low, idle); CHECK(a.event_count == b->event_count + 1);   /* 150 has a line, Wish none. */
+    wf_next(b, 273);   /* Again while it waits: no. */
+    CHECK(count_text(b, "But it failed!", 0) == 1 && text_at(b, "HERO's WISH came true!") > text_at(b, "But it failed!") && text_at(b, "HERO regained health!") == text_at(b, "HERO's WISH came true!") + 2);
+    CHECK(lead(b)->hp == 599 && !b->wish[0]);
+    wf_next(b, 273); CHECK(count_text(b, "fail", -1) == 0 && b->wish[0] == 1 && lead(b)->hp == 599);
+    wf_next(b, 150); CHECK(lead(b)->hp == 999 && count_text(b, "regained health!", 0) == 1);
+    own_turn(b, 7901, 273, 150, p_alone, idle); wf_next(b, 150);
+    CHECK(text_at(b, "HERO's HP is full!") == text_at(b, "WISH came true!") + 1 && count_text(b, "regained", -1) == 0 && !b->wish[0]);
+    own_turn(b, 7902, 150, 273, p_alone, idle); mark(b)->hp = 10; wf_next(b, 150);
+    CHECK(mark(b)->hp == 509 && b->events[text_at(b, "WISH came true!")].text[0] == 'F' && !strncmp(b->events[text_at(b, "WISH came true!")].text, "FOE's WISH", 10) && count_text(b, "Foe FOE regained health!", 2) == 1);
+    {   /* The newcomer gets half its own; the name stays the wisher's. */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 7903, sp, 4); lead(b)->moves[0] = 273; foes_use(b, 150); snprintf(lead(b)->name, sizeof lead(b)->name, "ALPHA");
+        C3GeneralCommand c[2] = {{0, 0, 2}, idle}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        unsigned to = 0; while (to == b->active[0][0] || to == b->active[0][1]) ++to;
+        b->party[0][to].hp = 10; b->party[0][to].max_hp = 301; snprintf(b->party[0][to].name, sizeof b->party[0][to].name, "BRAVO");
+        c[0] = (C3GeneralCommand){1, (uint8_t)to, 0}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(b->party[0][to].hp == 160 && count_text(b, "ALPHA's WISH came true!", 0) == 1 && count_text(b, "BRAVO regained health!", 0) == 1);
+    }
+    {
+        const C3GeneralCommand too = {0, 1, 2}; own_turn(b, 7906, 150, 150, wf_second, too); CHECK(!b->wish[0] && b->wish[1] == 1 && b->wish_by[1] == b->active[0][1] && b->active[0][1]);
+        wf_next(b, 150); CHECK(count_text(b, "BETA's WISH came true!", 1) == 1);
+    }
+    own_turn(b, 7904, 273, 150, NULL, idle); const uint8_t slot = b->active[0][0]; lead(b)->hp = 0; { C3GeneralCommand c[2] = {{0, 0, 2}, idle}; CHECK(c3_general_battle_turn(b, &pack, c, error)); }   /* Nobody there: it waits. */
+    CHECK(b->wish[0] == 1 && count_text(b, "WISH", -1) == 0 && b->active[0][0] == 255); b->active[0][0] = slot; lead(b)->hp = 50; wf_next(b, 150); CHECK(lead(b)->hp == 549 && !b->wish[0]);
+    {   /* In speed order, after the screens and before the weather. */
+        own_turn(b, 7905, 150, 150, NULL, idle); unsigned n = 0; static const uint8_t want[3] = {0, 2, 1};
+        for (unsigned q = 0; q < 4; ++q) b->wish[q] = 1;
+        b->screens[0][0] = 1; b->safeguard[1] = 1; b->weather = 3; b->weather_turns = 4; wf_next(b, 150);
+        for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "WISH came true!")) {CHECK(n < 3 && b->events[i].target == want[n]); ++n;}
+        CHECK(n == 3 && b->wish[3] == 1 && text_at(b, "SAFEGUARD faded!") < text_at(b, "WISH came true!") && text_at(b, "SAFEGUARD faded!") > 0 && text_at(b, "sandstorm rages") > text_at(b, "WISH came true!"));
+    }
+
+    /* Used: nothing is drawn, asked or hurt; what is kept is the plain
+     * hit's best roll without STAB, types or a critical hit. */
+    flagged_row(60, 0, 80, 14, 0); flagged_row(211, 0, 120, 8, 0); typed_row(270, 176, 0, 0, 5, 0); rows[270 * 56] = 5; typed_row(19, 155, 70, 2, 0, 100);
+    static const struct { Prep prep, plain; } base[] = {{wf_neutral, wf_neutral}, {wf_screened, wf_screened}, {wf_burnt, wf_burnt}, {wf_raised, wf_raised}, {wf_huge, wf_huge}, {wf_helped, wf_helped},
+        {wf_stab, wf_neutral}, {wf_dark, wf_neutral}, {wf_wonder, wf_neutral}, {wf_crit, wf_neutral}, {wf_guard, wf_neutral}, {wf_hidden, wf_neutral}};
+    unsigned neutral[2] = {0};
+    for (unsigned i = 0; i < sizeof base / sizeof *base; ++i) for (unsigned steel = 0; steel < 2; ++steel) {
+        const uint16_t id = steel ? 353 : 248; unsigned best = 0;
+        for (unsigned d = 0; d < 18; ++d) { p16(chart + 14 * 44 + 8 + d * 2, d == 17 ? 0x43 : 0x3F); p16(chart + 8 * 44 + 8 + d * 2, d == 17 ? 0x41 : 0x3F); }
+        for (uint32_t k = 0; k < 120; ++k) {own_turn(&a, spread(k), steel ? 211 : 60, 150, base[i].plain, idle); if (first_damage(&a) > best) best = first_damage(&a);}
+        CHECK(own_draws(b, 7910 + i, id, 150, base[i].prep) == 0);
+        if (b->future_damage[2] != best || best <= 20 || b->future[2] != 2) fprintf(stderr, "future base %u/%u: %u, plain %u, %u to go\n", i, steel, (unsigned)b->future_damage[2], best, b->future[2]);
+        if (!i) neutral[steel] = best;
+        if (i == 5) CHECK(best == neutral[steel] * 15 / 10);
+        CHECK(best > 20 && b->future_damage[2] == best && b->future[2] == 2 && b->future_by[2] == 0 && b->future_move[2] == id && mark(b)->hp == 999 && lead(b)->pp[0] == 29);
+        CHECK(count_text(b, steel ? "as its destiny!" : "HERO foresaw an attack!", 2) == 1 && count_text(b, steel ? "foresaw" : "destiny", -1) == 0 && count_text(b, "fail", -1) == 0 && count_text(b, "missed", -1) == 0);
+    }
+    own_turn(b, 7930, 248, 150, wf_neutral, idle);
+    {   /* It strikes at the end of the second turn after; till then another fails. */
+        const uint32_t v = b->future_damage[2]; mark(b)->stages[3] = 6;
+        wf_next(b, 353); CHECK(count_text(b, "But it failed!", 0) == 1 && b->future[2] == 1 && b->future_move[2] == 248 && b->future_damage[2] == v && mark(b)->hp == 999);
+        wf_next(b, 150); const unsigned lost = 999u - mark(b)->hp;
+        CHECK(!b->future[2] && lost >= v * 85 / 100 && lost <= v && count_text(b, "Foe FOE took\n", 2) == 1 && count_text(b, "effective", -1) == 0 && first_damage(b) == lost);
+        wf_next(b, 248); CHECK(count_text(b, "foresaw", 2) == 1 && b->future[2] == 2);
+    }
+    {   /* The landing: one accuracy draw, one for the damage, all sixteen. */
+        unsigned seen = 0, bad = 0;
+        for (uint32_t k = 0; k < 160; ++k) {
+            wf_case = 0; own_turn(&a, spread(k), 150, 150, wf_due, idle); wf_case = 1; own_turn(b, spread(k), 150, 150, wf_due, idle);
+            const unsigned lost = 999u - mark(b)->hp; CHECK(b->rng.draws == a.rng.draws + 2 && lost >= 170 && lost <= 200 && lost % 2 == 0);
+            if (lost >= 170 && lost <= 200) seen |= 1u << (lost - 170) / 2;
+        }
+        CHECK(seen == 0xFFFF);
+        static const struct { uint8_t what, acc, draws, hit; } land[] = {{1, 100, 2, 1}, {1, 1, 1, 0}, {1, 0, 1, 1}, {2, 100, 0, 0}, {3, 1, 1, 1}, {4, 100, 0, 0}, {5, 100, 2, 1}, {5, 1, 1, 0}, {6, 100, 2, 1}, {7, 100, 2, 1}};
+        for (unsigned i = 0; i < sizeof land / sizeof *land; ++i) {
+            rows[248 * 56 + 4] = land[i].acc; const uint16_t up = land[i].what >= 2 && land[i].what <= 4 ? 19 : 150;
+            wf_case = 0; own_turn(&a, 7940, 150, up, wf_due, idle); wf_case = land[i].what; own_turn(b, 7940, 150, up, wf_due, idle); CHECK(!mark(b)->vanish == (up == 150));
+            const unsigned fell = land[i].what == 7, hit = !!first_damage(b);
+            if (hit != land[i].hit || (!fell && b->rng.draws - a.rng.draws != land[i].draws)) fprintf(stderr, "landing %u: hit %u draws %d\n", i, hit, (int)(b->rng.draws - a.rng.draws));
+            CHECK(hit == land[i].hit && (fell || b->rng.draws - a.rng.draws == land[i].draws) && !b->future[2] && count_text(b, "Foe FOE took\n", 2) == 1);
+            CHECK(count_text(b, "But it failed!", 2) == !hit && count_text(b, "affect", -1) == 0 && count_text(b, "missed", -1) == 0 && count_text(b, "Foe FOE fainted!", 2) == fell && (!fell || b->outcome == C3_GB_WON));
+        }
+        /* By the one at the user's position, or its partner when that is down. */
+        rows[248 * 56 + 4] = 40; wf_case = 8;
+        for (uint32_t k = 0; k < 60; ++k) {own_turn(b, spread(k), 150, 150, wf_due, idle); bad += !first_damage(b);}
+        CHECK(bad > 40); bad = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            wf_case = 0; own_turn(b, spread(k), 150, 150, wf_due, idle); wf_wait(b, 2, 1, 248, 200); lead(b)->stages[5] = 6; CHECK(b->active[0][1] == 255); wf_next(b, 150); bad += !first_damage(b);
+        }
+        CHECK(!bad); rows[248 * 56 + 4] = 100;
+    }
+    for (unsigned i = 0; i < 2; ++i) {   /* Both of the user's side fall first: it lands all the same, by either. */
+        const unsigned sp[4] = {90, 1, 2, 3}; setup(b, 7945, sp, 4); foes_use(b, 150); lead(b)->moves[0] = 150; wf_wait(b, 2, i, 248, 200);
+        lead(b)->hp = partner(b)->hp = 1; lead(b)->status = partner(b)->status = C3_GB_POISON; wf_next(b, 150);
+        CHECK(count_text(b, "hurt by its poison!", -1) == 2 && count_text(b, "Foe FOE took\n", 2) == 1 && first_damage(b) >= 170 && !b->future[2] && b->outcome == C3_GB_RUNNING);
+    }
+    {   /* Position by position; one with nobody there waits. */
+        static const uint8_t want[4] = {0, 2, 1, 3}; unsigned n = 0;
+        own_turn(b, 7950, 150, 150, wf_two, idle); for (unsigned q = 0; q < 4; ++q) wf_wait(b, q, q ^ 2, 248, 50); wf_next(b, 150);
+        for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, " took\n")) {CHECK(n < 4 && b->events[i].target == want[n]); ++n;}
+        CHECK(n == 4);
+        own_turn(b, 7951, 150, 150, wf_neutral, idle); wf_wait(b, 3, 0, 248, 50); wf_next(b, 150); CHECK(b->future[3] == 1 && count_text(b, "took", -1) == 0);
+        b->active[1][1] = b->active[1][0] ^ 1; other_foe(b)->hp = 500; wf_next(b, 150); CHECK(!b->future[3] && other_foe(b)->hp < 500);
+        own_turn(b, 7952, 248, 150, wf_two, idle); lead(b)->moves[0] = 353; C3GeneralCommand c[2] = {{0, 0, 3}, idle}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(b->future[2] == 1 && b->future[3] == 2 && b->future_move[3] == 353 && count_text(b, "fail", -1) == 0);
+    }
+    own_turn(b, 7953, 150, 248, wf_neutral, idle); CHECK(b->future[0] + b->future[1] == 2 && b->future_by[b->future[1] ? 1 : 0] == 2 && count_text(b, "Foe FOE foresaw an attack!", -1) == 1);
+    own_turn(b, 7954, 274, 150, wf_assist, idle); CHECK(b->future[2] == 2 && b->future_move[2] == 248);
+    /* Rage builds; everyone's own effects come first, Perish Song last, the
+     * experience of each before what follows. */
+    typed_row(99, 81, 20, 0, 0, 0); own_turn(b, 7955, 150, 99, wf_neutral, idle); wf_wait(b, 2, 0, 248, 50); wf_next(b, 150); CHECK(count_text(b, "RAGE is building", 2) == 1 && mark(b)->stages[0] == 1);
+    own_turn(b, 7956, 150, 150, wf_two, idle); wf_wait(b, 2, 0, 248, 50); other_foe(b)->hp = 1; other_foe(b)->status = C3_GB_POISON; mark(b)->perish = 1; wf_next(b, 150);
+    CHECK(text_at(b, "hurt by its poison!") >= 0 && text_at(b, "EXP. Points!") > text_at(b, "hurt by its poison!") && text_at(b, " took\n") > text_at(b, "EXP. Points!") && text_at(b, "PERISH count") > text_at(b, " took\n"));
+    own_turn(b, 7957, 150, 150, wf_two, idle); wf_wait(b, 2, 0, 248, 5000); lead(b)->perish = 3; wf_next(b, 150);
+    CHECK(text_at(b, "Foe FOE fainted!") > text_at(b, " took\n") && text_at(b, "EXP. Points!") > text_at(b, "Foe FOE fainted!") && text_at(b, "PERISH count") > text_at(b, "EXP. Points!"));
+
+    own_turn(b, 7960, 150, 150, wf_two, idle); const uint32_t h = c3_general_battle_hash(b);
+    for (unsigned q = 0; q < 4; ++q) {
+        b->wish[q] = 1; CHECK(c3_general_battle_hash(b) != h); b->wish[q] = 0; b->wish_by[q] ^= 1; CHECK(c3_general_battle_hash(b) != h); b->wish_by[q] ^= 1;
+        b->future[q] = 1; CHECK(c3_general_battle_hash(b) != h); b->future[q] = 0; b->future_by[q] ^= 1; CHECK(c3_general_battle_hash(b) != h); b->future_by[q] ^= 1;
+        b->future_move[q] ^= 256; CHECK(c3_general_battle_hash(b) != h); b->future_move[q] ^= 256; b->future_damage[q] ^= 65536; CHECK(c3_general_battle_hash(b) != h); b->future_damage[q] ^= 65536;
+    }
+    CHECK(c3_general_battle_hash(b) == h);
+    b->wish[1] = 2; b->wish_by[1] = 1; b->wish[2] = 1; wf_wait(b, 0, 3, 353, 77); wf_wait(b, 3, 1, 248, 99); b->future[3] = 2;
+    c3_general_battle_mirror(b, &m);
+    CHECK(m.wish[3] == 2 && m.wish_by[3] == 1 && m.wish[0] == 1 && !m.wish[1] && !m.wish[2] && m.future[2] == 1 && m.future_by[2] == 1 && m.future_move[2] == 353 && m.future_damage[2] == 77);
+    CHECK(m.future[1] == 2 && m.future_by[1] == 3 && m.future_move[1] == 248 && m.future_damage[1] == 99 && !m.future[0] && !m.future[3]);
+    c3_general_battle_mirror(&m, &m); CHECK(c3_general_battle_hash(&m) == c3_general_battle_hash(b));
+    memcpy(chart, was, sizeof was); wf_case = 0;
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5818,7 +5999,8 @@ int main(void)
     check_dream_eater_and_payback(&b);
     check_kicks(&b);
     check_teeter_and_focus(&b);
+    check_wish_and_future(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight ok");
     return 0;
 }
