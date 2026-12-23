@@ -77,6 +77,237 @@ static uint16_t foe_move(const C3GeneralBattle *b)
     return 0;
 }
 
+/* #120, round 118: what the original's fightTrainerAiWazaValue* functions
+ * give a move. One code at a time: the whole table is 0 but for it, so the
+ * user (position 2) picks the move always (1) or never (-1) when the code
+ * counts, and as often as not (0) when it does not. The other move, IDLE,
+ * scores code 0x55 (Metronome's), 0 unless `idle`. Hero 0 is the only foe
+ * out, with a reserve; 3 is the partner, whose one move is IDLE. */
+enum { IDLE = 6, HELP = 270 };
+typedef struct Rated { uint16_t id, effect; uint8_t chance; uint16_t power; } Rated;
+static C3GeneralBattle rb;
+static C3GeneralMon *rx, *ro, *ry, *rz;
+static uint8_t *rrow;
+static void rate_row(unsigned id, unsigned effect, unsigned chance, unsigned power)
+{ uint8_t *m = pack.bytes + 128 + id * 56; memset(m, 0, 56); m[1] = 10; m[4] = 100; m[5] = (uint8_t)chance; p16(m + 22, power); p16(m + 26, effect); }
+static void rate_code(unsigned code, int value) { p32(pack.bytes + pack.ai_value_at + code * 4, (uint32_t)value); }
+static void rate_speed(unsigned species, unsigned speed) { p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + species * 284 + 0x8E, speed); }
+static int rate(Rated m, unsigned code, int value, void (*set)(void), int idle)
+{
+    unsigned picks = 0; uint8_t party[6][0x138];
+    enum { SEEDS = 20 };
+    for (uint32_t seed = 0; seed < SEEDS; ++seed) {
+        load(1, 0, 0);
+        rrow = pack.bytes + pack.ai_at + 40; rrow[5] = rrow[0xC] = 1;
+        for (unsigned k = 0; k < CODES; ++k) rate_code(k, 0);
+        rate_code(0x55, idle); rate_code(code, value);
+        rate_row(IDLE, 83, 0, 0); rate_row(m.id, m.effect, m.chance, m.power); if (m.id != HELP) rate_row(HELP, 176, 0, 0);
+        rate_speed(1, 50); rate_speed(2, 50);
+        make_party(party, 1, 50, 3, 0);
+        CHECK(c3_general_battle_begin(&rb, &pack, 0, party, seed, error));
+        rx = &rb.party[1][rb.active[1][0]]; ro = &rb.party[1][rb.active[1][1]]; ry = &rb.party[0][rb.active[0][0]]; rz = &rb.party[0][rb.active[0][1]];
+        C3GeneralMon *all[4] = {rx, ro, ry, rz};
+        for (unsigned k = 0; k < 4; ++k) { all[k]->hp = all[k]->max_hp = all[k]->stats[0] = 400; all[k]->fresh = 0; all[k]->ability = 0; all[k]->held_item = 0;
+            all[k]->types[0] = all[k]->types[1] = 6; memset(all[k]->moves, 0, sizeof all[k]->moves); all[k]->moves[0] = IDLE; all[k]->pp[0] = 10; }
+        rz->hp = 0; rx->stats[5] = 50; ro->stats[5] = 200;
+        rx->moves[1] = m.id; rx->pp[1] = 10;
+        if (set) set();
+        C3GeneralCommand c; CHECK(c3_general_battle_choose(&rb, &pack, 2, &c) == 1 && c.kind == 0 && c.slot < 2);
+        picks += c.slot == 1;
+    }
+    return picks == SEEDS ? 1 : picks ? 0 : -1;
+}
+#define SET(name, ...) static void name(void) { __VA_ARGS__; }
+SET(set_help, ro->moves[0] = HELP) SET(set_help_late, ro->moves[0] = HELP; ro->stats[5] = 1)
+SET(set_fast, rate_speed(2, 51)) SET(set_slow, rate_speed(2, 49)) SET(set_quick_only, rx->stats[5] = 900)
+SET(set_y_frozen, ry->status = C3_GB_FREEZE) SET(set_y_par, ry->status = C3_GB_PARALYSIS) SET(set_y_poison, ry->status = C3_GB_POISON) SET(set_y_conf, ry->confusion = 3)
+SET(set_y_asleep, ry->status = C3_GB_SLEEP; ry->status_turns = 3) SET(set_y_waking, ry->status = C3_GB_SLEEP; ry->status_turns = 1)
+SET(set_y_early, ry->status = C3_GB_SLEEP; ry->status_turns = 2; ry->ability = 0x30)
+SET(set_bench_frozen, rb.party[0][2].status = C3_GB_FREEZE) SET(set_bench_asleep, rb.party[0][2].status = C3_GB_SLEEP; rb.info.terrain = 1) SET(set_own_frozen, ro->status = C3_GB_FREEZE)
+SET(set_y_eva, ry->stages[6] = 1) SET(set_y_eva_seen, ry->stages[6] = 1; ry->identified = 1) SET(set_x_acc, rx->stages[5] = -1)
+SET(set_y_acc2, ry->stages[5] = -2) SET(set_y_acc1, ry->stages[5] = -1) SET(set_y_acc6, ry->stages[5] = -6)
+SET(set_x_atk6, rx->stages[0] = 6) SET(set_x_atk5, rx->stages[0] = 5) SET(set_x_def6, rx->stages[1] = 6)
+SET(set_y_ooze, ry->ability = 0x40) SET(set_y_inner, ry->ability = 0x27) SET(set_y_dust, ry->ability = 0x13) SET(set_y_sticky, ry->ability = 0x3C)
+SET(set_y_limber, ry->ability = 0x07) SET(set_y_veil, ry->ability = 0x29) SET(set_y_magma, ry->ability = 0x28) SET(set_y_smoke, ry->ability = 0x49)
+SET(set_x_truant, rx->ability = 0x36) SET(set_x_tempo, rx->ability = 0x14)
+SET(set_x_fresh, rx->fresh = 1) SET(set_y_shuckle, ry->species = 213)
+SET(set_x_low, rx->hp = 20) SET(set_y_half, ry->hp = 200) SET(set_y_low, ry->hp = 199)
+SET(set_x_herb, rx->held_item = 180) SET(set_x_persim, rx->held_item = 140) SET(set_x_lum, rx->held_item = 141) SET(set_x_nolum, rx->held_item = 141; rx->knocked_off = 1)
+SET(set_x_curled, rx->curled = 1) SET(set_x_locked, rx->locked_by = 1)
+SET(set_sun, rb.weather = 1; rb.weather_turns = 5) SET(set_rain, rb.weather = 2; rb.weather_turns = 5) SET(set_sand, rb.weather = 3; rb.weather_turns = 5) SET(set_hail, rb.weather = 4; rb.weather_turns = 5)
+SET(set_sun_nine, rb.weather = 1; rb.weather_turns = 5; ry->ability = 0x0D)
+SET(set_steal, rb.info.hero_steals = 0; ry->held_item = 141) SET(set_story, rb.info.hero_steals = 1; ry->held_item = 141) SET(set_steal_full, rb.info.hero_steals = 0; ry->held_item = 141; rx->held_item = 1) SET(set_steal_enigma, rb.info.hero_steals = 0; ry->held_item = 175)
+SET(set_y_reflect, rb.screens[0][0] = 3) SET(set_y_light, rb.screens[0][1] = 3) SET(set_x_reflect, rb.screens[1][0] = 3; rrow[0x15] = 1) SET(set_x_light, rb.screens[1][1] = 3; rrow[0x15] = 1)
+SET(set_x_reflect_blind, rb.screens[1][0] = 3) SET(set_hit, rrow[0x15] = 1)
+SET(set_alone, rb.party[0][2].hp = 0) SET(set_y_mean, ry->trapped_by = 3) SET(set_y_rooted, ry->rooted = 1) SET(set_tag, ro->ability = 0x17) SET(set_own_tag, rz->hp = 400; rz->ability = 0x17)
+SET(set_trap, ro->ability = 0x47) SET(set_trap_fly, ro->ability = 0x47; ry->types[1] = 2) SET(set_trap_lev, ro->ability = 0x47; ry->ability = 0x1A)
+SET(set_magnet, rx->ability = 0x2A; ry->types[0] = 8) SET(set_magnet_not, rx->ability = 0x2A) SET(set_magnet_mate, rz->hp = 400; rz->ability = 0x2A; ry->types[0] = 8; rz->types[0] = 8)
+SET(set_y_brick, ry->carried = 280) SET(set_spa, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 40); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 41))
+SET(set_atk, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 41); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 40))
+SET(set_even, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 41); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 41))
+SET(set_o_attack, rate_row(5, 0, 0, 40); ro->moves[0] = 5) SET(set_o_attack_late, rate_row(5, 0, 0, 40); ro->moves[0] = 5; ro->stats[5] = 1) SET(set_o_late, ro->stats[5] = 1)
+SET(set_o_tired, ro->recharge = 1) SET(set_o_loaf, ro->loafing = 1) SET(set_o_asleep, ro->status = C3_GB_SLEEP; ro->status_turns = 3) SET(set_o_waking, ro->status = C3_GB_SLEEP; ro->status_turns = 1)
+SET(set_o_gone, ro->hp = 0) SET(set_o_gone_hit, ro->hp = 0; rrow[0x15] = 1) SET(set_o_helped, ro->helping = 1; rrow[0x15] = 1)
+SET(set_o_ghost, ro->types[0] = ro->types[1] = 7; p16(pack.bytes + pack.types_at + 8 + 14, 0x43)) SET(set_o_resist, ro->types[0] = ro->types[1] = 8; p16(pack.bytes + pack.types_at + 8 + 16, 0x42))
+SET(set_o_protect, rate_row(182, 111, 0, 0); ro->moves[0] = 182) SET(set_o_protect_late, rate_row(182, 111, 0, 0); ro->moves[0] = 182; ro->stats[5] = 1) SET(set_o_detect, rate_row(197, 111, 0, 0); ro->moves[0] = 197)
+SET(set_o_endure, rate_row(203, 116, 0, 0); ro->moves[0] = 203) SET(set_o_nopp, rate_row(182, 111, 0, 0); ro->moves[1] = 182; ro->pp[1] = 0) SET(set_o_did, ro->carried = 197) SET(set_o_weak, ro->hp = 5)
+SET(set_o_rest, rate_row(156, 37, 0, 0); ro->moves[1] = 156; ro->pp[1] = 5)
+SET(set_y_gust, rate_row(16, 149, 0, 40); ry->moves[1] = 16) SET(set_y_quake, rate_row(89, 147, 0, 100); ry->moves[1] = 89) SET(set_y_surf, rate_row(57, 0, 0, 95); ry->moves[1] = 57) SET(set_y_lock, rate_row(170, 94, 0, 0); ry->moves[1] = 170)
+SET(set_y_magnitude, rate_row(222, 126, 0, 1); ry->moves[1] = 222)
+SET(set_long_ill, rb.info.terrain = 1; ry->status = C3_GB_POISON) SET(set_z_gust, rate_row(16, 149, 0, 40); rz->moves[1] = 16) SET(set_off, rrow[0x13] = 0)
+SET(set_two, rz->hp = 400) SET(set_foe_fast, rate_speed(1, 51)) SET(set_y_spe6, ry->stages[4] = -6)
+SET(set_grass, rb.info.terrain = 0) SET(set_long, rb.info.terrain = 1) SET(set_sandy, rb.info.terrain = 2) SET(set_rock, rb.info.terrain = 3) SET(set_deep, rb.info.terrain = 4) SET(set_pond, rb.info.terrain = 5) SET(set_hill, rb.info.terrain = 6) SET(set_cave, rb.info.terrain = 7; rate_speed(2, 51)) SET(set_house, rb.info.terrain = 8)
+static void (*ill_then)(void); static char ill_what; static int ill_own;
+static void set_ill(void)
+{
+    C3GeneralMon *m = ill_own ? rx : ry; if (ill_then) ill_then();
+    switch (ill_what) {
+    case 'p': m->status = C3_GB_POISON; break; case 't': m->status = C3_GB_TOXIC; break; case 'b': m->status = C3_GB_BURN; break;
+    case 'l': m->status = C3_GB_PARALYSIS; break; case 'z': m->status = C3_GB_FREEZE; break; case 's': m->seeded_by = 1; break;
+    case 'u': m->cursed = 1; break; case 'c': m->confusion = 3; break; case 'a': m->love = 1; break; case 'g': m->perish = 3; break; default: m->yawn = 2; }
+}
+static void set_ill_blind(void) { set_ill(); rrow[5] = 0; }
+static uint8_t safe_ability; static int safe_stat;
+static void set_safe(void) { ry->ability = safe_ability; }
+static void set_safe_unknown(void) { ry->ability = safe_ability; rrow[0xC] = 0; }
+static void set_lowest(void) { ry->stages[safe_stat] = -6; }
+static void set_low5(void) { ry->stages[safe_stat] = -5; }
+static void set_blind_poison(void) { ry->status = C3_GB_POISON; rrow[5] = 0; }
+static int rate_fail(const char *what, unsigned i, unsigned code, int got, int want)
+{ if (got != want) fprintf(stderr, "rating %s %u code %03x: %d, not %d\n", what, i, code, got, want); return got != want; }
+
+static void check_ratings(void)
+{
+    unsigned bad = 0;
+    {   /* Side effects: worth, Helping Hand, a stage at its lowest, a target
+         * safe from it. share: the chance over the code. */
+        static const struct { Rated m; int share, stat, others; uint16_t worth, boost, lowest, safe; uint8_t by[4], not_by; } cases[] = {
+            {{40, 2, 100, 15}, 1, -1, 1, 0x113, 0x114, 0, 0x115, {0x11, 0x13}, 0x28}, {{41, 77, 100, 25}, 1, -1, 1, 0x113, 0x114, 0, 0x115, {0x11, 0x13}, 0x28},
+            {{53, 4, 100, 95}, 1, -1, 1, 0xE7, 0xE8, 0, 0xEA, {0x29}, 0x13}, {{58, 5, 100, 95}, 1, -1, 1, 0x100, 0x101, 0, 0x103, {0x28, 0x13}, 0x29},
+            {{85, 6, 100, 95}, 1, -1, 1, 0x104, 0x105, 0, 0x106, {0x07, 0x13}, 0x29}, {{87, 152, 100, 120}, 1, -1, 1, 0x104, 0x105, 0, 0x106, {0x07, 0x13}, 0x29},
+            {{305, 202, 100, 50}, 0, -1, 1, 0x11A, 0x11B, 0, 0x11C, {0x11, 0x13}, 0x29}, {{342, 209, 100, 50}, 0, -1, 1, 0x117, 0x118, 0, 0x119, {0x11, 0x13}, 0x29},
+            {{299, 200, 100, 85}, 0, -1, 1, 0xFC, 0xFD, 0, 0xFF, {0x29, 0x13}, 0x28}, {{93, 76, 100, 50}, 1, -1, 0, 0xE3, 0xE4, 0, 0xE6, {0x13, 0x14}, 0x1D},
+            {{62, 68, 100, 65}, 0, 0, 0, 0xBF, 0xC0, 0xC1, 0xC2, {0x1D, 0x13, 0x49, 0x34}, 0x33}, {{51, 69, 100, 40}, 1, 1, 0, 0xC3, 0xC4, 0xC5, 0xC6, {0x1D, 0x13, 0x49}, 0x34},
+            {{61, 70, 100, 65}, 1, 4, 0, 0xC7, 0xC8, 0xCA, 0xCB, {0x1D, 0x13, 0x49}, 0x34}, {{296, 71, 100, 70}, 0, 2, 0, 0xD3, 0xD4, 0xD5, 0xD6, {0x1D, 0x13, 0x49}, 0x34},
+            {{94, 72, 100, 90}, 1, 3, 0, 0xD7, 0xD8, 0xD9, 0xDA, {0x1D, 0x13, 0x49}, 0x34}, {{190, 73, 100, 65}, 1, 5, 0, 0xDB, 0xDC, 0xDD, 0xDE, {0x1D, 0x13, 0x49, 0x33}, 0x34}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const Rated m = cases[i].m; const int up = cases[i].share ? 1 : 50, down = cases[i].share ? -1 : -50; safe_stat = cases[i].stat < 0 ? 0 : cases[i].stat;
+            bad += rate_fail("side", i, cases[i].worth, rate(m, cases[i].worth, up, NULL, 0), 1);
+            bad += rate_fail("side", i, cases[i].boost, rate(m, cases[i].boost, 30, set_help, 0), 1);
+            bad += rate_fail("side unhelped", i, cases[i].boost, rate(m, cases[i].boost, 30, NULL, 0), 0);
+            for (unsigned k = 0; k < 4 && cases[i].by[k]; ++k) { safe_ability = cases[i].by[k];
+                bad += rate_fail("side safe", i, cases[i].safe, rate(m, cases[i].safe, down, set_safe, 0), -1);
+                if (!k) bad += rate_fail("side unknown", i, cases[i].safe, rate(m, cases[i].safe, down, set_safe_unknown, 0), 0); }
+            safe_ability = cases[i].not_by; bad += rate_fail("side not safe", i, cases[i].safe, rate(m, cases[i].safe, down, set_safe, 0), 0);
+            bad += rate_fail("side ill", i, cases[i].safe, rate(m, cases[i].safe, down, set_y_poison, 0), cases[i].others ? -1 : 0);
+            if (cases[i].others) bad += rate_fail("side ill unseen", i, cases[i].safe, rate(m, cases[i].safe, down, set_blind_poison, 0), 0);
+            if (cases[i].lowest) { bad += rate_fail("side lowest", i, cases[i].lowest, rate(m, cases[i].lowest, down, set_lowest, 0), -1);
+                bad += rate_fail("side low", i, cases[i].lowest, rate(m, cases[i].lowest, down, set_low5, 0), 0); }
+        }
+        /* The division: 30% over 5 is 6, over -5 is -6; 10 over 3 is 3. */
+        static const struct { uint8_t chance; int by, idle, want; } parts[] = {{30, 5, 5, 1}, {30, 5, 6, 0}, {30, 5, 7, -1}, {30, -5, -7, 1}, {30, -5, -6, 0}, {30, -5, -5, -1}, {10, 3, 2, 1}, {10, 3, 3, 0}, {10, 3, 4, -1}};
+        for (unsigned i = 0; i < sizeof parts / sizeof *parts; ++i) bad += rate_fail("part", i, 0x104, rate((Rated){85, 6, parts[i].chance, 95}, 0x104, parts[i].by, NULL, parts[i].idle), parts[i].want);
+    }
+    {   /* Troubles that keep the target from acting, or make it wish to leave;
+         * and the flier's own. Unseen without AI +5. */
+        static const struct { Rated m; const char *which; uint16_t code; void (*then)(void); int own; } cases[] = {
+            {{44, 31, 30, 60}, "ptbsulcag", 0xB1, set_fast, 0}, {{23, 150, 30, 65}, "ptbsulcag", 0xB1, set_fast, 0}, {{239, 146, 20, 40}, "ptbsulcag", 0xB1, set_fast, 0},
+            {{20, 42, 0, 15}, "ptbscaug", 0xA0, NULL, 0}, {{83, 42, 0, 15}, "ptbscaugz", 0xEC, NULL, 0}, {{228, 128, 0, 40}, "ptbscaugy", 0x139, NULL, 0},
+            {{19, 155, 0, 70}, "ptblcaugs", 0x69, NULL, 0}, {{19, 155, 0, 70}, "ptblcaugs", 0x73, NULL, 1}, {{340, 155, 30, 85}, "ptblcaugs", 0x7E, NULL, 0}, {{340, 155, 30, 85}, "ptblcaugs", 0x89, NULL, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) { ill_then = cases[i].then; ill_own = cases[i].own;
+            for (unsigned k = 0; cases[i].which[k]; ++k) { ill_what = cases[i].which[k];
+                bad += rate_fail("ill", i, cases[i].code + k, rate(cases[i].m, cases[i].code + k, 10, set_ill, 0), 1);
+                bad += rate_fail("well", i, cases[i].code + k, rate(cases[i].m, cases[i].code + k, 10, cases[i].then, 0), 0);
+                if (k % 3 == 0) bad += rate_fail("ill unseen", i, cases[i].code + k, rate(cases[i].m, cases[i].code + k, 10, set_ill_blind, 0), 0); } }
+    }
+    {   /* The rest: a value given (1), or not (0), after `set`. */
+        const Rated tackle = {1, 0, 0, 40}, slash = {163, 43, 0, 70}, quick = {98, 103, 0, 40}, swift = {129, 17, 0, 60}, absorb = {71, 3, 0, 20}, bite = {44, 31, 100, 60}, fake = {252, 158, 0, 40},
+            toss = {69, 87, 0, 1}, fang = {162, 40, 0, 1}, claw = {232, 139, 100, 50}, wing = {211, 138, 10, 70}, tri = {161, 36, 20, 80}, beam = {63, 80, 0, 150}, heat = {315, 204, 0, 140},
+            power = {276, 182, 0, 120}, boostb = {354, 204, 0, 140}, thrash = {37, 27, 0, 90}, roll = {205, 117, 0, 30}, solar = {76, 151, 0, 120}, ball = {311, 203, 0, 50}, thief = {168, 105, 100, 40}, brick = {280, 186, 0, 75},
+            wrap = {35, 42, 0, 15}, spin = {83, 42, 0, 15}, pursuit = {228, 128, 0, 40}, fly = {19, 155, 0, 70}, dig = {91, 155, 0, 60}, dive = {291, 155, 0, 60}, bounce = {340, 155, 30, 85},
+            quake = {89, 147, 0, 100}, magnitude = {222, 126, 0, 1}, boom = {153, 7, 0, 250}, uproar = {253, 159, 0, 50}, light = {113, 35, 0, 0}, reflect = {115, 65, 0, 0}, help = {HELP, 176, 0, 0},
+            icy = {196, 70, 100, 55}, tomb = {317, 70, 80, 50}, slap = {189, 73, 100, 20}, secret = {290, 197, 100, 70}, wind = {13, 39, 0, 80}, skull = {130, 145, 0, 100}, sky = {143, 75, 0, 140}, ancient = {246, 140, 10, 60},
+            wheel = {172, 125, 10, 60}, dream = {138, 8, 0, 100}, burn = {53, 4, 100, 95}, ice = {58, 5, 100, 95}, kick = {299, 200, 10, 85}, tail = {342, 209, 10, 50}, slow = {61, 70, 100, 65}, psy = {93, 76, 100, 50}, blow = {165, 48, 0, 50}, gust = {16, 149, 0, 40}, sleepy = {95, 1, 0, 0};
+        const struct { Rated m; uint16_t code; void (*set)(void); int want; } cases[] = {
+            {tackle, 0x4D, set_help, 1}, {tackle, 0x4D, NULL, 0}, {tackle, 0x4D, set_help_late, 0}, {gust, 0x4D, set_help, 1},
+            {slash, 0x51, NULL, 1}, {slash, 0x51, set_off, 0}, {slash, 0x52, set_help, 1}, {slash, 0x52, NULL, 0}, {quick, 0x53, NULL, 1}, {quick, 0x54, set_help, 1}, {quick, 0x54, NULL, 0},
+            {ancient, 0x133, NULL, 1}, {ancient, 0x134, set_help, 1}, {ancient, 0x134, NULL, 0}, {wind, 0x5F, NULL, 1}, {wind, 0x60, NULL, 1}, {skull, 0x61, NULL, 1}, {skull, 0x62, NULL, 1},
+            {sky, 0xBB, set_fast, 1}, {sky, 0xBB, NULL, 0}, {sky, 0xBC, NULL, 1}, {wheel, 0xF8, set_help, 1}, {wheel, 0xF8, NULL, 0}, {dream, 0x224, set_help, 1}, {dream, 0x224, NULL, 0},
+            {swift, 0x4E, set_y_eva, 1}, {swift, 0x4E, set_y_eva_seen, 0}, {swift, 0x4E, NULL, 0}, {swift, 0x4F, set_x_acc, 1}, {swift, 0x4F, NULL, 0}, {swift, 0x50, set_help, 1}, {swift, 0x50, NULL, 0},
+            {absorb, 0x64, set_help, 1}, {absorb, 0x64, NULL, 0}, {absorb, 0x65, set_y_ooze, 1}, {absorb, 0x65, NULL, 0},
+            {bite, 0xBA, set_help, 1}, {bite, 0xBA, NULL, 0}, {fake, 0xBD, set_x_fresh, 1}, {fake, 0xBD, NULL, 0}, {fake, 0xBE, set_y_inner, 1}, {fake, 0xBE, set_y_dust, 1}, {fake, 0xBE, NULL, 0},
+            {fake, 0x3D, set_hit, 1}, {fake, 0x3D, set_x_fresh, 0},
+            {toss, 0x220, set_y_shuckle, 1}, {toss, 0x220, NULL, 0}, {fang, 0x18F, set_y_half, 1}, {fang, 0x18F, set_y_low, 0}, {claw, 0x132, set_x_atk5, 0}, {wing, 0x12F, NULL, 1}, {wing, 0x130, set_x_def6, 1}, {wing, 0x130, NULL, 0},
+            {tri, 0x11D, NULL, 1}, {tri, 0x11E, set_y_poison, 1}, {tri, 0x11E, NULL, 0}, {tri, 0x11F, set_y_dust, 1}, {tri, 0x11F, set_y_limber, 1}, {tri, 0x11F, set_y_veil, 1}, {tri, 0x11F, set_y_magma, 1}, {tri, 0x11F, set_y_smoke, 0},
+            {beam, 0x110, set_help, 1}, {beam, 0x110, NULL, 0}, {beam, 0x111, set_x_truant, 1}, {beam, 0x111, NULL, 0}, {beam, 0x112, NULL, 1},
+            {heat, 0x128, set_x_herb, 1}, {heat, 0x128, NULL, 0}, {heat, 0x129, set_help, 1}, {heat, 0x129, NULL, 0}, {heat, 0x12A, NULL, 1}, {heat, 0x12B, set_y_frozen, 1}, {heat, 0x12B, NULL, 0}, {heat, 0x12E, NULL, 0},
+            {power, 0x12C, set_x_herb, 1}, {power, 0x12C, NULL, 0}, {power, 0x12D, set_help, 1}, {power, 0x12D, NULL, 0}, {power, 0x12E, NULL, 1}, {boostb, 0x12E, NULL, 1}, {boostb, 0x12A, NULL, 0},
+            {thrash, 0x66, set_x_tempo, 1}, {thrash, 0x66, NULL, 0}, {thrash, 0x67, set_x_persim, 1}, {thrash, 0x67, set_x_lum, 1}, {thrash, 0x67, set_x_nolum, 0}, {thrash, 0x67, NULL, 0}, {thrash, 0x68, NULL, 1},
+            {roll, 0x9C, set_x_curled, 1}, {roll, 0x9C, NULL, 0}, {roll, 0x9E, NULL, 1},
+            {solar, 0x120, set_sun, 1}, {solar, 0x120, set_rain, 0}, {solar, 0x120, set_sun_nine, 0}, {solar, 0x121, set_help, 1}, {solar, 0x121, NULL, 0}, {solar, 0x122, set_rain, 1}, {solar, 0x122, set_sand, 1}, {solar, 0x122, set_hail, 1}, {solar, 0x122, NULL, 0}, {solar, 0x122, set_sun, 0},
+            {solar, 0x123, NULL, 1}, {solar, 0x123, set_sun, 0}, {solar, 0x123, set_rain, 0},
+            {ball, 0x136, set_sun, 1}, {ball, 0x136, set_rain, 1}, {ball, 0x136, set_sand, 0}, {ball, 0x137, set_hail, 1}, {ball, 0x137, set_sand, 0}, {ball, 0x138, set_sand, 1}, {ball, 0x138, set_hail, 0}, {ball, 0x136, NULL, 0},
+            {thief, 0x124, set_steal, 1}, {thief, 0x124, set_story, 0}, {thief, 0x124, set_steal_full, 0}, {thief, 0x124, set_steal_enigma, 0}, {thief, 0x124, NULL, 0}, {thief, 0x125, set_y_sticky, 1}, {thief, 0x125, NULL, 0},
+            {brick, 0x221, set_y_reflect, 1}, {brick, 0x221, set_y_light, 1}, {brick, 0x221, set_x_reflect_blind, 0}, {brick, 0x222, set_help, 1}, {brick, 0x222, NULL, 0},
+            {wrap, 0x9F, NULL, 1}, {wrap, 0x9F, set_alone, 0}, {wrap, 0x9F, set_y_mean, 0}, {wrap, 0xA8, set_alone, 1}, {wrap, 0xA8, set_y_mean, 1}, {wrap, 0xA8, set_y_rooted, 1}, {wrap, 0xA8, NULL, 0}, {wrap, 0xA8, set_tag, 1}, {wrap, 0xA8, set_own_tag, 0},
+            {wrap, 0xA8, set_trap, 1}, {wrap, 0xA8, set_trap_fly, 0}, {wrap, 0xA8, set_trap_lev, 0}, {wrap, 0xA8, set_magnet, 1}, {wrap, 0xA8, set_magnet_not, 0}, {wrap, 0xA8, set_magnet_mate, 1},
+            {spin, 0xEB, NULL, 1}, {spin, 0xEB, set_alone, 0}, {spin, 0xF5, set_alone, 1}, {spin, 0xF5, NULL, 0}, {spin, 0x9F, NULL, 0}, {pursuit, 0x142, set_alone, 1}, {pursuit, 0x142, NULL, 0},
+            {fly, 0x72, set_fast, 1}, {fly, 0x72, NULL, 0}, {fly, 0x7C, set_y_gust, 1}, {fly, 0x7C, set_y_quake, 0}, {fly, 0x7C, set_y_lock, 1}, {fly, 0x7C, set_z_gust, 0}, {fly, 0x7C, NULL, 0}, {fly, 0x7D, set_x_locked, 1}, {fly, 0x7D, NULL, 0}, {fly, 0x88, NULL, 0},
+            {dig, 0x7C, set_y_quake, 1}, {dig, 0x7C, set_y_magnitude, 0}, {dig, 0x7C, set_y_gust, 0}, {dive, 0x7C, set_y_surf, 1}, {dive, 0x7C, set_y_gust, 0}, {bounce, 0x87, set_fast, 1}, {bounce, 0x87, set_quick_only, 0}, {bounce, 0x88, NULL, 1}, {bounce, 0x92, set_y_gust, 1}, {bounce, 0x92, NULL, 0}, {bounce, 0x93, set_x_locked, 1}, {bounce, 0x93, NULL, 0}, {bounce, 0x72, set_fast, 0},
+            {quake, 0xA9, set_o_ghost, 1}, {quake, 0xA9, NULL, 0}, {quake, 0xAA, set_o_resist, 1}, {quake, 0xAA, NULL, 0}, {quake, 0xAB, set_o_protect_late, 1}, {quake, 0xAB, set_o_endure, 1}, {quake, 0xAB, set_o_nopp, 0}, {quake, 0xAB, NULL, 0},
+            {quake, 0xAC, set_o_protect, 1}, {quake, 0xAC, set_o_detect, 1}, {quake, 0xAC, set_o_endure, 1}, {quake, 0xAC, set_o_protect_late, 0}, {quake, 0xAD, set_help, 1}, {quake, 0xAD, NULL, 0}, {quake, 0xAE, set_o_did, 1}, {quake, 0xAE, NULL, 0}, {quake, 0xAF, set_o_weak, 1}, {quake, 0xAF, NULL, 0}, {quake, 0xAF, set_o_gone, 0}, {magnitude, 0xAD, set_help, 1},
+            {boom, 0x94, set_o_ghost, 1}, {boom, 0x95, set_o_resist, 1}, {boom, 0x96, set_o_protect_late, 1}, {boom, 0x97, set_o_protect, 1}, {boom, 0x9A, set_o_did, 1}, {boom, 0x9B, set_o_weak, 1}, {boom, 0x9B, NULL, 0}, {boom, 0xAD, set_help, 0},
+            {uproar, 0x1CC, set_o_asleep, 1}, {uproar, 0x1CC, set_o_waking, 0}, {uproar, 0x1CD, set_o_rest, 1}, {uproar, 0x1CD, NULL, 0}, {uproar, 0x1CE, set_y_asleep, 1}, {uproar, 0x1CE, set_y_waking, 0}, {uproar, 0x1CE, set_y_early, 0},
+            {light, 0x21D, NULL, 1}, {light, 0x21D, set_x_light, 0}, {light, 0x21D, set_x_reflect, 1}, {light, 0x21E, set_spa, 1}, {light, 0x21E, set_atk, 0}, {light, 0x21E, set_even, 0}, {light, 0x21F, set_y_brick, 1}, {light, 0x21F, NULL, 0}, {light, 0x3D, set_x_light, 1}, {light, 0x3D, set_x_reflect, 0},
+            {reflect, 0x21A, NULL, 1}, {reflect, 0x21A, set_x_reflect, 0}, {reflect, 0x21A, set_x_reflect_blind, 1}, {reflect, 0x21B, set_atk, 1}, {reflect, 0x21B, set_spa, 0}, {reflect, 0x21B, set_even, 0}, {reflect, 0x21C, set_y_brick, 1}, {reflect, 0x21C, NULL, 0}, {reflect, 0x3D, set_x_reflect, 1}, {reflect, 0x3D, set_x_light, 0},
+            {help, 0x1B0, set_o_attack, 1}, {help, 0x1B0, NULL, 0}, {help, 0x1B0, set_o_attack_late, 0}, {help, 0x1B1, set_o_attack_late, 1}, {help, 0x1B1, NULL, 0}, {help, 0x1B2, NULL, 1}, {help, 0x1B2, set_o_attack, 0}, {help, 0x1B2, set_o_late, 0},
+            {help, 0x1B3, set_o_tired, 1}, {help, 0x1B3, NULL, 0}, {help, 0x1B4, set_o_loaf, 1}, {help, 0x1B4, NULL, 0}, {help, 0x1B5, set_o_asleep, 1}, {help, 0x1B5, set_o_waking, 0}, {help, 0x3D, set_o_gone_hit, 1}, {help, 0x3D, set_o_gone, 0}, {help, 0x3D, set_o_helped, 1}, {help, 0x3D, set_hit, 0},
+            {icy, 0xCF, set_foe_fast, 1}, {icy, 0xCF, NULL, 0}, {icy, 0xD0, set_two, 1}, {icy, 0xD0, NULL, 0}, {icy, 0xD1, set_fast, 1}, {icy, 0xD1, NULL, 0}, {icy, 0xD2, set_y_smoke, 1}, {icy, 0xD2, NULL, 0}, {icy, 0xCC, set_foe_fast, 0}, {icy, 0xCD, set_y_spe6, 0},
+            {tomb, 0xCC, set_foe_fast, 1}, {tomb, 0xCC, NULL, 0}, {tomb, 0xCD, set_y_spe6, 1}, {tomb, 0xCD, NULL, 0}, {tomb, 0xCE, set_y_dust, 1}, {tomb, 0xCE, NULL, 0}, {tomb, 0xCF, set_foe_fast, 0},
+            {slap, 0xDF, NULL, 1}, {slap, 0xE0, set_y_acc6, 1}, {slap, 0xE0, set_y_acc2, 0}, {slap, 0xE1, set_y_smoke, 1}, {slap, 0xE1, NULL, 0}, {slap, 0xE2, set_y_acc2, 1}, {slap, 0xE2, set_y_acc1, 0},
+            {burn, 0xE9, set_y_frozen, 1}, {burn, 0xE9, NULL, 0}, {kick, 0xFB, NULL, 1}, {kick, 0xFE, set_y_frozen, 1}, {kick, 0xFE, NULL, 0}, {tail, 0x116, NULL, 1}, {slow, 0xC9, set_y_par, 1}, {slow, 0xC9, NULL, 0},
+            {blow, 0x4D, set_help, 0}, {sleepy, 0x10D, NULL, 0}, {secret, 0x4D, set_help, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) bad += rate_fail("case", i, cases[i].code, rate(cases[i].m, cases[i].code, 50, cases[i].set, 0), cases[i].want);
+        /* The chance over a code of 1: +100. */
+        const struct { Rated m; uint16_t code; void (*set)(void); int want; } parts[] = {
+            {bite, 0xB0, set_fast, 1}, {bite, 0xB0, NULL, 0}, {bite, 0xB0, set_slow, 0}, {bite, 0xB0, set_quick_only, 0}, {claw, 0x131, NULL, 1}, {claw, 0x132, set_x_atk6, 1}, {claw, 0x132, set_x_atk5, 0},
+            {ice, 0x102, set_bench_frozen, 1}, {ice, 0x102, set_y_frozen, 0}, {ice, 0x102, set_own_frozen, 0}, {psy, 0xE5, set_y_conf, 1}, {psy, 0xE5, NULL, 0},
+            {roll, 0x9D, NULL, 1}, {absorb, 0x63, set_x_low, 1}, {absorb, 0x63, NULL, 0},
+            /* Secret Power by the terrain. */
+            {secret, 0x113, set_grass, 1}, {secret, 0x10D, set_long, 1}, {secret, 0x10E, set_bench_asleep, 1}, {secret, 0x10E, set_long, 0}, {secret, 0xDB, set_sandy, 1}, {secret, 0xC3, set_rock, 1}, {secret, 0xC7, set_pond, 1}, {secret, 0xE3, set_hill, 1}, {secret, 0xB0, set_cave, 1}, {secret, 0x104, set_house, 1}, {secret, 0x104, set_grass, 0}, {secret, 0x10F, set_long_ill, 1}, {secret, 0x10F, set_long, 0},
+            /* Moves of the same effects with functions of their own. */
+            {{95, 1, 100, 0}, 0x10D, NULL, 0}, {{192, 6, 100, 100}, 0x104, NULL, 0}, {{223, 76, 100, 100}, 0xE3, NULL, 0}};
+        for (unsigned i = 0; i < sizeof parts / sizeof *parts; ++i) bad += rate_fail("share", i, parts[i].code, rate(parts[i].m, parts[i].code, 1, parts[i].set, 0), parts[i].want);
+        bad += rate_fail("deep", 0, 0xBF, rate(secret, 0xBF, 50, set_deep, 0), 1);
+        /* Rollout: 100% of its HP over 20 is 5. */
+        bad += rate_fail("roll", 0, 0x9D, rate(roll, 0x9D, 20, NULL, 4), 1) + rate_fail("roll", 1, 0x9D, rate(roll, 0x9D, 20, NULL, 5), 0);
+        /* Icy Wind: once for each foe that outruns either of its side. */
+        rate_code(0, 0); bad += rate_fail("icy", 0, 0xCF, rate(icy, 0xCF, 5, set_foe_fast, 5), 0);
+    }
+    CHECK(!bad);
+}
+static void set_endeavor(void) { rx->hp = 100; ry->hp = 399; }
+static void set_two_fast(void) { rz->hp = 400; rate_speed(1, 51); }
+static void set_leaving(void)
+{   /* the partner's only move cannot touch either foe, so it is switched out */
+    uint8_t *chart = pack.bytes + pack.types_at;
+    rrow[7] = 100; rate_code(6, 20); rate_row(5, 0, 0, 40); ro->moves[0] = 5; ry->types[0] = ry->types[1] = 7; p16(chart + 8 + 14, 0x43); p16(chart + 10 * 44 + 8 + 14, 0x3f);
+    pack.bytes[128 + IDLE * 56 + 2] = pack.bytes[128 + HELP * 56 + 2] = 10;
+    CHECK(rb.party_count[1] >= 2); if (rb.party_count[1] < 3) { rb.party[1][2] = *ro; rb.party[1][2].status = 0; rb.party_count[1] = 3; }
+    rb.party[1][2].hp = rb.party[1][2].max_hp;
+}
+static void check_ratings_more(void)
+{
+    unsigned bad = 0;
+    /* Endeavor: 399 / 100 HP is 3, times the code. */
+    bad += rate_fail("endeavor", 0, 0x180, rate((Rated){283, 189, 0, 1}, 0x180, 2, set_endeavor, 5), 1);
+    bad += rate_fail("endeavor", 1, 0x180, rate((Rated){283, 189, 0, 1}, 0x180, 2, set_endeavor, 6), 0);
+    bad += rate_fail("icy two", 0, 0xCF, rate((Rated){196, 70, 100, 55}, 0xCF, 5, set_two_fast, 9), 1);
+    bad += rate_fail("icy two", 1, 0xCF, rate((Rated){196, 70, 100, 55}, 0xCF, 5, set_two_fast, 10), 0);
+    bad += rate_fail("tomb two", 0, 0xCC, rate((Rated){317, 70, 80, 50}, 0xCC, 5, set_two_fast, 5), 0);
+    bad += rate_fail("leaving", 0, 0x1B2, rate((Rated){HELP, 176, 0, 0}, 0x1B2, -50, set_leaving, 0), -1);
+    CHECK(!bad);
+}
 int main(void)
 {
     uint8_t party[6][0x138];
@@ -1289,6 +1520,8 @@ int main(void)
         C3GeneralCommand c; CHECK(c3_general_battle_choose(&b, &old, 2, &c) && c.kind == 0);
         c3_battle_pack_free(&old); free(bytes);
     }
+    check_ratings();
+    check_ratings_more();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;

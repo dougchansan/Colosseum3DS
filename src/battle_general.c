@@ -553,6 +553,16 @@ static int shield_move(uint16_t id){return id==182||id==197||id==203;}   /* Prot
 #define MOVE_SNATCH 289u
 #define MOVE_SLEEP_TALK 214u
 #define MOVE_RAGE 99u
+#define MOVE_HELPING_HAND 270u
+#define MOVE_BRICK_BREAK 280u
+#define MOVE_ICY_WIND 196u
+#define MOVE_ROCK_TOMB 317u
+#define MOVE_MUD_SHOT 341u
+#define MOVE_MUD_SLAP 189u
+#define MOVE_FIRE_SPIN 83u
+#define MOVE_OVERHEAT 315u
+#define MOVE_REST 156u
+#define SPECIES_SHUCKLE 213u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
  * building. Secret Power's side effect (its FightKoukaId as the matching
@@ -676,6 +686,7 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_ENIGMA_BERRY 175u
 #define ITEM_PERSIM_BERRY 140u
 #define ITEM_LUM_BERRY 141u
+#define ITEM_WHITE_HERB 180u
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
 #define QUICK_CLAW_BUFF 20u
@@ -3428,8 +3439,9 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  *     a target and a move (fn_8023A308): a random target (AI +0x11) or the
  *     scored one, a random move (AI +0x12) or fn_8023A740's scores.
  * fn_8023A740: each usable move's score is its value function's (AI +0x13;
- * of the per-move fightTrainerAiWazaValue* functions only the sports', Charge's
- * and Destiny Bond's are ported: else 0), then
+ * of the per-move fightTrainerAiWazaValue* functions ai_rate has the attacks',
+ * the screens' and Helping Hand's, ai_scores a few more; most status moves'
+ * are not ported: 0), then
  * the AI value codes (pack: s32 per code, added with the +-200 clamp of
  * fn_80239984): 0x3C the move can hit (the per-move hit functions and the
  * ability immunities aiWazaHitCheck reads are not modelled: always), 0x3F
@@ -3442,7 +3454,7 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  * at random, one draw). The damage estimate (AI +0xE; the per-move
  * fightTrainerAiWazaDamage* functions are not ported) is the engine's
  * damage at the full roll without a critical hit. Not ported: the
- * fightTrainerAiWazaValue/Hit/Damage per-move functions, codes 0x41, 0x43,
+ * remaining fightTrainerAiWazaValue/Hit/Damage per-move functions, codes 0x41, 0x43,
  * 0x48, 0x49, 0x4B, 0x4C, the scored target choice's special cases
  * (fn_8023B498: the foe whose best move scores highest is taken), and the
  * switch value's codes 1-5 and 8 and its bad-condition code. */
@@ -3564,7 +3576,254 @@ static unsigned ai_type_against(const C3BattlePack *p,const uint8_t *ai,unsigned
 /* ValueJisin: Earthquake, Magnitude (1). ValueJibaku: Selfdestruct,
  * Explosion (2). They strike the partner too. */
 static unsigned ai_quake(uint16_t id){return id==89||id==222?1u:id==120||id==153?2u:0u;}
-/* mate: the attack the partner has already chosen this turn, or 0. */
+/* Protect, Detect, Endure. */
+static int ai_shields(uint16_t id){return id==182||id==197||id==203;}
+/* The partner has already chosen to be switched out. */
+#define MATE_LEAVES 0xFFFFu
+/* What the AI knows is wrong with m (+5), a letter each: poison, toxic,
+ * burn, paraLysis, freeZe, leech Seed, cUrse, Confusion, Attract, perish
+ * sonG, Yawn. */
+static int ai_ill(const uint8_t *ai,const C3GeneralMon *m,char what)
+{
+    if(ai[5]!=1)return 0;
+    switch(what){
+    case 'p':return m->status==C3_GB_POISON;
+    case 't':return m->status==C3_GB_TOXIC;
+    case 'b':return m->status==C3_GB_BURN;
+    case 'l':return m->status==C3_GB_PARALYSIS;
+    case 'z':return m->status==C3_GB_FREEZE;
+    case 's':return m->seeded_by!=0;
+    case 'u':return m->cursed!=0;
+    case 'c':return m->confusion!=0;
+    case 'a':return m->love!=0;
+    case 'g':return m->perish!=0;
+    default:return m->yawn!=0;}
+}
+static int32_t ai_put(const C3BattlePack *p,int32_t sc,unsigned code){return ai_add(sc,ai_code(p,code));}
+/* code + i for each trouble i of `which` that m has. */
+static int32_t ai_ills(const C3BattlePack *p,const uint8_t *ai,const C3GeneralMon *m,const char *which,unsigned code,int32_t sc)
+{for(;*which;++which,++code)if(ai_ill(ai,m,*which))sc=ai_put(p,sc,code);return sc;}
+/* A move's chance over the code's value. */
+static int32_t ai_share(const C3BattlePack *p,int32_t sc,unsigned chance,unsigned code)
+{int32_t by=ai_code(p,code);return by?ai_add(sc,(int32_t)chance/by):sc;}
+/* fn_80236D60: the species' Speed, not the Pokemon's. */
+static int ai_faster(const C3BattlePack *p,const C3GeneralMon *a,const C3GeneralMon *d)
+{const uint8_t *as=species_row(p,a->species),*ds=species_row(p,d->species);return as&&ds&&be16(as+0x8E)>be16(ds+0x8E);}
+/* Asleep for longer than this turn. */
+static int ai_sleeps_on(const uint8_t *ai,const C3GeneralMon *m)
+{return ai[5]==1&&m->status==C3_GB_SLEEP&&m->status_turns>(ai[0xC]==1&&m->ability==AB_EARLY_BIRD?2u:1u);}
+/* fn_80235BE4 with what the trainer sees, then fn_801F8A18: the Pokemon at
+ * pos could not be switched for another. */
+static int ai_stuck(const C3GeneralBattle *b,const uint8_t *ai,unsigned pos)
+{
+    const C3GeneralMon *m=cat(b,pos);
+    if(next_healthy(b,pos/2,pos%2)<0||(ai[5]==1&&held(m)))return 1;
+    if(ai[0xC]!=1)return 0;
+    for(unsigned q=0;q<4;++q){const C3GeneralMon *o=cat(b,q);
+        if(!o||!o->hp||q==pos)continue;
+        if(q/2!=pos/2&&(o->ability==AB_SHADOW_TAG||
+           (o->ability==AB_ARENA_TRAP&&m->ability!=AB_LEVITATE&&!(ai[0xB]==1&&(m->types[0]==2||m->types[1]==2)))))return 1;
+        if(o->ability==AB_MAGNET_PULL&&ai[0xB]==1&&(m->types[0]==8||m->types[1]==8))return 1;}
+    return 0;
+}
+/* The fightTrainerAiWazaValue* functions of the attacks with a side effect
+ * (Tuika*, Tuikou*): the effect's worth, Helping Hand from the partner, a
+ * stage already at its lowest, an effect the target is safe from. `share`:
+ * each but Helping Hand's is the move's chance over the code. stat -1: the
+ * last one is for a target with a condition too; -2: not. */
+static const struct AiSide{uint8_t effect,share;int8_t stat;uint16_t worth,boost,lowest,safe;uint8_t by[4];}ai_sides[]={
+    {E_POISON_HIT,1,-1,0x113,0x114,0,0x115,{AB_IMMUNITY,AB_SHIELD_DUST}},
+    {E_TWINEEDLE,1,-1,0x113,0x114,0,0x115,{AB_IMMUNITY,AB_SHIELD_DUST}},
+    {E_BURN_HIT,1,-1,0xE7,0xE8,0,0xEA,{AB_WATER_VEIL}},
+    {E_FREEZE_HIT,1,-1,0x100,0x101,0,0x103,{AB_MAGMA_ARMOR,AB_SHIELD_DUST}},
+    {E_PARALYZE_HIT,1,-1,0x104,0x105,0,0x106,{AB_LIMBER,AB_SHIELD_DUST}},
+    {E_THUNDER,1,-1,0x104,0x105,0,0x106,{AB_LIMBER,AB_SHIELD_DUST}},
+    {E_SLEEP,1,-1,0x10D,0,0,0x10F,{AB_INSOMNIA,AB_SHIELD_DUST}},      /* Secret Power on grass */
+    {E_POISON_FANG,0,-1,0x11A,0x11B,0,0x11C,{AB_IMMUNITY,AB_SHIELD_DUST}},
+    {E_POISON_TAIL,0,-1,0x117,0x118,0,0x119,{AB_IMMUNITY,AB_SHIELD_DUST}},
+    {E_BLAZE_KICK,0,-1,0xFC,0xFD,0,0xFF,{AB_WATER_VEIL,AB_SHIELD_DUST}},
+    {E_CONFUSE_HIT,1,-2,0xE3,0xE4,0,0xE6,{AB_SHIELD_DUST,AB_OWN_TEMPO}},
+    {68,0,0,0xBF,0xC0,0xC1,0xC2,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE,AB_HYPER_CUTTER}},
+    {69,1,1,0xC3,0xC4,0xC5,0xC6,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
+    {70,1,4,0xC7,0xC8,0xCA,0xCB,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
+    {71,0,2,0xD3,0xD4,0xD5,0xD6,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
+    {72,1,3,0xD7,0xD8,0xD9,0xDA,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
+    {73,1,5,0xDB,0xDC,0xDD,0xDE,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE,AB_KEEN_EYE}}};
+/* What a move's own fightTrainerAiWazaValue function gives it (AI +0x13,
+ * table 0x8035C430 by move id): the attacks', the screens' and Helping
+ * Hand's. dmg: the estimate against the target. The rest are in ai_scores;
+ * those of the plain status moves are not ported. */
+static int32_t ai_rate(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
+                       uint16_t id,const uint8_t *mv,unsigned eff,unsigned type,int32_t dmg,int32_t sc)
+{
+    const C3GeneralMon *x=at(b,pos),*y=at(b,target),*o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
+    const unsigned ab=ai[0xC]==1?y->ability:0,own=ai[0xC]==1?x->ability:0,chance=mv[5],foe=(1u-pos/2u)*2u;
+    const int boost=mate==MOVE_HELPING_HAND,ill=ai[5]==1&&y->status;
+    /* Secret Power (ValueHimitunotikara): as the terrain's effect. */
+    if(eff==E_SECRET_POWER)eff=terrain_table[terrain_of(b)].effect;
+    else if(eff==E_SLEEP)return sc;
+    /* Speed drops: Icy Wind (ValueKogoerukaze), then Rock Tomb and Mud Shot
+     * (ValueKanarazuSubayasaDaun), by who outruns whom. */
+    if(id==MOVE_ICY_WIND||id==MOVE_ROCK_TOMB||id==MOVE_MUD_SHOT){
+        const int icy=id==MOVE_ICY_WIND;unsigned foes=0,fast=0;int slow=0;
+        for(unsigned j=0;j<b->active_count;++j){const C3GeneralMon *m=at(b,pos/2u*2u+j);slow|=m&&m->hp&&ai_faster(p,m,y);}
+        for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,foe+i);int outruns=0;
+            if(!f||!f->hp)continue;
+            for(unsigned j=0;j<b->active_count;++j){const C3GeneralMon *m=at(b,pos/2u*2u+j);outruns|=m&&m->hp&&ai_faster(p,f,m);}
+            ++foes;fast+=outruns!=0;}
+        for(unsigned i=0;i<(icy?fast:fast!=0);++i)sc=ai_put(p,sc,icy?0xCF:0xCC);
+        if(icy&&foes>=2)sc=ai_put(p,sc,0xD0);
+        if(icy&&slow)sc=ai_put(p,sc,0xD1);
+        if(!icy&&y->stages[4]<=-6)sc=ai_put(p,sc,0xCD);
+        if(ab==AB_CLEAR_BODY||ab==AB_SHIELD_DUST||ab==AB_WHITE_SMOKE)sc=ai_put(p,sc,icy?0xD2:0xCE);
+        return sc;}
+    if(id==MOVE_MUD_SLAP){   /* ValueDorokake */
+        sc=ai_put(p,sc,0xDF);
+        if(y->stages[5]<=-6)sc=ai_put(p,sc,0xE0);
+        if(ab==AB_CLEAR_BODY||ab==AB_SHIELD_DUST||ab==AB_WHITE_SMOKE||ab==AB_KEEN_EYE)sc=ai_put(p,sc,0xE1);
+        return y->stages[5]<=-2?ai_put(p,sc,0xE2):sc;}
+    if(id==MOVE_ZAP_CANNON||id==MOVE_DYNAMIC_PUNCH)return sc;   /* their own, in ai_scores */
+    for(unsigned i=0;i<sizeof ai_sides/sizeof *ai_sides;++i){const struct AiSide *s=&ai_sides[i];int safe=0;
+        if(s->effect!=eff)continue;
+        if(eff==E_POISON_TAIL)sc=ai_put(p,sc,0x116);
+        if(eff==E_BLAZE_KICK)sc=ai_put(p,sc,0xFB);
+        sc=s->share?ai_share(p,sc,chance,s->worth):ai_put(p,sc,s->worth);
+        if(boost&&s->boost)sc=ai_put(p,sc,s->boost);
+        if(eff==E_BURN_HIT&&ai_ill(ai,y,'z'))sc=ai_put(p,sc,0xE9);
+        if(eff==E_BLAZE_KICK&&ai_ill(ai,y,'z'))sc=ai_put(p,sc,0xFE);
+        if(eff==70&&ai_ill(ai,y,'l'))sc=ai_put(p,sc,0xC9);
+        if(eff==E_CONFUSE_HIT&&ai_ill(ai,y,'c'))sc=ai_share(p,sc,chance,0xE5);
+        /* Another of the target's side has it already: only one may. */
+        if(eff==E_FREEZE_HIT||eff==E_SLEEP){int other=0;
+            for(unsigned j=0;ai[5]==1&&j<b->party_count[target/2u];++j){const C3GeneralMon *m=&b->party[target/2u][j];
+                other|=m!=y&&m->status==(eff==E_SLEEP?C3_GB_SLEEP:C3_GB_FREEZE);}
+            if(other)sc=ai_share(p,sc,chance,eff==E_SLEEP?0x10E:0x102);}
+        if(s->stat>=0&&y->stages[s->stat]<=-6)sc=s->share?ai_share(p,sc,chance,s->lowest):ai_put(p,sc,s->lowest);
+        for(unsigned j=0;j<4;++j)safe|=s->by[j]&&ab==s->by[j];
+        if(safe||(s->stat==-1&&ill))sc=s->share?ai_share(p,sc,chance,s->safe):ai_put(p,sc,s->safe);
+        return sc;}
+    switch(eff){
+    /* ValueTuujouIryoku: a plain attack, better when helped. */
+    case E_HIT:case E_BIDE:case E_MULTI_HIT:case 34:case E_DOUBLE_HIT:case E_CRASH:case E_RECOIL:case E_RAGE:case E_FLAIL:
+    case E_FALSE_SWIPE:case E_TRIPLE_KICK:case E_FURY_CUTTER:case E_RETURN:case E_PRESENT:case E_FRUSTRATION:case E_RAPID_SPIN:
+    case E_GUST:case E_BEAT_UP:case E_SPIT_UP:case E_FACADE:case E_ERUPTION:case E_LOW_KICK:case E_DOUBLE_EDGE:case E_SKY_UPPERCUT:
+        return boost&&id!=STRUGGLE?ai_put(p,sc,0x4D):sc;
+    case E_HIGH_CRITICAL:sc=ai_put(p,sc,0x51);return boost?ai_put(p,sc,0x52):sc;
+    case E_QUICK_ATTACK:sc=ai_put(p,sc,0x53);return boost?ai_put(p,sc,0x54):sc;          /* ValueKouPuraioritii */
+    case E_ALL_STATS_UP_HIT:sc=ai_put(p,sc,0x133);return boost?ai_put(p,sc,0x134):sc;    /* ValueZennouryokuappu */
+    case E_RAZOR_WIND:return ai_put(p,ai_put(p,sc,0x5F),0x60);
+    case E_SKULL_BASH:return ai_put(p,ai_put(p,sc,0x61),0x62);
+    case E_SKY_ATTACK:if(ai_faster(p,x,y))sc=ai_put(p,sc,0xBB);return ai_put(p,sc,0xBC);  /* ValueGoddobaado */
+    case E_FLAME_WHEEL:return boost?ai_put(p,sc,0xF8):sc;
+    case E_DREAM_EATER:return boost?ai_put(p,sc,0x224):sc;
+    case E_ALWAYS_HIT:   /* ValueHittyuu */
+        if(y->stages[6]>0&&!(ai[5]==1&&y->identified))sc=ai_put(p,sc,0x4E);
+        if(x->stages[5]<0)sc=ai_put(p,sc,0x4F);
+        return boost?ai_put(p,sc,0x50):sc;
+    case E_ABSORB:{int32_t by=ai_code(p,0x63);   /* ValueKyuusyuu: its share of the user's HP */
+        if(by&&x->hp)sc=ai_add(sc,dmg/2*100/x->hp/by);
+        if(boost)sc=ai_put(p,sc,0x64);
+        return ab==AB_LIQUID_OOZE?ai_put(p,sc,0x65):sc;}
+    case E_FLINCH_HIT:case E_STOMP:case E_TWISTER:   /* ValueTuikaHirumi: only when it comes first */
+        if(ai_faster(p,x,y))sc=ai_ills(p,ai,y,"ptbsulcag",0xB1,ai_share(p,sc,chance,0xB0));
+        return boost?ai_put(p,sc,0xBA):sc;
+    case E_FAKE_OUT:   /* ValueNekodamasi */
+        if(x->fresh)sc=ai_put(p,sc,0xBD);
+        return ab==AB_INNER_FOCUS||ab==AB_SHIELD_DUST?ai_put(p,sc,0xBE):sc;
+    case E_DRAGON_RAGE:case E_LEVEL_DAMAGE:case E_PSYWAVE:case E_SONICBOOM:   /* ValueTeiryouDameeji */
+        return y->species==SPECIES_SHUCKLE?ai_put(p,sc,0x220):sc;
+    case E_SUPER_FANG:return y->hp>=y->max_hp/2u?ai_put(p,sc,0x18F):sc;   /* ValueIkarinomaeba */
+    case E_ENDEAVOR:return x->hp?ai_add(sc,(int32_t)(y->hp/x->hp)*ai_code(p,0x180)):sc;   /* ValueGamusyara */
+    case E_ATTACK_UP_HIT:sc=ai_share(p,sc,chance,0x131);return x->stages[0]>=6?ai_share(p,sc,chance,0x132):sc;
+    case E_DEFENSE_UP_HIT:sc=ai_put(p,sc,0x12F);return x->stages[1]>=6?ai_put(p,sc,0x130):sc;
+    case E_TRI_ATTACK:sc=ai_put(p,sc,0x11D);   /* ValueToraiatakku */
+        if(ill)sc=ai_put(p,sc,0x11E);
+        return ab==AB_SHIELD_DUST||ab==AB_LIMBER||ab==AB_WATER_VEIL||ab==AB_MAGMA_ARMOR?ai_put(p,sc,0x11F):sc;
+    case E_RECHARGE:if(boost)sc=ai_put(p,sc,0x110);   /* ValueHandou */
+        if(own==AB_TRUANT)sc=ai_put(p,sc,0x111);
+        return ai_put(p,sc,0x112);
+    case E_SUPERPOWER:case E_OVERHEAT:{   /* fn_802473B4; ValueOobaahiito for Overheat alone */
+        const int heat=id==MOVE_OVERHEAT;
+        if(live_item(x)==ITEM_WHITE_HERB)sc=ai_put(p,sc,heat?0x128:0x12C);
+        if(boost)sc=ai_put(p,sc,heat?0x129:0x12D);
+        sc=ai_put(p,sc,heat?0x12A:0x12E);
+        return heat&&ai_ill(ai,y,'z')?ai_put(p,sc,0x12B):sc;}
+    case E_THRASH:   /* ValueAbareru */
+        if(own==AB_OWN_TEMPO)sc=ai_put(p,sc,0x66);
+        if(live_item(x)==ITEM_PERSIM_BERRY||live_item(x)==ITEM_LUM_BERRY)sc=ai_put(p,sc,0x67);
+        return ai_put(p,sc,0x68);
+    case E_ROLLOUT:   /* ValueKorogaru: its HP left, in percent */
+        if(ai[5]==1&&x->curled)sc=ai_put(p,sc,0x9C);
+        return ai_put(p,ai_share(p,sc,x->hp*100u/x->max_hp,0x9D),0x9E);
+    case E_SOLARBEAM:case E_WEATHER_BALL:{const unsigned w=weather_now(b,ai[0xC]==1);
+        if(eff==E_WEATHER_BALL)return w?ai_put(p,sc,w==W_HAIL?0x137:w==W_SAND?0x138:0x136):sc;
+        if(w==W_SUN)sc=ai_put(p,sc,0x120);
+        if(boost)sc=ai_put(p,sc,0x121);
+        return w==W_SUN?sc:ai_put(p,sc,w?0x122:0x123);}
+    case E_THIEF:   /* ValueDouguUbau; the foes cannot steal in a story battle */
+        if(!(b->info.hero_steals&&(pos>=2||b->info.cpu_side0||x->knocked_off))&&!live_item(x)&&live_item(y)&&y->held_item!=ITEM_ENIGMA_BERRY)
+            sc=ai_put(p,sc,0x124);
+        return ab==AB_STICKY_HOLD?ai_put(p,sc,0x125):sc;
+    case E_BRICK_BREAK:   /* ValueKawarawari */
+        if(b->screens[target/2u][0]||b->screens[target/2u][1])sc=ai_put(p,sc,0x221);
+        return boost?ai_put(p,sc,0x222):sc;
+    case E_BIND:case E_PURSUIT:{   /* ValueSokubaku, ValueHonoonouzu, ValueOiuti: what makes the target wish to leave */
+        const int stuck=ai_stuck(b,ai,target),spin=id==MOVE_FIRE_SPIN;
+        if(eff==E_PURSUIT){sc=ai_ills(p,ai,y,"ptbscaugy",0x139,sc);return stuck?ai_put(p,sc,0x142):sc;}
+        if(!stuck)sc=ai_put(p,sc,spin?0xEB:0x9F);
+        sc=ai_ills(p,ai,y,spin?"ptbscaugz":"ptbscaug",spin?0xEC:0xA0,sc);
+        return stuck?ai_put(p,sc,spin?0xF5:0xA8):sc;}
+    case E_SEMI_INVULNERABLE:{   /* ValueSorawotobu, ValueTobihaneru */
+        const unsigned c=id==MOVE_BOUNCE?0x7Eu:0x69u,hid=vanish_of(id);int found=0;
+        sc=ai_ills(p,ai,y,"ptblcaugs",c,sc);
+        if(ai_faster(p,x,y))sc=ai_put(p,sc,c+9u);
+        if(id==MOVE_BOUNCE)sc=ai_put(p,sc,0x88);
+        sc=ai_ills(p,ai,x,"ptblcaugs",id==MOVE_BOUNCE?0x89:0x73,sc);
+        for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,foe+i);
+            for(unsigned j=0;f&&f->hp&&j<4;++j){const uint8_t *fm=f->moves[j]?move_row(p,f->moves[j]):NULL;unsigned e=fm?be16(fm+26):0;
+                found|=fm&&(e==E_LOCK_ON||(hid==2?e==E_EARTHQUAKE:reaches(hid,f->moves[j],(uint16_t)e)));}}
+        if(found)sc=ai_put(p,sc,id==MOVE_BOUNCE?0x92:0x7C);
+        return ai[5]==1&&x->locked_by?ai_put(p,sc,id==MOVE_BOUNCE?0x93:0x7D):sc;}
+    /* ValueJisin, ValueJibaku: what it does to the partner. Substitutes
+     * (0x98, 0x99) are not ported. */
+    case E_EARTHQUAKE:case E_MAGNITUDE:case E_EXPLOSION:{const int quake=eff!=E_EXPLOSION;const unsigned c=quake?0xA9u:0x94u;
+        if(o){const unsigned hit=ai_type_against(p,ai,type,o,(int16_t)be16(mv+22));uint8_t usable[4];int could=0;
+            if(hit==0x43)sc=ai_put(p,sc,c);
+            if(hit==0x42)sc=ai_put(p,sc,c+1u);
+            for(unsigned j=0,n=ai_moves(b,p,pos^1u,usable);j<n;++j)could|=ai_shields(o->moves[usable[j]]);
+            if(could)sc=ai_put(p,sc,c+2u);}
+        if(ai_shields(mate))sc=ai_put(p,sc,c+3u);
+        if(quake&&boost)sc=ai_put(p,sc,0xAD);
+        if(o){if(ai_shields(o->carried))sc=ai_put(p,sc,quake?0xAE:0x9A);
+            if((ai[0xE]==1?ai_damage(b,p,pos,pos^1u,id,ai[5]==1):0u)>=o->hp)sc=ai_put(p,sc,quake?0xAF:0x9B);}
+        return sc;}
+    case E_UPROAR:{int rest=0;uint8_t usable[4];   /* ValueSawagu */
+        if(o&&ai_sleeps_on(ai,o))sc=ai_put(p,sc,0x1CC);
+        for(unsigned j=0,n=o?ai_moves(b,p,pos^1u,usable):0u;j<n;++j)rest|=o->moves[usable[j]]==MOVE_REST;
+        if(rest)sc=ai_put(p,sc,0x1CD);
+        return ai_sleeps_on(ai,y)?ai_put(p,sc,0x1CE):sc;}
+    /* ValueHikarinokabe, ValueRihurekutaa: not up yet, a target whose species
+     * hits that way, one that last used Brick Break. */
+    case E_LIGHT_SCREEN:case E_REFLECT:{const int light=eff==E_LIGHT_SCREEN;const unsigned c=light?0x21Du:0x21Au;
+        const uint8_t *ys=species_row(p,y->species);
+        if(ai[0x15]!=1||!b->screens[pos/2u][light])sc=ai_put(p,sc,c);
+        if(ys&&(light?be16(ys+0x86)<be16(ys+0x8A):be16(ys+0x86)>be16(ys+0x8A)))sc=ai_put(p,sc,c+1u);
+        return y->carried==MOVE_BRICK_BREAK?ai_put(p,sc,c+2u):sc;}
+    /* ValueTedasuke: the partner has chosen an attack, could, does something
+     * else; must recharge, loafs about, sleeps on. */
+    case E_HELPING_HAND:{int could=0;uint8_t usable[4],row[56];
+        const int chose=o&&ai_attack(mon_row(p,o,mate,row));
+        if(!o)return sc;
+        if(chose)sc=ai_put(p,sc,0x1B0);
+        for(unsigned j=0,n=ai_moves(b,p,pos^1u,usable);j<n;++j)could|=ai_attack(mon_row(p,o,o->moves[usable[j]],row));
+        if(could)sc=ai_put(p,sc,0x1B1);
+        if(mate&&!chose)sc=ai_put(p,sc,0x1B2);
+        if(ai[5]==1&&o->recharge)sc=ai_put(p,sc,0x1B3);
+        if(o->loafing)sc=ai_put(p,sc,0x1B4);
+        return ai_sleeps_on(ai,o)?ai_put(p,sc,0x1B5):sc;}
+    default:return sc;}
+}/* mate: the move the partner has already chosen this turn (Struggle, 0xA5, counts
+   * as an attack: ValueTedasuke skips 0x163 and 0x165 only), MATE_LEAVES, or 0. */
 static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
                       const uint8_t *slots,unsigned n,int jit,int32_t scores[4])
 {
@@ -3598,7 +3857,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
                 for(unsigned j=0;m&&m->hp&&j<4;++j)shared|=x->moves[j]!=0x163&&slot_of(m,x->moves[j])>=0;}
             can=ai[0x15]==1&&(!shared||(ai[5]==1&&x->imprison))?0x3Du:0x3Eu;}
         /* Vital Throw (ValueAteminage, Hit078), Flame Wheel (ValueJikokaitou
-         * without its Helping Hand part 0xF8, Hit125), Snore
+         * its Helping Hand part in ai_rate, Hit125), Snore
          * (ValueNemuriKoudou, Hit092): awake, or a type it cannot touch. */
         if((eff==E_VITAL_THROW||eff==E_FLAME_WHEEL||eff==E_SNORE)&&y){
             if(ai[0x13]==1&&eff==E_VITAL_THROW){
@@ -3631,8 +3890,8 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x13]==1&&(y->ability==AB_TRUANT||y->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E1));
             if(ai[0x15]==1&&(x->ability==AB_WONDER_GUARD||y->ability==AB_WONDER_GUARD))can=0x3D;}
         /* Dream Eater (ValueYumekui, Hit008): what it would give back, in
-         * percent of the user's HP, over 0x223; its Helping Hand part 0x224 is
-         * not ported. SmellingSalt (ValueKituke), Revenge (ValueRibenji: the
+         * percent of the user's HP, over 0x223 (0x224 in
+         * ai_rate). SmellingSalt (ValueKituke), Revenge (ValueRibenji: the
          * target last used an attack), the one-hit KO moves
          * (ValueItigekihissatu, Hit038), Counter and Mirror Coat (ValueKauntaa,
          * ValueMiraakooto: a foe out whose species has the more Attack, or
@@ -3874,6 +4133,12 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_GRUDGE&&ai[0x15]==1&&ai[5]==1&&x->grudge)can=0x3D;
         if((eff==E_DESTINY_BOND||eff==E_MEMENTO||eff==E_GRUDGE)&&ai[0x13]==1){unsigned full=x->max_hp;
             sc=ai_add(sc,x->hp<=full/10u?ai_code(p,0x19B):x->hp<=full*3u/10u?ai_code(p,0x19A):x->hp<=full/2u?ai_code(p,0x199):0);}
+        /* Fake Out (Hit158) past the first turn; a screen that is up (Hit035,
+         * Hit065); Helping Hand (Hit176) with no partner, or given already. */
+        if(ai[0x15]==1&&eff==E_FAKE_OUT&&!x->fresh)can=0x3D;
+        if(ai[0x15]==1&&(eff==E_LIGHT_SCREEN||eff==E_REFLECT)&&b->screens[pos/2u][eff==E_LIGHT_SCREEN])can=0x3D;
+        if(ai[0x15]==1&&eff==E_HELPING_HAND&&(b->active_count<2||!alive(b,pos^1u)||(ai[5]==1&&(x->helping||at(b,pos^1u)->helping))))can=0x3D;
+        if(ai[0x13]==1&&mv&&y)sc=ai_rate(b,p,ai,pos,target,mate,id,mv,eff,type,dmg[k],sc);
         sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y){unsigned code=ai_type_against(p,ai,type,y,(int16_t)be16(mv+22));
             if(code==0x42)sc=ai_add(sc,ai_code(p,0x3F));
@@ -4110,10 +4375,10 @@ static int ai_side(C3GeneralBattle *b,const C3BattlePack *p,unsigned s,C3General
     if(!order_actors(b,p,NULL,0,ary))return 0;
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];
         if(pos>=4||pos/2!=s||done[pos])continue;
-        if(!ai_pick_move(b,p,ai,pos,mate,&cmd[pos]))return 0;
+        if(!ai_pick_move(b,p,ai,pos,done[pos^1u]?MATE_LEAVES:mate,&cmd[pos]))return 0;
         /* One bound to an earlier move does not use what it chose here. */
         const C3GeneralMon *m=at(b,pos);
-        mate=cmd[pos].slot<4&&!m->charge&&!m->bide&&!m->rampage&&!m->recharge?m->moves[cmd[pos].slot]:0;}
+        mate=m->charge||m->bide||m->rampage||m->recharge?0u:cmd[pos].slot<4?m->moves[cmd[pos].slot]:STRUGGLE;}
     return 1;
 }
 
