@@ -147,6 +147,7 @@ static void check_replacement(C3GeneralBattle *b)
     const unsigned sp[4] = {10, 20, 30, 40};
     static C3GeneralBattle a;
     uint8_t pos[4], mon[4];
+#define IDLE_FOES() for (unsigned i = 0; i < b->party_count[1]; ++i) b->party[1][i].stats[3] = b->party[1][i].stats[1] = 1, b->party[1][i].moves[0] = 150
     {   /* One faint, two in reserve: the turn stops with position 0 pending
          * and nobody sent out; the hero takes the second reserve (3). */
         setup(b, 21, sp, 4); b->choose_replace = 1; doom(b, 0);
@@ -185,7 +186,7 @@ static void check_replacement(C3GeneralBattle *b)
     }
     {   /* Both faint in one turn: positions 0 then 1 are asked, each choice
          * taking one reserve; the send-outs follow in position order. */
-        setup(b, 23, sp, 4); b->choose_replace = 1; doom(b, 0); doom(b, 1);
+        setup(b, 23, sp, 4); b->choose_replace = 1; doom(b, 0); doom(b, 1); IDLE_FOES();
         turn_all(b, 0, 2);
         CHECK(b->replace_pending == 3u && hero_sends(b, pos, mon) == 0);
         CHECK(c3_general_battle_can_replace(b, 1, 2, 3) && !c3_general_battle_can_replace(b, 1, 3, 3));
@@ -196,7 +197,7 @@ static void check_replacement(C3GeneralBattle *b)
         CHECK(hero_sends(b, pos, mon) == 2 && pos[0] == 0 && mon[0] == 3 && pos[1] == 1 && mon[1] == 2);
     }
     {   /* Both faint with one reserve: only position 0 is asked; 1 stays empty. */
-        setup(b, 24, sp, 3); b->choose_replace = 1; doom(b, 0); doom(b, 1);
+        setup(b, 24, sp, 3); b->choose_replace = 1; doom(b, 0); doom(b, 1); IDLE_FOES();
         turn_all(b, 0, 2);
         CHECK(b->replace_pending == 1u);
         const uint8_t pick[2] = {2, 255};
@@ -215,7 +216,7 @@ static void check_replacement(C3GeneralBattle *b)
          * log, before the menu, not with the send-outs. */
         setup(b, 26, sp, 4); b->choose_replace = 1; doom(b, 0);
         C3GeneralMon *foe = &b->party[1][b->active[1][0]];
-        foe->hp = 1; foe->status = C3_GB_POISON;
+        foe->hp = 1; foe->status = C3_GB_POISON; IDLE_FOES();
         turn_all(b, 0, 2);
         CHECK(b->replace_pending == 1u && !foe->hp);
         int exp = 0;
@@ -1439,10 +1440,10 @@ static void check_damage_rules(C3GeneralBattle *b)
         /* A "???" hit is not recorded. */
         own_turn(b, 811, 230, 240, p_alone, idle);
         CHECK(lost_by(b, 0, 2) > 0 && !lead(b)->hit_physical_by && !lead(b)->hit_special_by && count_text(b, "But it failed!", 0) == 1);
-        /* The hitter fainted (Struggle's recoil) before the Counter: fails,
-         * though a reserve is still to come in. */
+        /* The hitter fainted (Struggle's recoil) before the Counter: whoever
+         * came in for it, already there, takes it. */
         own_turn(b, 812, 230, 165, p_doomed_foe, idle);
-        CHECK(lost_by(b, 0, 2) > 0 && count_text(b, "But it failed!", 0) == 1);
+        CHECK(lost_by(b, 0, 2) > 0 && !b->party[1][0].hp && b->active[1][0] == 2 && 999u - mark(b)->hp == 2 * lost_by(b, 0, 2) && count_text(b, "But it failed!", 0) == 0);
         /* The ally hit last: fails though nothing else did. */
         C3GeneralCommand ally = {0, 0, 0};
         own_turn(b, 808, 230, 202, NULL, ally);
@@ -3756,15 +3757,15 @@ static void check_baton_pass(C3GeneralBattle *b)
         bp_setup(b, 6081, 4, 1, 1); b->party[0][2].hp = 1; bp_turn(b);
         for (uint32_t k = 0; k < 12; ++k) {
             bp_setup(b, spread(k) + 6081, 4, 1, 1); b->party[0][2].hp = 1; bp_turn(b);
-            CHECK(c3_general_battle_replace(b, &pack, pick, error) && !b->passing);
+            CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->passing == (b->party[0][2].hp ? 0 : 2));
             if (!b->party[0][2].hp) break;
         }
-        CHECK(!b->party[0][2].hp && b->replace_pending == 1 && !b->passing);
-        CHECK(c3_general_battle_replace(b, &pack, next3, error) && b->active[0][0] == 3 && !b->replace_pending && moved_by(b, 2) == 0);
+        CHECK(!b->party[0][2].hp && b->replace_pending == 1 && b->passing == 2);
+        CHECK(c3_general_battle_replace(b, &pack, next3, error) && b->active[0][0] == 3 && !b->replace_pending && !b->passing && moved_by(b, 0) == 0);
     }
     {   /* A foe passes at once, and nobody waits in a link battle or for a
          * computer trainer on the hero's side. */
-        bp_setup(b, 6090, 4, 226, 1); p_reserves(b); lead(b)->moves[0] = 150; mark(b)->stages[2] = 4;
+        bp_setup(b, 6090, 4, 226, 1); p_reserves(b); b->party[1][1].hp = 999; b->party[1][1].moves[0] = 150; lead(b)->moves[0] = 150; mark(b)->stages[2] = 4;
         bp_turn(b);
         CHECK(b->active[1][0] == 2 && !b->replace_pending && b->party[1][2].stages[2] == 4 && b->events[text_at(b, "sent out")].mon[2] == 2);
         bp_setup(b, 6091, 4, 150, 1); b->link = 1;
@@ -7232,16 +7233,19 @@ static void check_kept_in(C3GeneralBattle *b)
     CHECK(c3_general_battle_switch_refusal(b, 0, NULL, 0) == 1 && !c3_general_battle_switch_refusal(b, 4, text, sizeof text) && !text[0]);
     /* Baton Pass and Roar take no notice, nor does a fainted one's place. */
     typed_row(150, 85, 0, 0, 5, 0); typed_row(226, 127, 0, 0, 5, 0); typed_row(18, 28, 0, 0, 0, 0);
-    for (unsigned way = 0; way < 3; ++way) {
+    for (unsigned way = 0, seed = 9560; way < 3; ++way) {
         const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
-        setup(b, 9560, sp, 3); p_reserves(b); foes_use(b, 150); partner(b)->moves[1] = 150; for (unsigned q = 0; q < 4; ++q) ab_mon(b, q)->ability = TAG;
+    again:
+        setup(b, seed, sp, 3); p_reserves(b); foes_use(b, 150); partner(b)->moves[1] = 150; for (unsigned q = 0; q < 4; ++q) ab_mon(b, q)->ability = TAG;
         const unsigned was = b->active[0][0]; lead(b)->moves[0] = way ? 150 : 226;
-        if (way == 1) { mark(b)->moves[0] = mark(b)->moves[1] = mark(b)->moves[2] = mark(b)->moves[3] = 18; other_foe(b)->ability = 0; partner(b)->hp = 0; }
+        if (way == 1) { mark(b)->moves[0] = mark(b)->moves[1] = mark(b)->moves[2] = mark(b)->moves[3] = 18; other_foe(b)->ability = 0; }
         if (way == 2) { lead(b)->hp = 1; lead(b)->status = C3_GB_BURN; }
-        CHECK(c3_general_battle_trapped(b, 0) == 2 && c3_general_battle_turn(b, &pack, c, error)); CHECK(b->active[0][0] != was && lead(b)->hp);
+        CHECK(c3_general_battle_trapped(b, 0) == 2 && c3_general_battle_turn(b, &pack, c, error)); if (way == 1 && b->active[0][0] == was && ++seed < 9600) goto again;   /* the partner was dragged */
+        CHECK(b->active[0][0] != was && lead(b)->hp);
     }
 }
 
+static void check_faint_now(C3GeneralBattle *b);
 /* Truant (status 0xF9, canceller case 3) and the recharge below it (case 4). */
 static void tr_go(C3GeneralBattle *b)
 {
@@ -7253,6 +7257,106 @@ static void tr_set(C3GeneralBattle *b, uint32_t seed, uint16_t move)
     static const unsigned sp[4] = {90, 1, 2, 3};
     setup(b, seed, sp, 3); p_reserves(b); foes_use(b, 150);
     for (unsigned s = 0; s < 2; ++s) for (unsigned i = 0; i < b->party_count[s]; ++i) { b->party[s][i].ability = 0; b->party[s][i].hidden = 0; if (!s) { b->party[s][i].moves[0] = move; b->party[s][i].moves[1] = 150; } }
+}
+/* Replacements in the middle of a turn (round 116: fn_8022FE80 and the end of
+ * every action's script). Speeds: hero 90 and 1, foes 2 and 3, so the acting
+ * order is 0, 3, 2, 1. */
+static unsigned tr_used(const C3GeneralBattle *b, unsigned pos);
+static int fn_before(const C3GeneralBattle *b, int first, int second) { (void)b; return first >= 0 && second > first; }
+static void check_faint_now(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; const uint8_t pick[2] = {2, 2}; const C3GeneralCommand both[2] = {{0, 0, 2}, {0, 0, 2}};
+    typed_row(33, 0, 40, 0, 0, 0); typed_row(150, 85, 0, 0, 5, 0); typed_row(182, 111, 0, 0, 5, 0); typed_row(153, 7, 200, 0, 6, 0); typed_row(248, 148, 80, 0, 0, 0); typed_row(195, 114, 0, 0, 5, 0);
+    {   /* A foe felled by the first: experience, the next one out, and the
+         * second hero's blow is for the newcomer, which does not act. */
+        tr_set(b, 11600, 33); CHECK(b->party_count[1] >= 3); C3GeneralMon *gone = mark(b); gone->hp = 1; partner(b)->moves[0] = 33; partner(b)->stats[1] = 100;
+        const unsigned next = 2; const uint32_t paid = b->party[0][0].exp;
+        CHECK(c3_general_battle_turn(b, &pack, both, error)); check_log(b, &pack);
+        CHECK(!gone->hp && b->active[1][0] == next && mark(b)->hp < 999 && mark(b)->fresh == 1 && !tr_used(b, 2) && tr_used(b, 3) && tr_used(b, 1));
+        const int fell = text_at(b, "fainted"), exp = text_at(b, "EXP. Points"), out = text_at(b, "sent out"), foe = event_at(b, C3_GB_EVENT_MOVE, 3, 0), mate = event_at(b, C3_GB_EVENT_MOVE, 1, 0);
+        CHECK(fn_before(b, fell, exp) && fn_before(b, exp, out) && fn_before(b, out, foe) && fn_before(b, foe, mate) && b->party[0][0].exp > paid);
+        CHECK(b->party[1][next].participated == 3 && count_text(b, "EXP. Points", -1) == 2);   /* one line each */
+        tr_go(b); CHECK(tr_used(b, 2) && !mark(b)->fresh);
+    }
+    {   /* The hero's own: the turn stops there, and goes on after the choice
+         * exactly as it does with nobody asked. */
+        uint32_t seed = 11620; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 2}};
+        for (unsigned ask = 0; ask < 2; ++ask) { C3GeneralBattle *g = ask ? b : &a;
+            do { CHECK(seed < 11900); tr_set(g, seed, 150); foes_use(g, 33); g->choose_replace = (uint8_t)ask; lead(g)->hp = 1; partner(g)->moves[1] = 33;
+                CHECK(c3_general_battle_turn(g, &pack, c, error)); check_log(g, &pack);   /* a seed that sends both foes at the lead's place */
+            } while (!ask && (g->party[0][0].hp || partner(g)->hp < 999 || lead(g)->hp == 999) && ++seed); }
+        CHECK(b->replace_pending == 1 && b->passing == 2 && b->active[0][0] == 0 && !tr_used(b, 1) && b->run.next < 4 && count_text(b, "Go, ", -1) == 0);
+        CHECK(tr_used(b, 3) + tr_used(b, 2) == 1);
+        const uint32_t turn = b->turn; CHECK(c3_general_battle_replace(b, &pack, pick, error)); check_log(b, &pack);
+        CHECK(!b->passing && !b->replace_pending && b->active[0][0] == 2 && b->turn == turn && tr_used(b, 1) && !tr_used(b, 0) && tr_used(b, 2) && event_at(b, C3_GB_EVENT_SWITCH, 0, 0) == 0);
+        CHECK(c3_general_battle_hash(b) == c3_general_battle_hash(&a) && lead(b)->hp < 999);   /* the slower foe hit the newcomer */
+    }
+    {   /* Paid at once: one that falls later in the turn has its share. */
+        tr_set(b, 11602, 33); mark(b)->hp = 1; lead(b)->hp = 1; partner(b)->hp = 0; other_foe(b)->moves[0] = 33; const uint32_t had = b->party[0][0].exp;
+        tr_go(b); CHECK(!b->party[0][0].hp && b->party[0][0].exp > had);
+    }
+    /* A single battle: the send-out ends everyone's turn; a double's does not. */
+    for (unsigned one = 0; one < 2; ++one) {
+        tr_set(b, 11603, 153); mark(b)->stats[2] = other_foe(b)->stats[2] = 60000; foes_use(b, 33); if (one) b->active_count = 1; else partner(b)->hp = 60000, partner(b)->max_hp = 60000;
+        tr_go(b); CHECK(!b->party[0][0].hp && b->active[0][0] == (one ? 1 : 2) && mark(b)->hp && b->outcome == C3_GB_RUNNING && tr_used(b, 2) == !one && (one || tr_used(b, 3)));
+        if (one) { CHECK(lead(b)->hp == 999); lead(b)->moves[0] = 33; tr_go(b); CHECK(tr_used(b, 0) && tr_used(b, 2)); }
+    }
+    {   /* The same when it is asked for. */
+        tr_set(b, 11604, 153); mark(b)->stats[2] = 60000; foes_use(b, 33); b->active_count = 1; b->choose_replace = 1; tr_go(b); CHECK(b->replace_pending == 1 && !tr_used(b, 2));
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && !tr_used(b, 2) && lead(b)->hp == 999 && !b->replace_pending);
+    }
+    /* The newcomer has no action left to come: nobody left to act after it. */
+    {   tr_set(b, 11605, 33); mark(b)->hp = 1; partner(b)->moves[1] = 182; tr_go(b); CHECK(b->active[1][0] == 2 && count_text(b, "But it failed!", 1) == 1); }
+    /* In for the turn's end when it fell before it, and for what follows the
+     * first check when it fell in it: a sandstorm, Speed Boost, Future Sight. */
+    for (unsigned late = 0; late < 2; ++late) {
+        tr_set(b, 11606, late ? 150 : 33); for (unsigned i = 0; i < b->party_count[1]; ++i) b->party[1][i].ability = 3; mark(b)->hp = 1; if (late) mark(b)->status = C3_GB_BURN, mark(b)->types[0] = mark(b)->types[1] = 5;
+        b->weather = 3; b->weather_turns = 4; b->future[2] = 1; b->future_by[2] = 0; b->future_move[2] = 248; b->future_damage[2] = 50;
+        tr_go(b); CHECK(b->active[1][0] == 2 && !mark(b)->stages[4] && mark(b)->fresh == 1 && count_text(b, "took\n", 2) == 1 && !b->future[2]);
+        CHECK(count_text(b, "buffeted by the sandstorm!", 2) == !late && fn_before(b, text_at(b, "sent out"), text_at(b, "took\n")) && mark(b)->hp < (late ? 999u : 999u - 62u));
+        tr_go(b); CHECK(mark(b)->stages[4] == 1);
+    }
+    /* Future Sight fells one: the next is out before the following blow. */
+    {   tr_set(b, 11607, 150); for (unsigned q = 0; q < 2; ++q) { b->future[q ? 1 : 2] = 1; b->future_by[q ? 1 : 2] = q ? 2 : 0; b->future_move[q ? 1 : 2] = 248; b->future_damage[q ? 1 : 2] = 50; } mark(b)->hp = 1; partner(b)->hp = 1; b->choose_replace = 1;
+        tr_go(b); CHECK(b->replace_pending == 2 && b->passing == 2 && b->run.stage == 1 && fn_before(b, text_at(b, "sent out"), text_at(b, "Foe") >= 0 ? (int)b->event_count : -1) && b->active[1][0] == 2);
+        CHECK(count_text(b, "took\n", 2) == 1 && count_text(b, "took\n", 1) == 1); const uint32_t turn = b->turn; const uint8_t fresh = mark(b)->fresh;
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->active[0][1] == 2 && b->turn == turn && fresh == 2 && mark(b)->fresh == 1 && count_text(b, "took\n", -1) == 0 && partner(b)->fresh == 1); }
+    {   /* Perish Song's: each place is filled before the next count, in speed
+         * order (0, 3, 2, 1), the hero asked for each. */
+        tr_set(b, 11608, 150); b->party[0][3] = b->party[0][2]; b->party_count[0] = 4; b->choose_replace = 1; lead(b)->perish = partner(b)->perish = mark(b)->perish = 1; for (unsigned q = 0; q < 4; ++q) b->future[q] = 3, b->future_move[q] = 248, b->future_by[q] = (uint8_t)(3 - q); tr_go(b);
+        CHECK(b->replace_pending == 1 && b->run.stage == 2 && count_text(b, "PERISH count fell\nto 0", -1) == 1 && mark(b)->hp && partner(b)->hp);
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->replace_pending == 2 && b->passing == 2 && b->active[0][0] == 2 && b->active[1][0] == 2 && count_text(b, "PERISH count fell\nto 0", -1) == 2);
+        CHECK(fn_before(b, text_at(b, "Go, "), text_at(b, "PERISH")) && fn_before(b, text_at(b, "PERISH"), text_at(b, "sent out")));
+        const uint8_t last[2] = {3, 3}; CHECK(c3_general_battle_replace(b, &pack, last, error) && !b->replace_pending && !b->passing && b->active[0][1] == 3 && lead(b)->fresh == 1);
+        for (unsigned q = 0; q < 4; ++q) CHECK(b->future[q] == 2);   /* counted once, however often the end stopped */
+    }
+    {   /* Decided in the middle: the experience, no send-out, no turn's end. */
+        tr_set(b, 11609, 33); for (unsigned i = 1; i < b->party_count[1]; ++i) b->party[1][i].hp = b->party[1][i].participated = 0; mark(b)->hp = 1; partner(b)->status = C3_GB_BURN;
+        tr_go(b); CHECK(b->outcome == C3_GB_WON && count_text(b, "EXP. Points", -1) == 2 && count_text(b, "hurt by its burn", -1) == 0 && count_text(b, "You defeated", -1) == 1);
+    }
+    {   /* On the last turn there is nothing to ask for. */
+        tr_set(b, 11610, 150); b->choose_replace = 1; b->turn = C3_GB_MAX_TURNS - 1; lead(b)->hp = 1; lead(b)->status = C3_GB_BURN; tr_go(b); CHECK(b->outcome == C3_GB_DRAW && !b->replace_pending && !b->passing && b->active[0][0] == 2);
+    }
+    {   /* Baton Pass to one that Spikes fell: the hero is asked for another;
+         * that one falls too: asked again, and nobody moves meanwhile. */
+        typed_row(226, 127, 0, 0, 5, 0); tr_set(b, 11612, 226); foes_use(b, 33); b->choose_replace = 1; b->spikes[0] = 1; for (unsigned i = 3; i < 5; ++i) b->party[0][i] = b->party[0][2]; b->party_count[0] = 5; b->party[0][2].hp = b->party[0][3].hp = 1;
+        tr_go(b); CHECK(b->passing == 1 && b->replace_pending == 1);
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->passing == 2 && b->replace_pending == 1 && !b->party[0][2].hp && !tr_used(b, 3) && b->active[0][0] == 2);
+        const uint8_t fourth[2] = {3, 3}, fifth[2] = {4, 4}; CHECK(c3_general_battle_replace(b, &pack, fourth, error) && b->passing == 2 && b->replace_pending == 1 && !tr_used(b, 3) && !tr_used(b, 2));
+        CHECK(c3_general_battle_replace(b, &pack, fifth, error) && !b->passing && b->active[0][0] == 4 && tr_used(b, 3) && tr_used(b, 2));
+    }
+    /* The last one falls to them as it comes in: lost there and then in the
+     * middle, but the turn's end is played out. */
+    for (unsigned late = 0; late < 2; ++late) {
+        tr_set(b, 11613, 153); b->choose_replace = 1; b->spikes[0] = 1; b->party[0][2].hp = 1; partner(b)->hp = 1; for (unsigned i = 0; i < 2; ++i) b->party[1][i].stats[2] = 60000, b->party[1][i].moves[0] = 33;
+        if (late) { foes_use(b, 150); lead(b)->moves[0] = 150; lead(b)->hp = 1; lead(b)->status = partner(b)->status = C3_GB_BURN; other_foe(b)->perish = 3; }
+        tr_go(b); CHECK(b->replace_pending == 1 && b->passing == 2 && b->run.stage == late);
+        CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->outcome == C3_GB_LOST && !b->passing && !b->replace_pending && !tr_used(b, 2) && !tr_used(b, 3) && count_text(b, "PERISH count fell\nto 2", 3) == late);
+    }
+    {   /* Spikes on the way in, in the middle: the next, and the next again. */
+        tr_set(b, 11611, 33); b->spikes[1] = 1; mark(b)->hp = 1; b->party[1][2].hp = 1; b->party[1][3] = b->party[1][2]; b->party[1][3].hp = 999; b->party_count[1] = 4; tr_go(b);
+        CHECK(b->active[1][0] == 3 && count_text(b, "sent out", -1) == 2 && tr_used(b, 3) && !tr_used(b, 2) && mark(b)->hp == 999 - 124);
+    }
 }
 static unsigned tr_loafs(const C3GeneralBattle *b, int pos) { return count_text(b, " is\nloafing around!", pos); }
 static unsigned tr_used(const C3GeneralBattle *b, unsigned pos) { return event_at(b, C3_GB_EVENT_MOVE, pos, 0) >= 0; }
@@ -7321,21 +7425,24 @@ static void check_truant(C3GeneralBattle *b)
         typed_row(34, 0, 10, 0, 4, 0); for (unsigned i = 0; i < 2; ++i) { tr_set(b, 9652, i ? 33 : 34); lead(b)->stats[5] = 0; lead(b)->recharge = 1; const uint8_t kind = rows[33 * 56 + 3]; if (i) rows[33 * 56 + 3] = 5; tr_go(b); rows[33 * 56 + 3] = kind; CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move); }
     }
     /* Sent out in the turn, chosen, dragged or passed to: acts in the next. */
-    for (unsigned way = 0; way < 3; ++way) {
-        tr_set(b, 9660, way == 2 ? 226 : 33); hero_at(b, 2)->ability = TRUANT; partner(b)->hp = way == 1 ? 0 : 999; C3GeneralMon *gone = lead(b); if (!way) { gone->ability = TRUANT; gone->loafing = 1; }
+    for (unsigned way = 0, seed = 9660; way < 3; ++way) {
+    again:
+        tr_set(b, seed, way == 2 ? 226 : 33); hero_at(b, 2)->ability = TRUANT; C3GeneralMon *gone = lead(b); if (!way) { gone->ability = TRUANT; gone->loafing = 1; }
         const C3GeneralCommand c[2] = {{way == 0, way == 0 ? 2 : 0, 2}, {0, 1, 0}};
-        if (way == 1) { foes_use(b, 18); other_foe(b)->hp = 0; }
-        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b) == &b->party[0][2] && !lead(b)->loafing && !gone->loafing && !tr_loafs(b, -1));
+        if (way == 1) { foes_use(b, 18); other_foe(b)->moves[0] = 150; }
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); if (way == 1 && !b->active[0][0] && ++seed < 9700) goto again;
+        CHECK(lead(b) == &b->party[0][2] && !lead(b)->loafing && !gone->loafing && !tr_loafs(b, -1));
         foes_use(b, 150); lead(b)->moves[0] = 33; tr_go(b); CHECK(tr_used(b, 0) && !tr_loafs(b, 0) && lead(b)->loafing);
         tr_go(b); CHECK(!tr_used(b, 0) && tr_loafs(b, 0) == 1);
     }
     /* In a fainted one's place: felled in the turn, acts in the next; felled
      * by the turn's end, loafs first. Either side; asked for or not. */
-    for (unsigned side = 0; side < 2; ++side) for (unsigned late = 0; late < 2; ++late) for (unsigned ask = 0; ask < 2; ++ask) {
-        tr_set(b, 9670, 33); b->choose_replace = (uint8_t)ask; b->fell_early = 15; C3GeneralMon *x = side ? mark(b) : lead(b);
+    for (unsigned side = 0; side < 2; ++side) for (unsigned late = 0; late < 2; ++late) for (unsigned ask = 0; ask < 2; ++ask) { uint32_t seed = 9670;
+    felled:
+        tr_set(b, seed, 33); b->choose_replace = (uint8_t)ask; C3GeneralMon *x = side ? mark(b) : lead(b);
         for (unsigned i = 0; i < b->party_count[side]; ++i) if (&b->party[side][i] != x) b->party[side][i].ability = TRUANT;
-        (side ? other_foe(b) : partner(b))->ability = 0; x->hp = 1; if (late) { x->status = C3_GB_BURN; if (side) lead(b)->moves[0] = 150; } else if (!side) foes_use(b, 33), partner(b)->hp = 0;
-        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        (side ? other_foe(b) : partner(b))->ability = 0; x->hp = 1; if (late) { x->status = C3_GB_BURN; if (side) lead(b)->moves[0] = 150; } else if (!side) foes_use(b, 33);
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); if (x->hp && ++seed < 9700) goto felled;   /* both went for the partner */
         if (ask && !side) { const uint8_t pick[2] = {2, 2}; CHECK(b->replace_pending == 1 && c3_general_battle_replace(b, &pack, pick, error)); }
         C3GeneralMon *n = side ? mark(b) : lead(b); CHECK(n != x && n->hp && n->ability == TRUANT);
         if (n->loafing != late) fprintf(stderr, "case truant side %u late %u ask %u\n", side, late, ask);
@@ -7353,16 +7460,18 @@ static void check_truant(C3GeneralBattle *b)
         }
     }
     {   /* Dragged out before its recharge, it comes back fresh. */
-        tr_set(b, 9700, 63); partner(b)->hp = 0; other_foe(b)->hp = 0; C3GeneralMon *x = lead(b); foes_use(b, 18); tr_go(b);
+        C3GeneralMon *x; uint32_t seed = 9700;
+        do { tr_set(b, seed, 63); x = lead(b); foes_use(b, 18); other_foe(b)->moves[0] = 150; tr_go(b); } while (lead(b) == x && ++seed < 9740);
         CHECK(tr_used(b, 0) && lead(b) != x && !lead(b)->loafing && !x->recharge && !x->loafing);
-        tr_set(b, 9702, 63); partner(b)->hp = 0; other_foe(b)->hp = 0; x = lead(b); foes_use(b, 18); x->stats[5] = 0; x->flinch = 1; tr_go(b); CHECK(lead(b) != x && !x->flinch);
-        /* METRONOME with both foes just felled calls a move on oneself, aimed
-         * at nobody: it plays at its user. */
+        do { tr_set(b, seed, 63); x = lead(b); foes_use(b, 18); other_foe(b)->moves[0] = 150; x->stats[5] = 0; x->flinch = 1; tr_go(b); } while (lead(b) == x && ++seed < 9780);
+        CHECK(lead(b) != x && !x->flinch);
+        /* METRONOME after both foes fell: the call is aimed at the one that
+         * has just come in. */
         static uint8_t keep[400]; for (unsigned k = 0; k < pack.moves; ++k) { keep[k] = rows[k * 56 + 12]; rows[k * 56 + 12] = k == 35; }
         typed_row(35, 51, 0, 0, 5, 0); rows[35 * 56 + 12] = 1; typed_row(118, 83, 0, 0, 1, 0); typed_row(34, 0, 200, 0, 0, 0);
         tr_set(b, 9703, 118); other_foe(b)->hp = 0; mark(b)->hp = 1; partner(b)->moves[1] = 34; partner(b)->stats[5] = 200;
         const C3GeneralCommand both[2] = {{0, 0, 2}, {0, 1, 2}}; CHECK(c3_general_battle_turn(b, &pack, both, error));
-        const int first_at = event_at(b, C3_GB_EVENT_MOVE, 0, 0), at = first_at < 0 ? -1 : event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)first_at + 1); CHECK(at >= 0 && b->events[at].move == 35 && b->events[at].target == 255 && b->events[at].play_by == 1 && b->events[at].play_at == 0);
+        const int first_at = event_at(b, C3_GB_EVENT_MOVE, 0, 0), at = first_at < 0 ? -1 : event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)first_at + 1); CHECK(at >= 0 && b->events[at].move == 35 && b->active[1][0] == 2 && b->events[at].target >= 2 && b->events[at].play_by == 1 && b->events[at].play_at == b->events[at].target);
         for (unsigned k = 0; k < pack.moves; ++k) rows[k * 56 + 12] = keep[k];
         tr_set(b, 9701, 33); const uint32_t h = c3_general_battle_hash(b); lead(b)->loafing = 1; CHECK(c3_general_battle_hash(b) != h);
         c3_general_battle_mirror(b, &m); CHECK(m.party[1][m.active[1][0]].loafing == 1);
@@ -7422,6 +7531,7 @@ static void check_lightning_rod(C3GeneralBattle *b)
      * attacker's partner there (drawn) and with nobody else left (not). */
     for (unsigned i = 0; i < 3; ++i) {
         tr_set(b, 9835 + i, SHOCK); b->link = 1; ab_mon(b, 3)->ability = ROD; ab_mon(b, 3)->stats[5] = 150; ab_mon(b, 1)->stats[5] = 200; ab_mon(b, 0)->stats[5] = 20; ab_mon(b, i ? 2 : 3)->hp = 1; if (i == 2) ab_mon(b, 1)->hp = 0;
+        b->party_count[0] = b->party_count[1] = 2;   /* nobody to come in for them */
         for (unsigned q = 1; q < 4; ++q) for (unsigned k = 0; k < 4; ++k) ab_mon(b, q)->moves[k] = k ? 150 : 33, ab_mon(b, q)->pp[k] = 30;
         C3GeneralCommand all[4] = {{0, 0, 2}, {0, 1, 0}, {0, 1, 2}, {0, 1, 2}}; all[i == 2 ? 3 : 1].slot = 0; all[i == 2 ? 3 : 1].target = i ? 2 : 3;
         CHECK(c3_general_battle_turn_link(b, &pack, all, error)); const int fell = event_at(b, C3_GB_EVENT_FAINT, i ? 2 : 3, 0), used = event_at(b, C3_GB_EVENT_MOVE, 0, 0); int hit = -1;
@@ -7576,7 +7686,7 @@ static void check_trace(C3GeneralBattle *b)
             const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(traced(b, 0) == own); end[own] = (uint32_t)b->rng.draws; }
         CHECK(end[1] == end[0] + 1);
         /* A fainted foe is no choice. */
-        for (uint32_t k = 0; k < 12; ++k) { tr_set(b, spread(k), 150); mark(b)->ability = LEVI; other_foe(b)->ability = INTIM; (k % 2 ? mark(b) : other_foe(b))->hp = 0; b->party[0][2].ability = TRACE; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(count_text(b, k % 2 ? "'s Intimidate!" : "'s Levitate!", 0) == 1); }
+        for (uint32_t k = 0; k < 12; ++k) { tr_set(b, spread(k), 150); mark(b)->ability = LEVI; other_foe(b)->ability = INTIM; (k % 2 ? mark(b) : other_foe(b))->hp = 0; b->party_count[1] = 2; b->party[0][2].ability = TRACE; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(count_text(b, k % 2 ? "'s Intimidate!" : "'s Levitate!", 0) == 1); }
     }
     {   /* Weather and Intimidate first; a traced Levitate works from there on, a traced Trace stays Trace. */
         tr_set(b, 10010, 150); b->party[0][2].ability = TRACE; mark(b)->ability = other_foe(b)->ability = LEVI; typed_row(151, 0, 40, 4, 0, 0); mark(b)->moves[0] = mark(b)->moves[1] = mark(b)->moves[2] = mark(b)->moves[3] = 151; mark(b)->hidden = other_foe(b)->hidden = 0;
@@ -7608,7 +7718,7 @@ static void check_trace(C3GeneralBattle *b)
     }
     {   /* The hero's choice falls to Spikes: a foe's Intimidate waits for the
          * next one, and lowers it. */
-        typed_row(152, 0, 40, 0, 4, 0); tr_set(b, 10035, 150); C3GeneralMon *y = mark(b); y->moves[0] = y->moves[1] = y->moves[2] = y->moves[3] = 150; lead(b)->hp = 0; other_foe(b)->hp = 5; other_foe(b)->max_hp = 999; b->party[1][2].ability = b->party[1][3].ability = INTIM; b->choose_replace = 1; b->spikes[0] = 1;
+        typed_row(152, 0, 40, 0, 6, 0); tr_set(b, 10035, 150); C3GeneralMon *y = mark(b); y->moves[0] = y->moves[1] = y->moves[2] = y->moves[3] = 150; lead(b)->hp = 5; other_foe(b)->hp = 5; other_foe(b)->max_hp = 999; b->party[1][2].ability = b->party[1][3].ability = INTIM; b->choose_replace = 1; b->spikes[0] = 1;
         CHECK(b->party_count[0] >= 3); b->party_count[0] = 4; b->party[0][3] = b->party[0][2]; b->party[0][3].party_slot = 3; b->party[0][2].hp = 1; partner(b)->moves[1] = 152; partner(b)->ability = LEVI; for (unsigned i = 0; i < 4; ++i) b->party[0][i].stages[0] = 0;
         const C3GeneralCommand c[2] = {{0}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(b->replace_pending == 1 && other_foe(b)->hp == 0);
         uint8_t pick[2] = {2, 2}; CHECK(c3_general_battle_replace(b, &pack, pick, error)); CHECK(b->replace_pending == 1 && !b->party[0][2].hp && other_foe(b)->hp && !count_text(b, "Intimidate cuts", -1));
@@ -7864,7 +7974,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

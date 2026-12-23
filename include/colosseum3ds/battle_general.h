@@ -252,10 +252,13 @@ typedef struct C3GeneralCommand {
 } C3GeneralCommand;
 
 /* A turn under way: the commands, the acting order, who has acted, the
- * order index reached and the positions switched in. */
+ * order index reached and the positions switched in; then where its end has
+ * got to: stage 0 the actions, 1 Future Sight, 2 Perish Song, with the
+ * step inside it and the order of the end's effects. */
 typedef struct C3GeneralTurnRun {
     C3GeneralCommand cmd[4];
     uint8_t order[4], acted[4], next, came_in;
+    uint8_t stage, step, ending[4];
 } C3GeneralTurnRun;
 
 /* ---- the bag (fight_menu.c _fightMenuFightTrainerGcHeroOpenMenuSubItem) --
@@ -429,10 +432,6 @@ typedef struct C3GeneralBattle {
      * a side-0 CPU trainer always). replace_pending: the hero positions (bit
      * 0/1) waiting for that choice; no other command is taken meanwhile. */
     uint8_t choose_replace, replace_pending;
-    /* Scratch for the replacements: a bit per position that was empty before
-     * the turn's end began, for Truant. Every turn sets it first; link
-     * battles replace within the turn, so it is not in the hash. */
-    uint8_t fell_early;
     /* Floor status 0x59 while a turn's moves run: the positions in the order
      * their actions were sorted at its start, for Lightning Rod. Every turn
      * sets it first; not in the hash. */
@@ -440,7 +439,8 @@ typedef struct C3GeneralBattle {
     /* Baton Pass (#120) by the hero while choose_replace is set: the turn
      * stops at the move with its position in replace_pending, passing set
      * and the rest of the turn in run; c3_general_battle_replace makes the
-     * pass and plays that rest. Never in link battles; not in the hash. */
+     * pass and plays that rest. A faint stops it the same way, with passing
+     * 2 (round 116). Never in link battles; not in the hash. */
     uint8_t passing;
     C3GeneralTurnRun run;
     /* The battle positions as they stood before this log's first event

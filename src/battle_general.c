@@ -4420,14 +4420,11 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
             if(n==-2)return 0;
             b->active[s][a]=n<0?NO_MON:(uint8_t)n;
             if(n<0)break;
-            /* After the turn's end count: 1, for the next turn only (Gen 3's
-             * order; Colosseum's is not traced). */
-            b->party[s][n].fresh=1;
+            /* No command of its own this turn, whoever stood there; the
+             * turn's end counts its first turn down. */
+            b->party[s][n].fresh=2;b->dragged|=(uint8_t)(1u<<(s*2+a));
             announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);mark_faced(b);
             if(!enter_field(b,s*2+a))return 0;
-            /* The original fills a place that fell during the turn at once,
-             * before the turn's end turns Truant over: it acts next. */
-            if(b->fell_early>>(s*2+a)&1u)b->party[s][n].loafing=0;
             if(b->party[s][n].hp)break;
             award_fainted(p,b);check_outcome(b);
             if(b->outcome!=C3_GB_RUNNING){b->replace_pending=0;return 1;}
@@ -4459,7 +4456,27 @@ int c3_general_battle_can_replace(const C3GeneralBattle *b,unsigned pos,unsigned
     return 1;
 }
 static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *r);
-static void outcome_lines(C3GeneralBattle *b);
+/* fn_8022FE80, and the end of every action's script (fn_80211B94): the
+ * experience, then the faint check. A decided battle sends nobody out (#96);
+ * otherwise every empty place is filled now, in the middle of the turn, and
+ * the entrance abilities follow. 1: go on; 2: the turn stops for the hero's
+ * choice, its rest kept in b->run. The send-out script ends with 0x68
+ * (fn_8021DF3C) unless a side has two out: in a single battle nobody acts
+ * any more this turn. choice: as for replace_fainted. */
+static int faint_check(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *r,const uint8_t choice[2])
+{
+    if(!choice){
+        award_fainted(p,b);check_outcome(b);
+        if(b->outcome!=C3_GB_RUNNING)return 1;
+        b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;}
+    if(choice||!b->replace_pending){
+        const uint8_t before=b->dragged;b->dragged=0;
+        if(!replace_fainted(p,b,choice))return 0;
+        if(b->dragged&&b->active_count==1)r->next=4;
+        b->dragged|=before;}
+    if(b->outcome!=C3_GB_RUNNING||!b->replace_pending)return 1;
+    b->passing=2;b->run=*r;return 2;
+}
 int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const uint8_t choice[2],char *e)
 {
     if(!out||!p||!choice||out->magic!=MAGIC||out->outcome!=C3_GB_RUNNING||!out->replace_pending)
@@ -4471,17 +4488,18 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
     }
     C3GeneralBattle *b=malloc(sizeof *b);if(!b)return fail(e,"Turn allocation failed.");
     *b=*out;begin_log(b);
-    int ok;
-    if(b->passing){C3GeneralTurnRun r=b->run;unsigned a=b->replace_pending&1u?0:1;   /* the rest of a Baton Pass's turn: b->dragged skips the newcomer */
-        b->passing=0;b->replace_pending=0;memset(&b->run,0,sizeof b->run);
-        ok=baton_pass(b,p,a,choice[a])&&entrance_pass(b)&&turn_rest(b,p,&r);
-    }else if((ok=replace_fainted(p,b,choice)))outcome_lines(b);
+    /* The rest of the turn that stopped here: b->dragged skips the newcomer. */
+    C3GeneralTurnRun r=b->run;const unsigned a=b->replace_pending&1u?0:1;
+    const int passes=b->passing==1;int ok=1;
+    b->passing=0;memset(&b->run,0,sizeof b->run);
+    if(passes){b->replace_pending=0;ok=baton_pass(b,p,a,choice[a]);}
+    if(ok)ok=faint_check(b,p,&r,passes?NULL:choice);
+    if(ok==1)ok=turn_rest(b,p,&r);
     if(ok){*out=*b;if(e)e[0]=0;}
     else fail(e,"Battle turn failed: random-number or table bounds.");
     free(b);return ok;
 }
 static int order_actors(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralCommand *cmd,int use_pri,uint8_t ary[4]);
-static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b);
 /* Future Sight and Doom Desire land (fn_80230318, 0x80378F39) at the end of
  * the second turn after their use, once everyone's own effects and the
  * experience for those are done: position by position (0, 2, 1, 3), on
@@ -4491,11 +4509,10 @@ static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b);
  * the miss script first clears every other mark, so all misses read "But it
  * failed!". Then the random factor. Bide and Destiny Bond take no notice,
  * Rage does. */
-static int future_lands(C3GeneralBattle *b,const C3BattlePack *p)
+static int future_lands(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *run)
 {
     static const uint8_t turn[4]={0,2,1,3};
-    award_fainted(p,b);
-    for(unsigned k=0;k<4;++k){unsigned d=turn[k],by=b->future_by[d],r;C3GeneralMon *y=at(b,d);int hit=0;
+    while(run->step<4){unsigned d=turn[run->step++],by=b->future_by[d],r;C3GeneralMon *y=at(b,d);int hit=0;
         if(!alive(b,d)||!b->future[d]||--b->future[d])continue;
         if(!alive(b,by)&&at(b,by^1u))by^=1u;
         const uint8_t *mv=move_row(p,b->future_move[d]);
@@ -4508,15 +4525,16 @@ static int future_lands(C3GeneralBattle *b,const C3BattlePack *p)
         if(!hit){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!"))return 0;continue;}
         if(!roll(b,16,&r))return 0;
         if(!hurt_as(b,d,b->future_damage[d]*(85u+r)/100u,0,0)||(!y->hp&&!faint_message(b,d))||!rage_builds(b,by,d))return 0;
-        award_fainted(p,b);}
+        const int s=faint_check(b,p,run,NULL);if(s!=1)return s;}
     return 1;
 }
 /* fn_80213270: the side counters first (Reflect, Light Screen:
  * fn_802317E4), then each Pokemon in speed order (fn_80230568: poison /8,
  * bad poison max/16 x count, burn /8, each stopping at a faint), then the
  * turn's new Quick Claw roll. came_in: a bit per position switched in this
- * turn (status 0xED at 2), which Speed Boost passes over. */
-static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in)
+ * turn (status 0xED at 2), which Speed Boost passes over. This is the part
+ * up to the first faint check (fn_8022FE80); turn_rest does what follows. */
+static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in,uint8_t ary[4])
 {
     /* fn_802317E4's side counters (#120): Reflect on both sides, then
      * Light Screen, Mist, Safeguard. Reflect, Light Screen and Mist end
@@ -4533,7 +4551,6 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
      * locked move (one Sleep Talk called) ends. */
     for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);if(m){m->flinch=0;m->protect=0;m->helping=0;
         if(m->status==C3_GB_SLEEP&&(m->charge||m->bide||m->rampage)){cancel_multi(m);m->charge=0;m->vanish=0;}}}
-    uint8_t ary[4];
     if(!order_actors(b,p,NULL,0,ary))return 0;
     /* Wish (fn_80232024, 0x80379052), before the weather: whoever stands
      * at the position gets half its own max HP; the turn after
@@ -4665,16 +4682,24 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
         if(m->hyper&&!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is in Hyper Mode!",m->name))return 0;
     }
-    if(!future_lands(b,p))return 0;
-    /* Perish Song's counts (fn_802301A8): a pass of its own after everyone's
-     * other effects, in the same order, decided battle or not. 3 at the end
-     * of the turn it was used, then 2, 1 and, on 0, the faint: the bar,
-     * 0x75C7, the faint line. */
-    for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
+    return 1;
+}
+/* Perish Song's counts (fn_802301A8): a pass of its own after everyone's
+ * other effects, in the same order, decided battle or not. 3 at the end of
+ * the turn it was used, then 2, 1 and, on 0, the faint: the bar, 0x75C7, the
+ * faint line, and its place is filled before the next one's count. */
+static int perish_counts(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *run)
+{
+    while(run->step<4){unsigned pos=run->ending[run->step++];C3GeneralMon *m=pos<4?at(b,pos):NULL;
         if(!m||!m->hp||!m->perish)continue;
         unsigned left=--m->perish;
         if(!left&&!hurt_as(b,pos,m->hp,0,0))return 0;
-        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;}
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;
+        const int s=faint_check(b,p,run,NULL);if(s!=1)return s;}
+    return 1;
+}
+static int turn_over(C3GeneralBattle *b)
+{
     /* The turn's end (fn_80213558 mode 0): the first-turn counts go down,
      * nobody waits to Snatch or wears a Magic Coat any more. */
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];if(m->fresh)--m->fresh;m->snatch=0;m->coat=0;}
@@ -4788,12 +4813,13 @@ static void outcome_lines(C3GeneralBattle *b)
         if(pays_prize(b))say_prize(b);
     }
 }
-/* The turn from the action r->next on, then its end and the battle's. A
- * Baton Pass that waits for the hero's choice stops it (b->run keeps r). */
+/* The turn from where r has got to: the actions from r->next on, then its
+ * end and the battle's. A Baton Pass or a faint that waits for the hero's
+ * choice stops it (b->run keeps r). */
 static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *r)
 {
-    C3GeneralCommand *cmd=r->cmd;uint8_t *acted=r->acted;
-    for(;r->next<4;++r->next){unsigned pos=r->order[r->next];
+    C3GeneralCommand *cmd=r->cmd;uint8_t *acted=r->acted;int s;
+    while(b->outcome==C3_GB_RUNNING&&r->next<4){unsigned pos=r->order[r->next++];
         if(pos>=4)continue;
         if(acted[pos])continue;   /* Pursuit spent its turn at a switch */
         if(!alive(b,pos)){acted[pos]=1;continue;}
@@ -4821,21 +4847,20 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
             if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);
             else if(m&&m->uproar&&m->last_move==0xFFFFu)m->uproar_stop=1;}
         acted[pos]=1;
-        if(!entrance_pass(b))return 0;
-        check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
+        if((s=faint_check(b,p,r,NULL))!=1)return s!=0;
     }
-    b->fell_early=0;
-    for(unsigned q=0;q<4;++q)if(!alive(b,q))b->fell_early|=(uint8_t)(1u<<q);
-    if(b->outcome==C3_GB_RUNNING){if(!end_of_turn(b,p,(unsigned)(r->came_in|b->dragged)))return 0;check_outcome(b);}
-    /* The hero's forced choice comes first: the turn stops here (after the
-     * experience) and c3_general_battle_replace finishes the replacements.
-     * A decided battle sends nobody out (#96): the faint check's send-outs
-     * run only while nobody has won (fightFloorLoopValidFightTrainer), so
-     * after the last foe or the hero's last Pokemon falls only the
-     * experience is paid before the outcome lines. */
-    if(b->outcome!=C3_GB_RUNNING)award_fainted(p,b);
-    else if(b->turn<C3_GB_MAX_TURNS&&(b->replace_pending=replace_wanted(b)))award_fainted(p,b);
-    else if(!replace_fainted(p,b,NULL))return 0;
+    /* A battle decided by an action has no turn's end; one decided within
+     * the end plays the rest of it. */
+    if(r->stage||b->outcome==C3_GB_RUNNING){
+        if(!r->stage){
+            if(!end_of_turn(b,p,(unsigned)(r->came_in|b->dragged),r->ending))return 0;
+            r->stage=1;r->step=0;
+            if((s=faint_check(b,p,r,NULL))!=1)return s!=0;}
+        if(r->stage==1){
+            if((s=future_lands(b,p,r))!=1)return s!=0;
+            r->stage=2;r->step=0;}
+        if((s=perish_counts(b,p,r))!=1)return s!=0;
+        if(!turn_over(b))return 0;}
     if(b->outcome==C3_GB_RUNNING&&b->turn>=C3_GB_MAX_TURNS)b->outcome=C3_GB_DRAW;
     outcome_lines(b);
     return 1;

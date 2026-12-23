@@ -448,7 +448,7 @@ static void note_foes(const C3GeneralBattle *b)
 }
 
 /* A trainer with more Pokemon than positions: a fainted foe is replaced by
- * the next one in reserve at the end of the turn (doubles and singles), the
+ * the next one in reserve at once (doubles and singles), the
  * battle goes on while any is left, and the Shadow Pokemon kept in reserve
  * comes out and can be snagged. */
 static void reserve_replacement(void)
@@ -485,7 +485,7 @@ static void reserve_replacement(void)
                 if (!thrown) {
                     c[a].kind = 0; c[a].slot = 0; c[a].target = 2;
                     for (unsigned t = 2; t < 2u + b.active_count; ++t)
-                        if (b.active[1][t - 2] != 255 && b.party[1][b.active[1][t - 2]].hp) { c[a].target = (uint8_t)t; break; }
+                        if (b.active[1][t - 2] != 255 && b.party[1][b.active[1][t - 2]].hp) { c[a].target = (uint8_t)t; if (!a) break; }   /* the second not at whoever the first makes come out */
                 }
             }
             CHECK(c3_general_battle_turn(&b, &pack, c, error));
@@ -551,8 +551,8 @@ static void shadow_appearance(void)
             CHECK(!noticed && i > 0 && b.events[i - 1].kind == C3_GB_EVENT_SWITCH && strstr(b.events[i - 1].text, "sent out FOE"));
             CHECK(e->kind == C3_GB_EVENT_MESSAGE && e->special == 0x3A && e->cutin == 1 && e->actor >= 2 && b.events[i].mon[e->actor] == 2);
             CHECK(b.party[1][2].gauge_dropped == 1);
-            /* A replacement's notice ends the turn's log: shown before the next command. */
-            for (uint32_t j = i + 1; j < b.event_count; ++j) CHECK(b.events[j].kind == C3_GB_EVENT_MESSAGE || b.events[j].kind == C3_GB_EVENT_SWITCH);
+            /* Told once, as it comes out; the turn goes on from there. */
+            CHECK(find_text(&b, variant == 1 ? named : aura, i + 1) == UINT32_MAX);
             noticed = 1;
         }
         CHECK(variant == 2 ? !noticed : noticed);
@@ -786,8 +786,8 @@ static void encounter17(const C3BattlePack *pack, uint8_t party[6][0x138])
                         CHECK(i + 1 < b.event_count && b.events[i + 1].special == 0xD9 && b.events[i + 1].cutin);
                         CHECK(!strcmp(b.events[i + 1].text, "RUI: WES!\nIt's that one! That POK\xc3\xa9MON!"));
                         tutorials++;
-                        /* the tutorial plays before the next command: nothing but messages follow in this turn */
-                        for (uint32_t j = i + 1; j < b.event_count; ++j) CHECK(b.events[j].kind == C3_GB_EVENT_MESSAGE);
+                        /* once, as it comes out; the turn goes on from there */
+                        for (uint32_t j = i + 2; j < b.event_count; ++j) CHECK(!strstr(b.events[j].text, "It's that one!"));
                     }
                 }
         }
