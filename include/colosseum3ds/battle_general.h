@@ -180,6 +180,9 @@ typedef struct C3GeneralMon {
     /* Imprison (joutai 0x27): while its holder is out, no foe may use a
      * move the holder knows. */
     uint8_t imprison;
+    /* Magic Coat (joutai 0x37): sends the next move of its kind back, until
+     * the turn's end. */
+    uint8_t coat;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

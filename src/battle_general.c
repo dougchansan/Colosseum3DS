@@ -484,7 +484,7 @@ enum {
     E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,E_SPIKES=112,E_SNATCH=195,
     E_BELLY_DRUM=142,E_STOCKPILE=160,E_SPIT_UP=161,E_SWALLOW=162,
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
-    E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,
+    E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,E_MAGIC_COAT=183,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -604,7 +604,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:case E_SNATCH:
     case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
-    case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:return 1;
+    case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:return 1;
     default:return 0;
     }
 }
@@ -899,7 +899,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->coat=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -1806,7 +1806,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
-    const uint16_t chosen=id;int aimed=0;
+    uint16_t chosen=id;int aimed=0;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
     if(id==STRUGGLE)effect=E_RECOIL;
     /* Nature Power (script 0x80377E9E, callterrainattack fn_80216410): no
@@ -1895,6 +1895,12 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_HELPING_HAND){unsigned q=a^1u;C3GeneralMon *y=b->active_count>1?at(b,q):NULL;
         if(!y||!y->hp||x->helping||y->helping)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         y->helping=1;return say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is ready to help %s!",who(b,a),who(b,q));}
+    /* Magic Coat (fn_80214E50, 0x75ED): fails as Snatch does; no draw. */
+    if(effect==E_MAGIC_COAT){int later=0;char mn[C3_GB_NAME];
+        for(unsigned q=0;q<4;++q)later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);
+        if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        x->coat=1;c3_battle_pack_move_name(p,id,mn);
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s shrouded itself\nin %s!",who(b,a),mn);}
     /* Snatch (fn_80214DB0): fails only when nobody who is out has still to
      * act; no draw. It counts as a hit on the first foe for Mirror Move. */
     if(effect==E_SNATCH){int later=0;unsigned last=0,foe=(1u-a/2u)*2u;
@@ -2109,7 +2115,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     uint32_t dealt_total=0;
     /* The target whose exchange (after_hit) is still to end, and whether
      * the hit made contact: it ends after the move's own effects. */
-    unsigned met=NO_MON;int contact=0,struck=0,taken=0;
+    unsigned met=NO_MON;int contact=0,struck=0,taken=0,passed=0;
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
         if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;struck=0;}
         /* A user taken by Destiny Bond still strikes its other targets. */
@@ -2123,6 +2129,21 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(mv[16]&&y->ability==AB_SOUNDPROOF){char bn[C3_GB_NAME];c3_battle_pack_move_name(p,id,bn);
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s blocks %s!",who(b,d),ability_name(y->ability),bn))return 0;
             continue;}
+        /* Magic Coat (fight_range_80229C28.c:277): a move with row byte 8,
+         * a partner's too, goes back to its user (0x75EE), once; the holder
+         * is its user from here on, for its last move and Mirror Move as
+         * well. One at both foes (moveend case 16) then goes on to the
+         * first user's partner, whose own coat may send it back again, but
+         * only when it has not passed from one target to the next before. */
+        if(t)passed=1;
+        if(y->coat&&mv[8]==1){char bn[C3_GB_NAME];unsigned back=a;
+            c3_battle_pack_move_name(p,id,bn);y->coat=0;
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
+            if(!passed)x->last_move=before_last;   /* as with Snatch */
+            a=d;x=y;x->last_move=chosen=id;
+            list[0]=(uint8_t)back;n=1;
+            if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
+            t=-1;continue;}
         /* Snore by a Pokemon that is awake, or woke up to use it. */
         if(effect==E_SNORE&&x->status!=C3_GB_SLEEP){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
@@ -2835,6 +2856,8 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x13]==1&&(x->ability==AB_TRUANT||x->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E0));
             if(ai[0x13]==1&&(y->ability==AB_TRUANT||y->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E1));
             if(ai[0x15]==1&&(x->ability==AB_WONDER_GUARD||y->ability==AB_WONDER_GUARD))can=0x3D;}
+        /* Magic Coat (ValueMajikkukooto): on its user's first turn out. */
+        if(eff==E_MAGIC_COAT&&ai[0x13]==1&&x->fresh)sc=ai_add(sc,ai_code(p,0x166));
         /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
         if(eff==E_ROAR&&ai[0x15]==1&&ai[5]==1&&y&&y->rooted)can=0x3D;
         /* ValueKyouseikoutai: a stage of the target's two up or more (its
@@ -3735,8 +3758,8 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         if(!left&&!hurt_as(b,pos,m->hp,0,0))return 0;
         if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;}
     /* The turn's end (fn_80213558 mode 0): the first-turn counts go down,
-     * nobody waits to Snatch any more. */
-    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];if(m->fresh)--m->fresh;m->snatch=0;}
+     * nobody waits to Snatch or wears a Magic Coat any more. */
+    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];if(m->fresh)--m->fresh;m->snatch=0;m->coat=0;}
     return c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
 }
 int c3_general_battle_command_valid(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C3GeneralCommand c)
@@ -4009,7 +4032,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
         buf[34]=m->cursed;buf[35]=m->knocked_off;
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
-        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;n=44;MIX(n);
+        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;n=45;MIX(n);
     }
 #undef MIX
     return h;

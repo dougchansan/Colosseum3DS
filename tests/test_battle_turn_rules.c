@@ -5165,6 +5165,124 @@ static void check_sleep_and_seals(C3GeneralBattle *b)
     }
 }
 
+/* Magic Coat (183, fn_80214E50 / fight_range_80229C28.c:277) (#120). */
+static uint16_t g_partner;
+static void g_known(C3GeneralBattle *b) { p_alone(b); mark(b)->last_move = 77; if (h_more) h_more(b); }
+static void g_with(C3GeneralBattle *b) { partner(b)->moves[1] = g_partner; partner(b)->last_move = 77; if (h_more) h_more(b); }
+static void g_worn(C3GeneralBattle *b) { lead(b)->coat = 1; if (h_more) h_more(b); }
+static void g_foe_guard(C3GeneralBattle *b) { p_alone(b); mark(b)->ability = guard; if (h_more) h_more(b); }
+static void g_foe_mist(C3GeneralBattle *b) { b->mist[1] = 5; }
+static void g_foe_veil(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void g_foe_dodgy(C3GeneralBattle *b) { p_alone(b); mark(b)->stages[6] = 6; }
+static void g_foe_sharp(C3GeneralBattle *b) { p_alone(b); mark(b)->stages[5] = -6; lead(b)->stages[6] = 6; }
+static void g_foe_mirror(C3GeneralBattle *b) { p_alone(b); mark(b)->mirror_move = 92; mark(b)->last_move = 77; }
+static C3GeneralMon *other_foe(C3GeneralBattle *b) { return &b->party[1][b->active[1][1]]; }
+static void check_magic_coat(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    uint8_t *rows = pack.bytes + 128;
+    CHECK(c3_general_effect_modelled(183));
+    typed_row(277, 183, 0, 14, 1, 100); rows[277 * 56] = 4;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(119, 9, 0, 2, 1, 0);
+    flagged_row(92, 33, 0, 3, 0); flagged_row(45, 18, 0, 0, 4); flagged_row(43, 19, 0, 0, 4); flagged_row(207, 118, 0, 0, 0); flagged_row(269, 175, 0, 17, 0); flagged_row(212, 106, 0, 0, 0);
+    flagged_row(281, 187, 0, 0, 0); flagged_row(73, 84, 0, 12, 0); flagged_row(47, 1, 0, 0, 0); flagged_row(109, 49, 0, 7, 0); flagged_row(261, 167, 0, 10, 0);
+    static const uint16_t back[] = {92, 45, 43, 207, 212, 281, 73, 47, 109, 261};
+    for (unsigned i = 0; i < sizeof back / sizeof *back; ++i) rows[back[i] * 56 + 7] = rows[back[i] * 56 + 8] = 1;
+    rows[47 * 56 + 16] = rows[45 * 56 + 16] = 1; rows[269 * 56 + 7] = 1;
+    h_more = NULL; guard = 0;
+
+    {   /* The move, its PP and its line are the foe's; it falls on the foe. */
+        own_turn(b, 7600, 277, 92, g_known, idle);
+        int up = text_at(b, "HERO shrouded itself\nin "), sent = text_at(b, "Foe FOE's ");
+        CHECK(up > 0 && b->events[up].target == 0 && sent > up && strstr(b->events[sent].text, "\nwas bounced back by MAGIC COAT!") && b->events[sent].actor == 2 && b->events[sent].target == 0);
+        CHECK(b->events[sent - 1].kind == C3_GB_EVENT_MOVE && b->events[sent - 1].actor == 2 && moved_by(b, 0) == 1 && moved_by(b, 2) == 1);
+        CHECK(!lead(b)->status && mark(b)->status == C3_GB_TOXIC && mark(b)->own_pp[0] == 29 && lead(b)->pp[0] == 29 && !lead(b)->coat);
+        CHECK(lead(b)->last_move == 92 && mark(b)->last_move == 77 && mark(b)->mirror_move == 92 && mark(b)->mirror_from[0] == 92 && !lead(b)->mirror_move);
+        vol_again(b, 1); CHECK(count_text(b, "bounced back", -1) == 0 && !lead(b)->status == !count_text(b, "HERO is badly", -1));
+    }
+    {   /* The 40 are named by row byte 8: Taunt goes through, coat kept up. */
+        own_turn(b, 7601, 277, 269, g_known, idle);
+        CHECK(lead(b)->taunt && !mark(b)->taunt && count_text(b, "bounced back", -1) == 0 && !lead(b)->coat && mark(b)->last_move == 269);
+        /* The turn's end takes it off. */
+        mark(b)->moves[0] = 92; mark(b)->own_moves[0] = 92; lead(b)->taunt = 0; vol_again(b, 1); CHECK(lead(b)->status == C3_GB_TOXIC && count_text(b, "bounced back", -1) == 0);
+    }
+    {   /* Nobody left to act: it fails. */
+        own_turn(b, 7602, 277, 150, n_last, idle); rows[150 * 56] = 0; CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "shrouded", -1) == 0 && lead(b)->pp[0] == 29);
+        rows[150 * 56] = 5; own_turn(b, 7602, 277, 150, NULL, idle); rows[150 * 56] = 0; CHECK(count_text(b, "shrouded", 0) == 1);
+        CHECK(own_draws(b, 7603, 277, 150, NULL) == 0 && !mark(b)->mirror_move);
+    }
+    {   /* Somebody Roar has just brought in has no turn left. */
+        const unsigned sp[4] = {90, 1, 2, 3}; unsigned seen = 0;
+        typed_row(46, 28, 0, 0, 0, 0); rows[46 * 56] = 5;
+        for (uint32_t seed = 1; seed < 40; ++seed) {
+            setup(b, seed, sp, 3); lead(b)->moves[0] = 277; other_foe(b)->hp = 0; foes_use(b, 46);
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (dragged_at(b, 1) != 1 || b->active[0][0] != 0) continue;
+            ++seen; CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "shrouded", -1) == 0);
+        }
+        CHECK(seen > 5);
+    }
+    {   /* Everything after the return asks about the new pair. */
+        static const struct { uint16_t move; uint8_t ability; Prep more; const char *said; int8_t hits; } cases[] = {
+            {92, 0, NULL, "badly poisoned", 1}, {47, 0, NULL, "fell asleep", 1}, {109, 0, NULL, "became confused", 1}, {261, 0, NULL, "was burned", 1}, {73, 0, NULL, "was seeded", 1}, {281, 0, NULL, "drowsy", 1}, {207, 0, NULL, "became confused", 1}, {212, 0, NULL, "escape", 1},
+            {92, 0x11, NULL, "Immunity", 0}, {47, 0x2B, NULL, "Soundproof blocks", 0}, {92, 0, g_foe_veil, "SAFEGUARD", 0}, {45, 0, g_foe_mist, "MIST", 0}, {45, 0x1D, NULL, "prevents stat loss", 0}, {92, 0, q_shield, "protected itself!", 0}, {92, 0, h_gone, "bounced back", 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            guard = cases[i].ability; h_more = cases[i].more;
+            own_turn(b, 7610 + i, 277, cases[i].move, g_foe_guard, idle);
+            C3GeneralMon *m = mark(b); unsigned got = m->status || m->confusion || m->seeded_by || m->yawn || m->trapped_by || m->stages[0];
+            const C3GeneralMon *l = lead(b); unsigned self = l->status || l->confusion || l->seeded_by || l->yawn || l->trapped_by || l->stages[0];
+            int ok = got == (unsigned)cases[i].hits && !self && count_text(b, cases[i].said, -1) == 1 && count_text(b, "bounced back", 0) == 1 && (!got || m->mirror_move == cases[i].move);
+            if (!ok) { fprintf(stderr, "coat case %u: got %u self %u mirror %u\n", i, got, self, m->mirror_move); for (uint32_t e = 0; e < b->event_count; ++e) fprintf(stderr, "case ev %u>%u %s\n", b->events[e].actor, b->events[e].target, b->events[e].text); }
+            CHECK(ok);
+        }
+        guard = 0; h_more = NULL;
+        /* The holder's Soundproof still comes first, and keeps the coat. */
+        h_more = h_deaf_lead; own_turn(b, 7630, 277, 47, g_known, idle); h_more = NULL; CHECK(count_text(b, "Soundproof blocks", 0) == 1 && count_text(b, "bounced back", -1) == 0);
+        /* One accuracy roll, with the holder's accuracy and the foe's evasion. */
+        unsigned miss = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            own_turn(&a, spread(k), 150, 92, p_alone, idle); own_turn(b, spread(k), 277, 92, p_alone, idle);
+            CHECK(a.rng.draws == b->rng.draws && lead(&a)->status == mark(b)->status);
+            h_more = NULL; own_turn(b, spread(k), 277, 92, g_foe_dodgy, idle); miss += count_text(b, "HERO's attack missed!", 2);
+            own_turn(b, spread(k), 277, 92, g_foe_sharp, idle); CHECK(mark(b)->status == C3_GB_TOXIC);
+        }
+        CHECK(miss > 25 && miss < 55);
+    }
+    {   /* A called move goes back by its own name; its chooser's last move
+         * stays the one before. */
+        own_turn(b, 7640, 277, 119, g_foe_mirror, idle);
+        CHECK(mark(b)->status == C3_GB_TOXIC && lead(b)->last_move == 92 && mark(b)->last_move == 77 && mark(b)->mirror_from[0] == 92 && count_text(b, "bounced back", 0) == 1);
+        /* A partner's move is sent back too. */
+        g_partner = 207; const C3GeneralCommand at_lead = {0, 1, 0};
+        own_turn(b, 7641, 277, 150, g_with, at_lead);
+        CHECK(partner(b)->confusion && partner(b)->stages[0] == 2 && !lead(b)->confusion && !lead(b)->stages[0] && partner(b)->last_move == 77 && lead(b)->last_move == 207 && partner(b)->mirror_move == 207 && !partner(b)->mirror_from[0]);
+    }
+    {   /* A move at both foes: who it reaches in the end. coat: bits of the
+         * positions that wear one; the foe at 2 growls. */
+        static const struct { uint8_t coat; int8_t atk[4]; uint8_t sent, moved; } cases[] = {
+            {0, {-1, -1, 0, 0}, 0, 0}, {1, {0, 0, -1, -1}, 1, 0}, {2, {-1, 0, -1, 0}, 1, 1}, {3, {0, 0, -1, -1}, 1, 0}, {1 | 8, {-1, 0, -1, 0}, 2, 2}, {2 | 8, {-1, 0, -1, 0}, 1, 1}, {8, {-1, -1, 0, 0}, 0, 0}};
+        const unsigned sp[4] = {1, 2, 90, 3}; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            setup(b, 7650 + i, sp, 2); foes_use(b, 45); lead(b)->moves[0] = 150; mark(b)->last_move = 77; other_foe(b)->moves[0] = 150;
+            C3GeneralMon *m[4] = {lead(b), partner(b), mark(b), other_foe(b)};
+            for (unsigned q = 0; q < 4; ++q) { m[q]->coat = cases[i].coat >> q & 1u; m[q]->stats[5] = (uint16_t)(q == 2 ? 200 : 10 + q); }
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            int ok = count_text(b, "bounced back", -1) == cases[i].sent;
+            for (unsigned q = 0; q < 4; ++q) ok &= m[q]->stages[0] == cases[i].atk[q];
+            ok &= m[2]->last_move == (cases[i].sent && cases[i].moved != 1 ? 77 : 45);
+            if (!ok) { fprintf(stderr, "both-foes case %u: %d %d %d %d last %u\n", i, m[0]->stages[0], m[1]->stages[0], m[2]->stages[0], m[3]->stages[0], m[2]->last_move); for (uint32_t e = 0; e < b->event_count; ++e) fprintf(stderr, "case ev %u>%u %s\n", b->events[e].actor, b->events[e].target, b->events[e].text); }
+            CHECK(ok);
+        }
+    }
+    {   /* State: the hash, and leaving the field. */
+        own_turn(b, 7660, 150, 150, NULL, idle); const uint32_t h = c3_general_battle_hash(b); lead(b)->coat = 1; CHECK(c3_general_battle_hash(b) != h);
+        const unsigned sp[4] = {90, 1, 2, 3}; const C3GeneralCommand away[2] = {{1, 2, 0}, {0, 1, 0}};
+        setup(b, 7661, sp, 4); foes_use(b, 92); mark(b)->pp[0] = 30; g_worn(b); const unsigned was = b->active[0][0];
+        CHECK(c3_general_battle_turn(b, &pack, away, error) && b->active[0][0] != was && !b->party[0][was].coat && count_text(b, "bounced back", -1) == 0);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5325,7 +5443,8 @@ int main(void)
     check_stock_and_aim(&b);
     check_shares_and_cures(&b);
     check_sleep_and_seals(&b);
+    check_magic_coat(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat ok");
     return 0;
 }

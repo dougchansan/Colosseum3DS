@@ -44,7 +44,7 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x210, 30}, {0x211, 10}, {0x212, -30}, {0x213, -30}, {0x1D4, 10}, {0x1D5, 5}, {0x1D6, 2}, {0x147, 20}, {0x179, 10}, {0x17A, -10},
         {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10},
         {0x17C, 10}, {0x17D, 20}, {0x17E, -10}, {0x17F, -20}, {0x160, 20}, {0x161, 20},
-        {0x58, 10}, {0x59, 10}, {0x5A, -5}, {0xF6, 50}, {0xF7, 5}, {0xF9, -30}, {0xFA, -5}, {0x1D0, 50}, {0x1D1, -10}, {0x1E0, 10}, {0x1E1, -10}};
+        {0x58, 10}, {0x59, 10}, {0x5A, -5}, {0xF6, 50}, {0xF7, 5}, {0xF9, -30}, {0xFA, -5}, {0x1D0, 50}, {0x1D1, -10}, {0x1E0, 10}, {0x1E1, -10}, {0x166, 20}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -661,9 +661,9 @@ int main(void)
             CHECK(ok);
         }
     }
-    {   /* Vital Throw, Flame Wheel, Snore, Imprison and Skill Swap, each
+    {   /* Vital Throw, Flame Wheel, Snore, Imprison, Skill Swap and Magic Coat, each
          * value code alone. x: the trainer's own, y: its target. */
-        enum { Q_KNOWN = 1, Q_BLIND = 2, Q_SHARED = 4, Q_SEALED = 8, Q_UNTYPED = 16, Q_SHARED_BLANK = 32, Q_DOWN = 64 };
+        enum { Q_KNOWN = 1, Q_BLIND = 2, Q_SHARED = 4, Q_SEALED = 8, Q_UNTYPED = 16, Q_SHARED_BLANK = 32, Q_DOWN = 64, Q_STALE = 128 };
         static const struct { uint16_t move, only; uint8_t value, hit, see; int8_t acc, eva; uint8_t xs, turns, ys, xa, ya, type, chance, how, want; } cases[] = {
             {233, 0x58, 1, 1, 1, .eva = 1, .want = 2}, {233, 0x58, 1, 1, 1, .want = 1}, {233, 0x58, 1, 1, 1, .acc = -1, .want = 1}, {233, 0x58, 1, 1, 1, .eva = 1, .how = Q_KNOWN, .want = 1}, {233, 0x58, 1, 1, 0, .eva = 1, .how = Q_KNOWN, .want = 2}, {233, 0x58, 0, 1, 1, .eva = 1, .want = 1},
             {233, 0x59, 1, 1, 1, .acc = -1, .want = 2}, {233, 0x59, 1, 1, 1, .want = 1}, {233, 0x59, 1, 1, 1, .eva = 1, .want = 1}, {233, 0x5A, 1, 1, 1, .want = 0}, {233, 0x5A, 0, 1, 1, .want = 1},
@@ -680,9 +680,10 @@ int main(void)
             {286, 0, 1, 1, 1, .how = Q_SHARED, .want = 2}, {286, 0, 1, 1, 1, .want = 0}, {286, 0, 1, 0, 1, .want = 2}, {286, 0, 1, 1, 1, .how = Q_SHARED | Q_SEALED, .want = 0}, {286, 0, 1, 1, 0, .how = Q_SHARED | Q_SEALED, .want = 2}, {286, 0, 1, 1, 0, .want = 0}, {286, 0, 1, 1, 1, .how = Q_SHARED_BLANK, .want = 0}, {286, 0, 1, 1, 1, .how = Q_DOWN, .want = 0},
             {285, 0x1E0, 1, 1, 1, .xa = 0x36, .want = 2}, {285, 0x1E0, 1, 1, 1, .xa = 0x10, .want = 2}, {285, 0x1E0, 1, 1, 1, .xa = 0x11, .want = 1}, {285, 0x1E0, 1, 1, 1, .ya = 0x36, .want = 1}, {285, 0x1E0, 1, 1, 1, .xa = 0x36, .how = Q_BLIND, .want = 1}, {285, 0x1E0, 0, 1, 1, .xa = 0x36, .want = 1},
             {285, 0x1E1, 1, 1, 1, .ya = 0x36, .want = 0}, {285, 0x1E1, 1, 1, 1, .ya = 0x10, .want = 0}, {285, 0x1E1, 1, 1, 1, .xa = 0x36, .want = 1}, {285, 0x1E1, 0, 1, 1, .ya = 0x36, .want = 1},
-            {285, 0, 1, 1, 1, .xa = 0x19, .want = 0}, {285, 0, 1, 1, 1, .ya = 0x19, .want = 0}, {285, 0, 1, 0, 1, .ya = 0x19, .want = 1}, {285, 0, 1, 1, 1, .ya = 0x19, .how = Q_BLIND, .want = 1}};
-        static const uint16_t codes[] = {0x58, 0x59, 0x5A, 0xF6, 0xF7, 0xF9, 0xFA, 0x1D0, 0x1D1, 0x1E0, 0x1E1, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
-        static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{233, 78, 70, 1, 0}, {172, 125, 60, 10, 0}, {173, 92, 40, 0, 0}, {286, 192, 0, 14, 5}, {285, 191, 0, 14, 0}, {6, 85, 0, 0, 5}};
+            {285, 0, 1, 1, 1, .xa = 0x19, .want = 0}, {285, 0, 1, 1, 1, .ya = 0x19, .want = 0}, {285, 0, 1, 0, 1, .ya = 0x19, .want = 1}, {285, 0, 1, 1, 1, .ya = 0x19, .how = Q_BLIND, .want = 1},
+            {277, 0x166, 1, 1, 1, .want = 2}, {277, 0x166, 1, 1, 0, .want = 2}, {277, 0x166, 0, 1, 1, .want = 1}, {277, 0x166, 1, 1, 1, .how = Q_STALE, .want = 1}, {277, 0, 1, 1, 1, .want = 1}};
+        static const uint16_t codes[] = {0x58, 0x59, 0x5A, 0xF6, 0xF7, 0xF9, 0xFA, 0x1D0, 0x1D1, 0x1E0, 0x1E1, 0x166, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{233, 78, 70, 1, 0}, {172, 125, 60, 10, 0}, {173, 92, 40, 0, 0}, {286, 192, 0, 14, 5}, {285, 191, 0, 14, 0}, {277, 183, 0, 14, 1}, {6, 85, 0, 0, 5}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             const unsigned how = cases[i].how;
             load(1, 1, 0);
@@ -700,6 +701,7 @@ int main(void)
                 f->hp = f->max_hp = y->hp = y->max_hp = 999; f->status = cases[i].xs; f->status_turns = cases[i].turns; y->status = cases[i].ys; f->ability = cases[i].xa; y->ability = cases[i].ya;
                 f->stages[5] = cases[i].acc; y->stages[6] = cases[i].eva; y->identified = how & Q_KNOWN ? 1 : 0; y->types[0] = y->types[1] = cases[i].type; f->imprison = how & Q_SEALED ? 1 : 0;
                 if (how & Q_SHARED) { y->moves[3] = 6; y->pp[3] = 0; }
+                if (how & Q_STALE) f->fresh = 0;
                 if (how & Q_SHARED_BLANK) f->moves[2] = y->moves[3] = 0x163;
                 if (how & Q_DOWN) { b.active_count = 2; b.active[0][1] = b.active[0][0] ? 0 : 1; b.active[1][1] = 255; C3GeneralMon *o = &b.party[0][b.active[0][1]]; *o = *y; o->hp = 0; o->moves[0] = 6; }
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
