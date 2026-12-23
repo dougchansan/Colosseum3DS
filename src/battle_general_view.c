@@ -55,6 +55,14 @@ int c3_general_view_send_out(const C3GeneralBattle *b, uint32_t index, unsigned 
     return 1;
 }
 
+int c3_general_view_form(const C3GeneralBattle *b, uint32_t index, unsigned *position, uint16_t *species)
+{
+    if (!b || index >= b->event_count || !b->events[index].form || b->events[index].actor > 3) return 0;
+    if (position) *position = b->events[index].actor;
+    if (species) *species = b->events[index].form;
+    return 1;
+}
+
 unsigned c3_general_view_move_role(const C3BattlePack *pack, uint16_t move)
 {
     C3GeneralMoveInfo info;
@@ -73,7 +81,8 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
     while (n < capacity && v->next < b->event_count) {
         uint32_t i = v->next;
         const C3GeneralEvent *g = &b->events[i];
-        if (n && is_send_out(b, i)) break;
+        /* The stage takes a new model between the two. */
+        if (n && (is_send_out(b, i) || g->form)) break;
         C3BattlePreviewEvent *e = &out[n];
         memset(e, 0, sizeof *e);
         e->sequence = ++v->sequence;

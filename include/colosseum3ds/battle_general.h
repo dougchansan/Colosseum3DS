@@ -300,6 +300,9 @@ typedef enum {
     C3_GB_EVENT_SWITCH, C3_GB_EVENT_OUTCOME
 } C3GeneralEventKind;
 
+/* fightOutPokemonCreateSequence (0x80207C6C): Castform's model by weather. */
+enum { C3_GB_CASTFORM = 385, C3_GB_CASTFORM_RAIN = 414, C3_GB_CASTFORM_SUN = 415, C3_GB_CASTFORM_HAIL = 416 };
+
 typedef struct C3GeneralEvent {
     uint8_t kind, actor, target;
     uint16_t move;
@@ -345,6 +348,9 @@ typedef struct C3GeneralEvent {
      * "Hit n time(s)!" lines); all else waits for its end (script op 0A 06). */
     uint8_t beside;
     uint16_t part_move;
+    /* Castform at `actor` looks like this from here on: its species, or one
+     * of its weather forms (C3_GB_CASTFORM_*, PKX rows past the species). */
+    uint16_t form;
     char text[96];
 } C3GeneralEvent;
 

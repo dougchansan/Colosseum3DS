@@ -36,6 +36,10 @@ uint32_t c3_general_view_batch(C3GeneralView *view, const C3GeneralBattle *b,
 /* A send-out event (SEND_OUT): the position and the species it brings in. */
 int c3_general_view_send_out(const C3GeneralBattle *b, uint32_t index,
                              unsigned *position, uint16_t *species);
+/* The weather form a Castform takes on with this event (a new model at its
+ * position; it stays out). A batch starts with it. 0: none. */
+int c3_general_view_form(const C3GeneralBattle *b, uint32_t index,
+                         unsigned *position, uint16_t *species);
 /* Move presentation class from the original move row: 1 physical (PKX
  * entry 2), 2 special or status (entry 1), 0 unknown. Gen-3 rule: the
  * move's type decides physical vs special. */

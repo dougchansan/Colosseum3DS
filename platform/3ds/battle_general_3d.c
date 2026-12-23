@@ -213,11 +213,18 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
             uint32_t n = c3_general_view_batch(&view, b, batch, C3_PREVIEW_EVENT_LIMIT, &first);
             if (n) {
                 unsigned pos; uint16_t species;
-                if (c3_general_view_send_out(b, first, &pos, &species) && species != stage->cast.species[pos]) {
+                int comes = c3_general_view_send_out(b, first, &pos, &species), form = !comes && c3_general_view_form(b, first, &pos, &species);
+                if (form && !c3_battle3d_species(&index, species, NULL)) {
+                    if (trace) { fprintf(trace, "general_battle_form_missing species=%u\n", species); fflush(trace); }
+                    form = 0; /* a card without the weather forms: it keeps its look */
+                }
+                if ((comes || form) && species != stage->cast.species[pos]) {
                     /* A different Pokemon comes in: rebuild the stage with it
-                     * (hidden until its send-out plays). */
+                     * (hidden until its send-out plays; a Castform that
+                     * changes its form is as visible as it was). */
                     C3BattleGeneralCast next = stage->cast; next.species[pos] = species;
-                    memcpy(hp, view.hp, sizeof hp); hp[pos] = 0;
+                    uint8_t seen = stage->presentation.visible[pos];
+                    memcpy(hp, view.hp, sizeof hp); if (!form) hp[pos] = 0;
                     for (unsigned p = 0; p < 4; ++p) if (!stage->presentation.visible[p]) hp[p] = 0;
                     if (trace) { fprintf(trace, "general_battle_swap position=%u species=%u->%u\n", pos, stage->cast.species[pos], species); fflush(trace); }
                     uint64_t swap_start = c3_n3ds_time_us();
@@ -226,6 +233,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                     if (first < b->event_count) { c3_general_ui_draw(pack, b, &ui, &b->events[first]); shown = first; drawn_page = ui.page; drawn_cutin = 0; }
                     if (c3_render_recover(trace, "general_battle_swap", frames, C3_RECOVER_DRAIN) == C3_RECOVERY_EXIT) { result = 1; goto done; }
                     if (c3_battle_general_stage_swap(stage, &index, pos, species, C3_BATTLE3D_ROOT, error, sizeof error)) {
+                        if (form) stage->presentation.visible[pos] = seen;
                         if (trace) { fprintf(trace, "general_battle_swap_fast us=%llu\n", (unsigned long long)(c3_n3ds_time_us() - swap_start)); fflush(trace); }
                     } else {
                         /* Shared pack or no room: rebuild the whole stage. */
@@ -233,7 +241,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                         error[0] = 0;
                         C3BattleStageAway away; /* who dug in or flew up stays so */
                         c3_battle_general_stage_away(stage, &away);
-                        away.under &= (uint8_t)~(1u << pos); away.aloft &= (uint8_t)~(1u << pos);
+                        if (!form) { away.under &= (uint8_t)~(1u << pos); away.aloft &= (uint8_t)~(1u << pos); }
                         if (close_stage(stage, trace, frames)) { result = 1; goto done; }
                         if (!open_stage(stage, &index, &next, pack, hp, audio, 0, trace, error, sizeof error)) goto done;
                         c3_battle_general_stage_keep_away(stage, &away);

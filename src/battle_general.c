@@ -727,7 +727,7 @@ enum{AB_TRACE=0x24,AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYP
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38,
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_FORECAST=0x3B,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38,
      AB_SHADOW_TAG=0x17,AB_ARENA_TRAP=0x47,AB_MAGNET_PULL=0x2A,AB_LIGHTNING_ROD=0x1F};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
@@ -821,6 +821,7 @@ static int set_weather(C3GeneralBattle *b,unsigned a,unsigned w)
  * 0x50, Sand Stream (0x2D) 0x51, Drought (0x46) 0x4F, each only when it
  * can be written (not already up), and those states outrank a move's
  * weather. */
+static int forecast_pass(C3GeneralBattle *b);
 static void weather_ability(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);
@@ -830,13 +831,44 @@ static void weather_ability(C3GeneralBattle *b,unsigned pos)
     b->weather=(uint8_t)w;b->weather_turns=0;b->weather_permanent=1;
     (void)say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,w==W_RAIN?"%s's Drizzle made it rain!":
               w==W_SAND?"%s's Sand Stream whipped up a sandstorm!":"%s's Drought intensified the sun's rays!",who(b,pos));
+    (void)forecast_pass(b);   /* op E7 at 0x803796D5, in all three scripts */
 }
-/* A Pokemon's appearance (fn_8022E410): its weather acts at once, Intimidate
- * and Trace are due at the next entrance_pass. */
+static void take_type(C3GeneralMon *m,uint8_t type);
+/* Forecast (fn_8022EC40, script 0x803796D7): Castform takes the weather's
+ * type and form, unless it has that type already. A sandstorm counts as none;
+ * so does any weather that Cloud Nine or Air Lock holds down. No draw.
+ * playanimation 0 (fn_80221104): special 0x81 as it was, the new model, then
+ * that form's special. */
+static int forecast(C3GeneralBattle *b,unsigned pos)
+{
+    static const uint8_t type[5]={0,10,11,0,15},shows[5]={0x83,0x84,0x85,0x83,0x82};
+    static const uint16_t form[5]={C3_GB_CASTFORM,C3_GB_CASTFORM_SUN,C3_GB_CASTFORM_RAIN,C3_GB_CASTFORM,C3_GB_CASTFORM_HAIL};
+    C3GeneralMon *m=at(b,pos);
+    if(!m||!m->hp||m->species!=C3_GB_CASTFORM||m->ability!=AB_FORECAST)return 1;
+    unsigned w=weather_now(b,1);
+    if(m->types[0]==type[w]||m->types[1]==type[w])return 1;
+    take_type(m,type[w]);
+    uint32_t at0=b->event_count;
+    if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s","")||!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s transformed!",who(b,pos)))return 0;
+    if(at0<b->event_count)b->events[at0].special=0x81;
+    if(at0+1<b->event_count){b->events[at0+1].special=shows[w];b->events[at0+1].form=form[w];}
+    return 1;
+}
+/* fn_8022EB9C over everyone out. */
+static int forecast_pass(C3GeneralBattle *b)
+{
+    for(unsigned i=0;i<4;++i)if(field_order[i]%2u<b->active_count&&!forecast(b,field_order[i]))return 0;
+    return 1;
+}
+/* A Pokemon's appearance (fn_8022E410): its weather and Forecast act at once
+ * (Cloud Nine and Air Lock: everyone's Forecast), Intimidate and Trace are due
+ * at the next entrance_pass. */
 static void on_entry(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);
     weather_ability(b,pos);
+    if(m&&m->ability==AB_FORECAST)(void)forecast(b,pos);
+    if(m&&(m->ability==AB_CLOUD_NINE||m->ability==AB_AIR_LOCK))(void)forecast_pass(b);
     if(m&&m->hp)m->entrance=m->ability==AB_INTIMIDATE?1u:m->ability==AB_TRACE?2u:0u;
 }
 static int order_actors(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralCommand *cmd,int use_pri,uint8_t ary[4]);
@@ -4432,7 +4464,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
         }
     }
     mark_faced(b);b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;
-    return b->replace_pending||entrance_pass(b);   /* once every place is filled */
+    return b->replace_pending||(entrance_pass(b)&&forecast_pass(b));   /* once every place is filled */
 }
 /* The hero positions the original asks about: empty ones in slot order
  * while a healthy reserve is left, each choice taking one. */

@@ -7360,6 +7360,114 @@ static void check_faint_now(C3GeneralBattle *b)
 }
 static unsigned tr_loafs(const C3GeneralBattle *b, int pos) { return count_text(b, " is\nloafing around!", pos); }
 static unsigned tr_used(const C3GeneralBattle *b, unsigned pos) { return event_at(b, C3_GB_EVENT_MOVE, pos, 0) >= 0; }
+/* Forecast (round 117: fn_8022EC40, script 0x803796D7). */
+static void fc_make(C3GeneralMon *m) { m->species = C3_GB_CASTFORM; m->ability = 0x3B; m->types[0] = m->types[1] = 0; }
+/* Its two events from `from` on: the old look's special, then the new form
+ * with its own and the line. The index of the first, -1 without one. */
+static int fc_at(const C3GeneralBattle *b, unsigned pos, unsigned form, unsigned special, unsigned from)
+{
+    for (uint32_t i = from; i + 1 < b->event_count; ++i) {
+        const C3GeneralEvent *e = &b->events[i];
+        if (e->special != 0x81 || e->actor != pos) continue;
+        CHECK(!e->text[0] && !e->form && e[1].actor == pos && e[1].form == form && e[1].special == special && strstr(e[1].text, " transformed!") && e[1].species == C3_GB_CASTFORM);
+        return (int)i;
+    }
+    return -1;
+}
+static unsigned fc_count(const C3GeneralBattle *b) { unsigned n = 0; for (uint32_t i = 0; i < b->event_count; ++i) n += b->events[i].form != 0; CHECK(n == count_text(b, "transformed!", -1)); return n; }
+static void check_forecast(C3GeneralBattle *b)
+{
+    static const struct { uint16_t effect; uint8_t type; uint16_t form, special; } W[4] = {{137, 10, 415, 0x84}, {136, 11, 414, 0x85}, {115, 0, 0, 0}, {164, 15, 416, 0x82}};
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(33, 0, 40, 0, 0, 0);
+    for (unsigned w = 0; w < 4; ++w) for (unsigned pos = 0; pos < 4; ++pos) {
+        /* Right after the action that brought the weather, whoever used it;
+         * no draw; a sandstorm changes nothing. */
+        uint64_t draws = 0;
+        for (unsigned on = 0; on < 2; ++on) {
+            typed_row(240, W[w].effect, 0, 0, 5, 0); tr_set(b, 11700, 240); C3GeneralMon *m = pos == 0 ? lead(b) : pos == 1 ? partner(b) : pos == 2 ? mark(b) : other_foe(b);
+            fc_make(m); if (!on) m->ability = 0; if (pos) m->status = C3_GB_SLEEP, m->status_turns = 5;
+            tr_go(b); if (!on) { CHECK(!fc_count(b) && !m->types[0] && !m->retyped); draws = b->rng.draws; continue; }
+            CHECK(b->rng.draws == draws && b->weather == w + 1);
+            if (!W[w].form) { CHECK(!fc_count(b) && !m->types[0] && !m->retyped); continue; }
+            const int at = fc_at(b, pos, W[w].form, W[w].special, 0);
+            CHECK(fc_count(b) == 1 && at > event_at(b, C3_GB_EVENT_MOVE, 0, 0) && at < event_at(b, C3_GB_EVENT_MOVE, pos == 3 ? 2 : 3, 0));   /* a sleeper has no move */
+            CHECK(m->types[0] == W[w].type && m->types[1] == W[w].type && m->retyped && !m->own_types[0] && !m->own_types[1]);
+            tr_go(b); CHECK(!fc_count(b));   /* it has the type already */
+        }
+    }
+    {   /* Only a Castform with Forecast, alive, without the type. */
+        for (unsigned k = 0; k < 5; ++k) { tr_set(b, 11710, 150); C3GeneralMon *m = partner(b); fc_make(m); b->weather = 2; b->weather_turns = 5;
+            switch (k) { case 0: m->species = 1; break; case 1: m->ability = 0x10; break; case 2: m->types[1] = 11; break; case 3: m->types[0] = 11; break; default: break; }
+            tr_go(b); CHECK(fc_count(b) == (k == 4) && m->retyped == (k == 4)); }
+        tr_set(b, 11711, 33); fc_make(mark(b)); mark(b)->hp = 1; b->weather = 2; b->weather_turns = 5; b->weather_permanent = 0; partner(b)->hp = 999;
+        mark(b)->species = C3_GB_CASTFORM; tr_go(b); CHECK(!b->party[1][0].hp && !fc_count(b));
+    }
+    {   /* The rain stops: normal again, once the turn's end is through. */
+        tr_set(b, 11712, 150); fc_make(lead(b)); b->weather = 2; b->weather_turns = 2; other_foe(b)->status = C3_GB_BURN;
+        tr_go(b); CHECK(fc_at(b, 0, 414, 0x85, 0) >= 0);
+        tr_go(b); const int at = fc_at(b, 0, 385, 0x83, 0); CHECK(b->weather == 0 && fc_count(b) == 1 && at > text_at(b, "The rain stopped.") && at > text_at(b, "burn") && !lead(b)->types[0] && !lead(b)->types[1]);
+    }
+    {   /* From one weather straight to the next, and to a sandstorm. */
+        typed_row(240, 137, 0, 0, 5, 0); tr_set(b, 11713, 240); fc_make(partner(b)); b->weather = 4; b->weather_turns = 5; tr_go(b);
+        CHECK(fc_at(b, 1, 415, 0x84, 0) >= 0 && fc_count(b) == 1);   /* the first pass sees the new one only */
+        typed_row(240, 115, 0, 0, 5, 0); tr_go(b); CHECK(fc_at(b, 1, 385, 0x83, 0) >= 0 && fc_count(b) == 1 && !partner(b)->types[0]);
+    }
+    {   /* Cloud Nine and Air Lock come out: normal at once; gone again: the rain's form. */
+        for (unsigned k = 0; k < 2; ++k) {
+            const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}}, out[2] = {{1, 0, 0}, {0, 1, 0}};
+            tr_set(b, 11714, 150); fc_make(partner(b)); b->weather = 2; b->weather_turns = 5; tr_go(b); CHECK(partner(b)->types[0] == 11);
+            b->party[0][2].ability = k ? 0x4D : 0x0D; CHECK(c3_general_battle_turn(b, &pack, in, error)); check_log(b, &pack);
+            int at = fc_at(b, 1, 385, 0x83, 0); CHECK(fc_count(b) == 1 && at == text_at(b, "Go, ") + 1 && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
+            CHECK(c3_general_battle_turn(b, &pack, out, error)); check_log(b, &pack);
+            at = fc_at(b, 1, 414, 0x85, 0); CHECK(fc_count(b) == 1 && at > text_at(b, "Go, ") && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
+        }
+    }
+    {   /* Castform comes out in the rain, and has its own type again on the bench. */
+        const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}}, out[2] = {{1, 0, 0}, {0, 1, 0}};
+        tr_set(b, 11715, 150); fc_make(&b->party[0][2]); b->weather = 2; b->weather_turns = 5; CHECK(c3_general_battle_turn(b, &pack, in, error)); check_log(b, &pack);
+        CHECK(fc_at(b, 0, 414, 0x85, 0) == text_at(b, "Go, ") + 1 && fc_count(b) == 1);
+        CHECK(c3_general_battle_turn(b, &pack, out, error)); CHECK(!fc_count(b) && !b->party[0][2].types[0] && !b->party[0][2].types[1] && !b->party[0][2].retyped);
+        /* and for a fainted one, once */
+        tr_set(b, 11716, 150); foes_use(b, 33); fc_make(&b->party[0][2]); b->weather = 2; b->weather_turns = 5; lead(b)->hp = partner(b)->hp = 1; tr_go(b);
+        CHECK((b->active[0][0] == 2 || b->active[0][1] == 2) && fc_count(b) == 1 && fc_at(b, b->active[0][0] == 2 ? 0 : 1, 414, 0x85, 0) == text_at(b, "Go, ") + 1);
+    }
+    {   /* Drizzle, Drought, Sand Stream: everyone's Forecast right after the line, in slot order 0, 2, 1, 3. */
+        static const uint8_t ab[3] = {0x02, 0x46, 0x2D}; static const uint16_t form[3] = {414, 415, 385}, fx[3] = {0x85, 0x84, 0x83};
+        const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}};
+        for (unsigned k = 0; k < 3; ++k) {
+            tr_set(b, 11717, 150); fc_make(partner(b)); fc_make(mark(b)); fc_make(other_foe(b)); b->weather = 4; b->weather_turns = 5; tr_go(b); CHECK(fc_count(b) == 3);
+            b->party[0][2].ability = ab[k]; CHECK(c3_general_battle_turn(b, &pack, in, error)); check_log(b, &pack);
+            const int line = text_at(b, k == 0 ? "Drizzle" : k == 1 ? "Drought" : "Sand Stream");
+            CHECK(line >= 0 && fc_count(b) == 3 && fc_at(b, 2, form[k], fx[k], 0) == line + 1 && fc_at(b, 1, form[k], fx[k], 0) == line + 3 && fc_at(b, 3, form[k], fx[k], 0) == line + 5);
+        }
+    }
+    /* Two come out together: the first one's weather, Cloud Nine, Air Lock or
+     * own Forecast shows before the second is sent. */
+    for (unsigned k = 0; k < 4; ++k) {
+        static const uint8_t ab[4] = {0x46, 0x0D, 0x4D, 0x3B}; static const uint16_t form[4] = {415, 385, 385, 414}, fx[4] = {0x84, 0x83, 0x83, 0x85};
+        tr_set(b, 11719, 150); b->party[0][3] = b->party[0][2]; b->party_count[0] = 4; if (k < 3) fc_make(mark(b)); else fc_make(&b->party[0][2]);
+        b->weather = 2; b->weather_turns = 5; tr_go(b); CHECK(fc_count(b) == (k < 3)); b->party[0][2].ability = ab[k];
+        lead(b)->hp = partner(b)->hp = 1; lead(b)->status = partner(b)->status = C3_GB_BURN; tr_go(b);
+        CHECK(b->active[0][0] == 2 && b->active[0][1] == 3 && fc_count(b) == 1); int one = event_at(b, C3_GB_EVENT_SWITCH, 0, 0), two = event_at(b, C3_GB_EVENT_SWITCH, 1, 0), at = fc_at(b, k < 3 ? 2 : 0, form[k], fx[k], 0);
+        CHECK(fn_before(b, one, at) && fn_before(b, at, two));
+    }
+    {   /* A fainted one with nobody behind it stays as it was. */
+        tr_set(b, 11720, 150); fc_make(partner(b)); b->party_count[0] = 2; b->weather = 2; b->weather_turns = 5; partner(b)->hp = 0; tr_go(b); CHECK(!fc_count(b) && !b->party[0][1].retyped);
+    }
+    {   /* The view: a batch ends before the new form, and says which it is. */
+        static C3GeneralView v; memset(&v, 0, sizeof v); C3BattlePreviewEvent out[C3_PREVIEW_EVENT_LIMIT]; uint32_t first, n, seen = 0; unsigned pos; uint16_t form;
+        typed_row(240, 136, 0, 0, 5, 0); tr_set(b, 11718, 240); fc_make(partner(b)); v.introduced = 1; tr_go(b); c3_general_view_restart(&v, b);
+        const int at = fc_at(b, 1, 414, 0x85, 0); CHECK(at > 0);
+        while ((n = c3_general_view_batch(&v, b, out, C3_PREVIEW_EVENT_LIMIT, &first))) {
+            for (uint32_t i = 1; i < n; ++i) CHECK(!b->events[first + i].form && !c3_general_view_form(b, first + i, NULL, NULL));
+            if (first + n == (uint32_t)at + 1) CHECK(out[n - 1].kind == C3_PREVIEW_EVENT_STATUS && out[n - 1].effect == 0x81 && out[n - 1].target == 1);
+            if (first == (uint32_t)at + 1) { ++seen; CHECK(c3_general_view_form(b, first, &pos, &form) && pos == 1 && form == 414 && !c3_general_view_send_out(b, first, NULL, NULL));
+                CHECK(out[0].kind == C3_PREVIEW_EVENT_STATUS && out[0].effect == 0x85 && out[0].target == 1 && strstr(out[0].text, "transformed!")); }
+            else CHECK(!c3_general_view_form(b, first, NULL, NULL));
+        }
+        CHECK(seen == 1 && !c3_general_view_form(b, b->event_count, NULL, NULL) && !c3_general_view_form(NULL, 0, NULL, NULL));
+    }
+}
 static void check_truant(C3GeneralBattle *b)
 {
     enum { TRUANT = 0x36 };
@@ -7974,7 +8082,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

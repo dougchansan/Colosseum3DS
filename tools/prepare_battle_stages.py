@@ -38,6 +38,11 @@ from prepare_pda_models import omit_collapsed_meshes, split_envelope_positions
 
 TRAINER_TABLE = 0x36D840  # DOL file offset (RAM lbl_80370840), twelve-byte records.
 SPECIES_COUNT, TRAINER_COUNT, FLOOR_COUNT = 413, 820, 50
+# Castform's weather forms (fightOutPokemonCreateSequence, 0x80207C6C) are PKX
+# rows past the species: 414 rain (pkx_powalen_w), 415 sun (_f), 416 hail (_i);
+# 413 is Substitute's doll, which nothing uses yet. The index's species table
+# goes on over these rows, so a form is looked up like a species.
+CASTFORM, CASTFORM_FORMS, INDEX_SPECIES = 385, (414, 415, 416), 417
 WES_TRAINER, WES_STARTERS = 1, (196, 197)
 POKEMON_ENTRIES = (0, 1, 2, 3, 4, 8, 10)
 TRAINER_ENTRIES = (0, 5, 10)
@@ -130,8 +135,7 @@ def sources(rel_bytes, dol, toc):
                 "group": group, "archive": names[group]}
 
     def species(identity):
-        row = rel.row("species", identity)
-        pkx = u32(row, 0x2C)
+        pkx = identity if identity in CASTFORM_FORMS else u32(rel.row("species", identity), 0x2C)
         group, resource, name_id = struct.unpack(">III", extent(dol, PKX_TABLE + pkx * 12, 12))
         return {"species": identity, "pkx": pkx, "group": group, "resource": resource,
                 "name_id": name_id, "archive": names.get(group),
@@ -615,13 +619,13 @@ def pkx_rows(payload, header):
 def encode_index(species_models, trainer_models, floors, models):
     header = 64
     species_off = header
-    trainer_off = (species_off + SPECIES_COUNT * 2 + 3) & ~3
+    trainer_off = (species_off + INDEX_SPECIES * 2 + 3) & ~3
     floor_off = (trainer_off + TRAINER_COUNT * 2 + 3) & ~3
     model_off = (floor_off + FLOOR_COUNT * 32 + 3) & ~3
     output = bytearray(model_off + len(models) * MODEL_RECORD)
-    struct.pack_into("<4s9I", output, 0, b"C3BN", 2, SPECIES_COUNT, TRAINER_COUNT, FLOOR_COUNT,
+    struct.pack_into("<4s9I", output, 0, b"C3BN", 2, INDEX_SPECIES, TRAINER_COUNT, FLOOR_COUNT,
                      len(models), species_off, trainer_off, floor_off, model_off)
-    for i in range(SPECIES_COUNT):
+    for i in range(INDEX_SPECIES):
         struct.pack_into("<H", output, species_off + i * 2, species_models.get(i, 0xFFFF))
     for i in range(TRAINER_COUNT):
         struct.pack_into("<H", output, trainer_off + i * 2, trainer_models.get(i, 0xFFFF))
@@ -1245,6 +1249,8 @@ def main():
     else:
         species = id_list(args.species) or sorted({s for e in encounters for s in e["species"]} |
                                                   set(WES_STARTERS))
+    if CASTFORM in species:
+        species = sorted(set(species) | set(CASTFORM_FORMS))
     trainers = id_list(args.trainers) or sorted({t for e in encounters for t in e["trainers"]} |
                                                 {WES_TRAINER})
     run.report["request"] = {"floors": floors, "species": species, "trainers": trainers}
