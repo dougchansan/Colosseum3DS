@@ -7453,6 +7453,85 @@ static void check_lightning_rod(C3GeneralBattle *b)
         CHECK(c3_general_battle_turn(b, &pack, i >= 2 ? mate : c, error)); CHECK((mark(b)->landed_move == 0xFFFFu) == !far && (other_foe(b)->landed_move == 0xFFFFu) == far && !count_text(b, line, -1)); }
 }
 
+/* Wonder Guard (fn_802274F0): only super effective moves with power. */
+static void wg_pair(unsigned atk, unsigned def, unsigned code) { p16(pack.bytes + pack.types_at + atk * 44 + 8 + def * 2, code); }
+static void check_wonder_guard(C3GeneralBattle *b)
+{
+    enum { GUARD = 0x19, HIT = 150 + 1, SURE = 0 };
+    static const char *const line = " avoided damage with\nWonder Guard!", *const none = "doesn't affect";
+    uint8_t *rows = pack.bytes + 128, *chart = pack.bytes + pack.types_at; static uint8_t keep[18 * 44 + 8]; memcpy(keep, chart, sizeof keep);
+    typed_row(150, 85, 0, 0, 5, 0);
+    /* Types 6 and 7 as targets: attack 10 is strong / plain, 11 strong /
+     * weak (cancelled), 5 strong / none, 14 weak / weak, 0 plain / none, 12
+     * strong on both, 3 plain on both. */
+    static const uint8_t codes[][3] = {{10, 0x41, 0x3f}, {11, 0x41, 0x42}, {5, 0x41, 0x43}, {14, 0x42, 0x42}, {0, 0x3f, 0x43}, {12, 0x41, 0x41}, {3, 0x3f, 0x3f}};
+    for (unsigned i = 0; i < 7; ++i) { wg_pair(codes[i][0], 6, codes[i][1]); wg_pair(codes[i][0], 7, codes[i][2]); }
+    /* passes: with Wonder Guard; none: 0x43 without it. */
+    static const struct { uint8_t type, passes, none; } types[] = {{10, 1, 0}, {11, 0, 0}, {5, 0, 1}, {14, 0, 0}, {0, 0, 1}, {12, 1, 0}, {3, 0, 0}};
+    /* The effects whose scripts run the step: plain, set damage, one-hit KO, several hits, a side effect. */
+    static const struct { uint16_t effect, power; } moves[] = {{0, 40}, {130, 1}, {41, 1}, {87, 1}, {40, 1}, {88, 1}, {38, 1}, {29, 15}, {44, 15}, {104, 10}, {4, 40}, {126, 1}, {119, 10}, {117, 30}, {189, 1}, {48, 50}};
+    for (unsigned k = 0; k < sizeof moves / sizeof *moves; ++k) for (unsigned i = 0; i < 7; ++i) for (unsigned own = 0; own < 2; ++own) {
+        typed_row(HIT, moves[k].effect, moves[k].power, types[i].type, 0, moves[k].effect == 38 ? 100 : SURE); rows[HIT * 56 + 5] = moves[k].effect == 4 ? 100 : 0;
+        tr_set(b, 9900 + k * 7 + i, HIT); C3GeneralMon *y = mark(b); y->types[0] = 6; y->types[1] = 7; y->ability = own ? GUARD : 0; y->status = 0; lead(b)->stats[5] = 200; lead(b)->level = 60;
+        y->max_hp = y->hp = 300; if (moves[k].effect == 189) lead(b)->hp = lead(b)->max_hp - 20u, y->hp = (uint16_t)(lead(b)->hp + 20u), y->max_hp = y->hp > 300 ? y->hp : 300;
+        tr_go(b); const int stopped = own ? !types[i].passes : types[i].none;
+        if ((hp_lost(b, 2) == 0) != stopped || count_text(b, line, -1) != (own && stopped)) fprintf(stderr, "guard: effect %u type %u own %u: lost %u, told %u\n", moves[k].effect, types[i].type, own, hp_lost(b, 2), count_text(b, line, -1));
+        CHECK((hp_lost(b, 2) == 0) == stopped && count_text(b, line, 2) == (own && stopped) && count_text(b, line, -1) == (own && stopped) && count_text(b, none, -1) == (!own && stopped));
+        if (stopped) CHECK(!mark(b)->status && !count_text(b, "Hit ", -1) && !count_text(b, "effective", -1) && !count_text(b, "critical", -1) && mark(b)->hp == y->hp);
+    }
+    /* Not asked: status moves, Struggle, Beat Up, what Future Sight stored. */
+    typed_row(HIT, 67, 0, 14, 0, SURE); tr_set(b, 9960, HIT); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; tr_go(b); CHECK(mark(b)->status == C3_GB_PARALYSIS && !count_text(b, line, -1));
+    typed_row(165, 48, 50, 14, 0, SURE); tr_set(b, 9961, HIT); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; memset(lead(b)->pp, 0, 4); { const C3GeneralCommand c[2] = {{0, 4, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); } CHECK(hp_lost(b, 2) && !count_text(b, line, -1));
+    typed_row(HIT, 154, 10, 14, 0, SURE); tr_set(b, 9962, HIT); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; tr_go(b); CHECK(hp_lost(b, 2) && !count_text(b, line, -1));
+    typed_row(HIT, 148, 80, 14, 0, SURE); tr_set(b, 9963, HIT); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; mark(b)->max_hp = mark(b)->hp = 400; b->future[2] = 0;
+    { unsigned lost = 0; tr_go(b); CHECK(!count_text(b, line, -1)); lead(b)->moves[0] = 150; for (unsigned t = 0; t < 3; ++t) { tr_go(b); lost += hp_lost(b, 2); CHECK(!count_text(b, line, -1)); } CHECK(lost); }
+    {   /* Both foes: only the holder is spared; the partner's own hit too. */
+        typed_row(HIT, 0, 40, 3, 4, SURE); tr_set(b, 9964, HIT); other_foe(b)->ability = GUARD; other_foe(b)->types[0] = other_foe(b)->types[1] = 6; tr_go(b); CHECK(hp_lost(b, 2) && !hp_lost(b, 3) && count_text(b, line, 3) == 1);
+        typed_row(HIT, 0, 40, 3, 0, SURE); tr_set(b, 9965, HIT); partner(b)->ability = GUARD; partner(b)->types[0] = partner(b)->types[1] = 6; const C3GeneralCommand c[2] = {{0, 0, 1}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!hp_lost(b, 1) && count_text(b, line, 1) == 1);
+    }
+    /* Weather Ball by the type it takes: strong in the sun (Fire, 10), plain without. */
+    typed_row(311, 203, 50, 3, 0, SURE);
+    for (unsigned w = 0; w < 2; ++w) { tr_set(b, 9966, 311); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; b->weather = (uint8_t)w; b->weather_turns = 5; tr_go(b); CHECK((hp_lost(b, 2) != 0) == w && count_text(b, line, -1) == !w); }
+    {   /* A miss by the roll, or by Protect, says so. */
+        typed_row(HIT, 0, 40, 3, 0, 1); unsigned missed = 0; for (uint32_t k = 0; k < 12; ++k) { tr_set(b, spread(k), HIT); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 6; tr_go(b); CHECK(count_text(b, "missed!", -1) + count_text(b, line, -1) == 1 && !hp_lost(b, 2)); missed += count_text(b, "missed!", -1); } CHECK(missed > 8);
+        typed_row(HIT, 0, 40, 3, 0, SURE); rows[HIT * 56 + 7] = 1; typed_row(182, 111, 0, 0, 5, 0); tr_set(b, 9967, HIT); mark(b)->ability = GUARD; for (unsigned i = 0; i < 4; ++i) mark(b)->moves[i] = 182; mark(b)->stats[5] = 200; mark(b)->types[0] = mark(b)->types[1] = 6; tr_go(b); CHECK(!count_text(b, line, -1) && count_text(b, "protected itself!", 2)); rows[HIT * 56 + 7] = 0;
+    }
+    /* Rollout's lock and Fury Cutter's count end; a rampage or an uproar
+     * only when the type itself does nothing. */
+    for (unsigned i = 0; i < 8; ++i) { static const uint16_t eff[4] = {117, 119, 27, 159}; const unsigned dead = i / 4; typed_row(HIT, eff[i % 4], 30, dead ? 0 : 3, 0, SURE); tr_set(b, 9970 + i, HIT); C3GeneralMon *x = lead(b); mark(b)->ability = GUARD; mark(b)->types[0] = mark(b)->types[1] = 7;
+        if (i % 4 == 0) { x->rollout = 2; x->rampage = 1; x->lock_target = 2; } if (i % 4 == 1) x->fury = 3; if (i % 4 == 2) { x->rampage = 1; x->rampage_turns = 3; x->lock_target = 2; } if (i % 4 == 3) { x->rampage = 1; x->uproar = 5; }
+        tr_go(b); CHECK(count_text(b, line, 2) == 1 && !hp_lost(b, 2));
+        if (i % 4 == 0) CHECK(!x->rollout && !x->rampage);
+        if (i % 4 == 1) CHECK(!x->fury);
+        if (i % 4 == 2) CHECK((x->rampage != 0) == !dead);
+        if (i % 4 == 3) CHECK((x->uproar != 0) == !dead);
+    }
+    {   /* Present: hurts nobody; its gift is told, not given. */
+        typed_row(217, 122, 1, 3, 0, SURE); unsigned gifts = 0, full = 0, stopped = 0;
+        for (uint32_t k = 0; k < 40; ++k) { tr_set(b, spread(k), 217); C3GeneralMon *y = mark(b); y->ability = GUARD; y->types[0] = y->types[1] = 6; y->max_hp = 200; y->hp = k % 2 ? 200 : 100; const unsigned hp = y->hp; tr_go(b);
+            const unsigned g = count_text(b, "regained health!", 2), f = count_text(b, "HP is full!", 2), s = count_text(b, line, 2); CHECK(g + f + s == 1 && y->hp == hp && !hp_lost(b, 2) && (!g || !(k % 2)) && (!f || k % 2)); gifts += g; full += f; stopped += s;
+            for (uint32_t e = 0; e < b->event_count; ++e) CHECK(b->events[e].kind != C3_GB_EVENT_HP || b->events[e].target != 2); }
+        CHECK(gifts && full && stopped > 20);
+    }
+    /* Two-turn moves: nothing on the turn that charges (0x8000000 at
+     * fn_802274F0 :16072), stopped on the one that strikes; SolarBeam in the
+     * sun is stopped at once. */
+    for (unsigned i = 0; i < 6; ++i) { static const uint16_t eff[6] = {39, 75, 145, 155, 151, 151}, id[6] = {13, 143, 130, 19, 76, 76}; typed_row(id[i], eff[i], 40, 3, 0, SURE); tr_set(b, 9990 + i, id[i]); C3GeneralMon *y = mark(b); y->ability = GUARD; y->types[0] = y->types[1] = 6;
+        if (i == 5) { b->weather = 1; b->weather_turns = 5; }
+        tr_go(b); CHECK(!hp_lost(b, 2) && count_text(b, line, -1) == (i == 5));
+        if (i < 5) { tr_go(b); CHECK(!hp_lost(b, 2) && count_text(b, line, 2) == 1); } }
+    {   /* Bide's stored blow; Pursuit at one who is leaving. */
+        typed_row(HIT, 26, 1, 3, 0, SURE); tr_set(b, 9980, HIT); C3GeneralMon *x = lead(b), *y = mark(b); y->ability = GUARD; y->types[0] = y->types[1] = 6; typed_row(33, 0, 20, 3, 0, SURE); for (unsigned i = 0; i < 4; ++i) y->moves[i] = 33; x->max_hp = x->hp = 600; y->max_hp = y->hp = 600; b->follow[0] = 1;
+        unsigned told = 0; for (unsigned t = 0; t < 4 && !told; ++t) { b->follow[0] = 1; tr_go(b); told = count_text(b, line, -1); CHECK(!hp_lost(b, 2)); } CHECK(told == 1 && count_text(b, "unleashed", -1) == 1);
+        for (unsigned own = 0; own < 2; ++own) { typed_row(228, 128, 40, 3, 0, SURE); tr_set(b, 9981, 150); C3GeneralMon *gone = partner(b); gone->ability = own ? GUARD : 0; gone->types[0] = gone->types[1] = 6; b->link = 1;
+            for (unsigned s = 0; s < 2; ++s) for (unsigned k = 0; k < b->party_count[s]; ++k) b->party[s][k].moves[1] = 150, b->party[s][k].pp[1] = 30;
+            for (unsigned i = 0; i < 4; ++i) mark(b)->moves[i] = 228, mark(b)->pp[i] = 20;
+            unsigned to = 0; while (to == b->active[0][0] || to == b->active[0][1]) ++to;
+            C3GeneralCommand c[4] = {{0, 1, 0}, {1, (uint8_t)to, 0}, {0, 0, 1}, {0, 1, 2}}; const unsigned hp = gone->hp; CHECK(c3_general_battle_turn_link(b, &pack, c, error)); CHECK((gone->hp < hp) == !own && count_text(b, line, 1) == own); }
+    }
+    memcpy(chart, keep, sizeof keep);
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7629,7 +7708,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

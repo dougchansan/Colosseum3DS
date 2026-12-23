@@ -99,6 +99,38 @@ int main(void)
         }
         CHECK(fire > 25);
     }
+    {   /* Wonder Guard, Levitate and set damage. By the estimate alone
+         * (0x44, the abilities not known to the AI): a type step like the
+         * engine's; by the type value alone (0x40): only what is known. */
+        enum { GUARD = 0x19, LEVITATE = 0x1A, STRONG = 4, WEAK = 3 };
+        static const struct { uint8_t type, ability, target, seen, knows, untyped; uint16_t effect, power; uint8_t want; } cases[] = {
+            /* the estimate: STRONG's type and effect against WEAK, a strong-typed 40 */
+            {0, 0, 6, 0, 0, 0, 0, 200, 4}, {0, GUARD, 6, 0, 0, 0, 0, 200, 3}, {10, GUARD, 6, 0, 0, 0, 0, 200, 4}, {4, 0, 6, 0, 0, 0, 0, 200, 4}, {4, LEVITATE, 6, 0, 0, 0, 0, 200, 3}, {0, LEVITATE, 6, 0, 0, 0, 0, 200, 4},
+            {0, 0, 7, 0, 0, 1, 0, 200, 3}, {0, 0, 7, 0, 0, 1, 130, 1, 4}, {0, 0, 7, 0, 0, 1, 41, 1, 4}, {0, 0, 7, 0, 0, 1, 87, 1, 4}, {0, GUARD, 6, 0, 0, 0, 41, 1, 4}, {0, 0, 6, 0, 0, 0, 40, 1, 3},
+            /* the type value: STRONG is avoided (3) or not (0) */
+            {0, GUARD, 6, 0x40, 1, 0, 0, 200, 3}, {0, GUARD, 6, 0x40, 0, 0, 0, 200, 0}, {10, GUARD, 6, 0x40, 1, 0, 0, 200, 0}, {4, LEVITATE, 6, 0x40, 1, 0, 0, 200, 3}, {4, LEVITATE, 6, 0x40, 0, 0, 0, 200, 0}, {4, LEVITATE, 6, 0x40, 1, 1, 0, 200, 3},
+            {0, GUARD, 6, 0x40, 1, 1, 0, 200, 0}, {0, 0, 7, 0x40, 1, 0, 0, 200, 3}, {0, 0, 7, 0x40, 1, 1, 0, 200, 0}, {0, 0, 7, 0x41, 1, 0, 0, 200, 0}, {0, GUARD, 7, 0x41, 1, 0, 0, 200, 3}, {0, 0, 7, 0x42, 1, 0, 0, 200, 3},
+            /* 0x43: 0x3F instead, the Ghost's other type resisting */
+            {0, 0, 7, 0x43, 1, 0, 0, 200, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0); uint8_t *m = pack.bytes + 128 + STRONG * 56, *w = pack.bytes + 128 + WEAK * 56, *chart = pack.bytes + pack.types_at, *row = pack.bytes + pack.ai_at + 40;
+            memset(m, 0, 56); m[1] = 10; m[2] = cases[i].type; m[4] = 100; p16(m + 22, cases[i].power); p16(m + 26, cases[i].effect); memset(w, 0, 56); w[1] = 10; w[2] = 10; w[4] = 100; p16(w + 22, cases[i].effect == 40 || !cases[i].effect ? 20 : 1);
+            p16(chart + 0 * 44 + 8 + 12, 0x3f); p16(chart + 4 * 44 + 8 + 12, 0x3f); p16(chart + 10 * 44 + 8 + 12, 0x41); p16(chart + 0 * 44 + 8 + 14, 0x43); p16(chart + 10 * 44 + 8 + 14, 0x41);
+            const unsigned kind = cases[i].seen; for (unsigned k = 0; k < CODES; ++k) if (k != (kind == 0x43 ? 0x3Fu : kind ? 0x40u : 0x44u)) p32(pack.bytes + pack.ai_value_at + k * 4, 0);
+            if (kind == 0x43) { p16(chart + 0 * 44 + 8 + 12, 0x42); p32(pack.bytes + pack.ai_value_at + 0x3F * 4, (uint32_t)-100); }
+            if (cases[i].untyped && cases[i].ability == GUARD) w[2] = 9;   /* typeless: never avoided */
+            row[0xC] = cases[i].knows; row[0xB] = !cases[i].untyped; row[5] = kind != 0x42;
+            unsigned strong = 0, weak = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0); CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *h = &b.party[0][0], *f = &b.party[1][b.active[1][0]]; h->types[0] = h->types[1] = cases[i].target; if (kind == 0x43) h->types[1] = 6; h->ability = cases[i].ability; h->identified = kind > 0x40; h->hp = h->max_hp = 900;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = STRONG; f->pp[0] = 10; f->moves[1] = WEAK; f->pp[1] = 10; f->stats[5] = 999; f->types[0] = f->types[1] = 1;
+                C3GeneralCommand c[2] = {{0, 0, 2}, {0}}; CHECK(c3_general_battle_turn(&b, &pack, c, error)); const uint16_t id = foe_move(&b); strong += id == STRONG; weak += id == WEAK;
+            }
+            if (cases[i].want == 4 ? weak || !strong : cases[i].want == 3 ? strong || !weak : !strong || !weak) fprintf(stderr, "case guard %u: strong %u, weak %u\n", i, strong, weak);
+            CHECK(cases[i].want == 4 ? !weak && strong : cases[i].want == 3 ? !strong && weak : strong && weak);
+        }
+    }
     {   /* Random row (+0x11, +0x12): both moves come up, the immune one included. */
         load(0, 1, 0);
         unsigned seen[2] = {0, 0};

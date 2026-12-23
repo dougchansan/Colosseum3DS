@@ -1993,6 +1993,19 @@ static int hit_roll(C3GeneralBattle *b,unsigned a,unsigned d,const uint8_t *mv,u
     if(!roll(b,100,&r))return 0;
     *hit=r<chance;return 1;
 }
+/* Wonder Guard (fn_802274F0, the type step after accuracy): a move with
+ * power by its row does nothing unless it is super effective, set damage and
+ * one-hit KOs included. Struggle and Shadow Rush skip the step; Beat Up and
+ * what Future Sight stored have none. A miss by the roll keeps its own line. */
+static int wonder_guards(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralMon *d,uint16_t id,const uint8_t *mv)
+{
+    unsigned num,den;
+    return d->ability==AB_WONDER_GUARD&&be16(mv+22)&&id!=STRUGGLE&&id!=SHADOW_RUSH&&
+           (!effectiveness(p,move_type(b,id,mv),d,&num,&den)||num<=den);
+}
+/* 0x7540, in place of "doesn't affect" (lbl_80478D78[6] = 3). */
+static int wonder_line(C3GeneralBattle *b,unsigned a,unsigned d)
+{return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s avoided damage with\n%s!",who(b,d),ability_name(AB_WONDER_GUARD));}
 /* What a miss by the roll says (fn_802284B0 asks fn_802274F0 for the types
  * of a move with power, then fn_8022631C): Levitate's line or "doesn't
  * affect" before the miss itself, which for a move at several Pokemon in a
@@ -2771,6 +2784,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * locked on to the target needs the level alone. */
         if(effect==E_OHKO){unsigned en,ed;int able=x->level>=y->level,hit=able;
             if(levitates(y,mv[2])){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s makes Ground moves miss with Levitate!",who(b,d)))return 0;continue;}
+            if(wonder_guards(b,p,y,id,mv)){if(!wonder_line(b,a,d))return 0;continue;}
             if(!effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}
             if(y->ability==AB_STURDY){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was protected by Sturdy!",who(b,d)))return 0;continue;}
             if(!sure){if(!roll(b,100,&r))return 0;hit=able&&r+1u<mv[4]+(unsigned)x->level-y->level;}
@@ -3004,6 +3018,16 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s makes Ground moves miss with Levitate!",who(b,d)))return 0;
             continue;
         }
+        /* Rollout's lock and Fury Cutter's count end on any miss (fn_80217E20,
+         * fn_80217C04), a rampage only against a type it cannot touch (0x108). */
+        const int barred=wonder_guards(b,p,y,id,mv);
+        if(barred&&effect!=E_PRESENT){unsigned en,ed;
+            if(effect==E_ROLLOUT)cancel_multi(x);
+            else if(effect==E_FURY_CUTTER)x->fury=0;
+            else if(!effectiveness(p,move_type(b,id,mv),y,&en,&ed)){if(x->uproar)x->uproar_stop=1;else if(x->rampage)cancel_multi(x);}
+            if(!wonder_line(b,a,d))return 0;
+            continue;
+        }
         /* Fixed and special damage. */
         uint32_t v=0;int critical=0;unsigned num=1,den=1;
         if(effect==E_OHKO)v=y->hp;
@@ -3027,12 +3051,14 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_PRESENT){if(!roll(b,256,&r))return 0;
                 if(r>=204){
                     if(y->hp>=y->max_hp){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's HP is full!",who(b,d)))return 0;continue;}
-                    plays(b,told,a,d,id);
-                    uint32_t first=b->event_count;
-                    heal(b,d,y->max_hp/4u?y->max_hp/4u:1u);
-                    part(b,first,a,d,id);
+                    /* Wonder Guard's miss stands: the line alone. */
+                    if(!barred){plays(b,told,a,d,id);
+                        uint32_t first=b->event_count;
+                        heal(b,d,y->max_hp/4u?y->max_hp/4u:1u);
+                        part(b,first,a,d,id);}
                     if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s regained health!",who(b,d)))return 0;
                     continue;}
+                if(barred){if(!wonder_line(b,a,d))return 0;continue;}
                 pw=r<102?40u:r<178?80u:120u;}
             if(effect==E_FLAIL)pw=flail_power(x);
             if(effect==E_LOW_KICK)pw=low_kick_power(p,y);
@@ -3368,17 +3394,10 @@ static int ai_draw(C3GeneralBattle *b,unsigned n,unsigned *out){uint16_t v;if(!c
  * Sight and Doom Desire count as typeless (9). */
 static unsigned ai_move_type(const uint8_t *ai,uint16_t id,const uint8_t *mv)
 {return ai[0xB]==1&&(id==0xa5||id==0x164||id==0xf8||id==0x161)?9u:mv[2];}
-/* fn_8023793C's result: 0x43 no effect, 0x42 resisted, 0x41 super
- * effective, 0x3F otherwise (and for the typeless 9). */
-static unsigned ai_effect_code(const C3BattlePack *p,unsigned type,const C3GeneralMon *d)
-{
-    unsigned num,den;
-    if(type==9)return 0x3f;
-    if(!effectiveness(p,type,d,&num,&den))return 0x43;
-    return num>den?0x41:num<den?0x42:0x3f;
-}
-/* The estimate: the engine's damage formula at the full roll, no critical
- * hit; fixed-damage effects give their amount. */
+/* The estimate (fightSeqGetNromalWazaDamage): the engine's damage formula at
+ * the full roll, no critical hit, and its type step, so nothing against
+ * Levitate or Wonder Guard, known or not. The set amounts are given whatever
+ * the target's type. */
 static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see,unsigned kick)
 {
     C3GeneralMon *x=at(b,a),*y=at(b,d);uint8_t row[56];const uint8_t *mv=x?mon_row(p,x,id,row):NULL;
@@ -3390,13 +3409,18 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
     if(!power)return 0;
     if(kick)power=kick;
-    if(!effectiveness(p,type,y,&num,&den))return 0;
     /* fightTrainerAiWazaDamage089 / 144 / 026 / 081 give 0, 088 the level, 189 the HP
      * difference; 126 counts power 70, 122 power 40; 099, 196 and 190 their
      * own power. */
     if(effect==E_COUNTER||effect==E_MIRROR_COAT||effect==E_BIDE||effect==E_RAGE)return 0;   /* 026, 081 too */
     if(effect==E_PSYWAVE)return x->level;
     if(effect==E_ENDEAVOR)return y->hp>x->hp?(unsigned)(y->hp-x->hp):0u;
+    if(effect==E_DRAGON_RAGE)return 40;
+    if(effect==E_SONICBOOM)return 20;
+    if(effect==E_LEVEL_DAMAGE)return x->level;
+    if(effect==E_OHKO)return y->hp;   /* 038 */
+    /* Super Fang (040) is worked out as the move of power 1 it is. */
+    if((id!=STRUGGLE&&id!=SHADOW_RUSH&&levitates(y,type))||wonder_guards(b,p,y,id,mv)||!effectiveness(p,type,y,&num,&den))return 0;
     if(effect==E_MAGNITUDE)power=70;
     if(effect==E_PRESENT)power=40;
     if(effect==E_FLAIL)power=flail_power(x);
@@ -3409,11 +3433,6 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     if(effect==E_ROLLOUT&&x->curled)power*=2u;   /* Damage117: Defense Curl only, not the count */
     if(doubled_on(y->vanish,id,effect))power*=2u;
     power=sport_power(b,type,power);
-    if(effect==E_DRAGON_RAGE)return 40;
-    if(effect==E_SONICBOOM)return 20;
-    if(effect==E_LEVEL_DAMAGE)return x->level;
-    if(effect==E_SUPER_FANG)return y->hp/2u?y->hp/2u:1u;
-    if(effect==E_OHKO)return x->level<y->level?0:y->hp;
     unsigned atk=staged(x->stats[special?3:1],x->stages[special?2:0]),def=staged(y->stats[special?4:2],y->stages[special?3:1]);
     if(!def)def=1;
     uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
@@ -3678,7 +3697,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
          if(eff==E_STOCKPILE){
              if(ai[0x13]==1&&have<3)sc=ai_add(sc,ai_code(p,0x1D4u+have));
              if(ai[0x15]==1&&have>=3)can=0x3D;}
-         if(eff==E_SPIT_UP&&ai[0x15]==1&&(!have||(ai[0xB]==1&&y&&ai_effect_code(p,type,y)==0x43)))can=0x3D;
+         if(eff==E_SPIT_UP&&ai[0x15]==1&&(!have||(y&&ai_type_against(p,ai,type,y,(int16_t)be16(mv+22))==0x43)))can=0x3D;
          if(eff==E_SWALLOW){
              if(ai[0x13]==1&&x->hp<=x->max_hp/2u)sc=ai_add(sc,ai_code(p,0x147));
              if(ai[0x15]==1&&(!have||x->hp>=x->max_hp))can=0x3D;}}
@@ -3746,7 +3765,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if((eff==E_DESTINY_BOND||eff==E_MEMENTO||eff==E_GRUDGE)&&ai[0x13]==1){unsigned full=x->max_hp;
             sc=ai_add(sc,x->hp<=full/10u?ai_code(p,0x19B):x->hp<=full*3u/10u?ai_code(p,0x19A):x->hp<=full/2u?ai_code(p,0x199):0);}
         sc=ai_add(sc,ai_code(p,can));
-        if(type!=9&&damaging&&y&&ai[0xB]==1){unsigned code=ai_effect_code(p,type,y);
+        if(type!=9&&damaging&&y){unsigned code=ai_type_against(p,ai,type,y,(int16_t)be16(mv+22));
             if(code==0x42)sc=ai_add(sc,ai_code(p,0x3F));
             if(code==0x43)sc=ai_add(sc,ai_code(p,0x40));}
         if(type!=9)for(unsigned j=0;j<2;++j){unsigned t=ai[0x20+2*j];
@@ -3832,15 +3851,22 @@ static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *
  * slot is never left empty while the trainer has Pokemon. */
 static unsigned type_code(const C3BattlePack *p,unsigned attack,unsigned defend)
 {return attack<18&&defend<18?be16(p->bytes+p->types_at+attack*TYPE_ROW+8+defend*2):0x3f;}
-/* fn_80238B0C: a move type against a Pokemon, as the AI sees it. */
+/* fn_80238B0C, fn_8023793C: a move type against a Pokemon, as the AI sees it:
+ * 0x43 no effect, 0x42 resisted, 0x41 super effective, 0x3F otherwise, for
+ * the typeless 9 and for types it does not know. */
 static unsigned ai_type_against(const C3BattlePack *p,const uint8_t *ai,unsigned type,const C3GeneralMon *d,int power)
 {
-    unsigned weak=0,resist=0,n=0,result=0x3f;
+    unsigned weak=0,resist=0,n=0,result=0x3f;int none=0;
+    const int ghost=ai[5]==1&&ai[0xB]==1&&d->identified&&type<=1&&(d->types[0]==7||d->types[1]==7);
     if(type==9)return 0x3f;
     if(ai[0xC]==1&&d->ability==0x1A&&type==4)return 0x43;
     for(unsigned i=0;ai[0xB]==1&&i<2;++i){unsigned t=d->types[i];if(t==9)continue;++n;
-        unsigned c=type_code(p,type,t);if(c==0x43)return 0x43;weak+=c==0x41;resist+=c==0x42;}
-    if(n&&weak!=resist)result=weak>resist?0x41:0x42;
+        unsigned c=type_code(p,type,t);if(c==0x43&&!ghost)none=1;weak+=c==0x41;resist+=c==0x42;}
+    if(!n)return 0x3f;
+    if(none)return 0x43;
+    if(weak!=resist)result=weak>resist?0x41:0x42;
+    /* Foresight seen (+5): Normal and Fighting are plain against its Ghost. */
+    if(ghost)result=0x3f;
     if(ai[0xC]==1&&d->ability==0x19&&result!=0x41&&power>0)return 0x43;
     return result;
 }
@@ -4254,6 +4280,7 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(!say(b,C3_GB_EVENT_MOVE,q,pos,MOVE_PURSUIT,"%s used %s!",who(b,q),name))return 0;
         spend_pp(x,cmd[q].slot);spend_more(x,cmd[q].slot,y->ability==AB_PRESSURE,0);
         uint32_t v=0;int critical=0,ok;unsigned num=1,den=1;
+        if(wonder_guards(b,p,y,MOVE_PURSUIT,mv)){if(!wonder_line(b,q,pos))return 0;continue;}
         b->pursuing=1;ok=damage(b,p,q,pos,MOVE_PURSUIT,mv,(unsigned)(int16_t)be16(mv+22),0,&v,&critical,&num,&den);b->pursuing=0;
         if(!ok)return 0;
         if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It doesn't affect %s...",who(b,pos)))return 0;continue;}
