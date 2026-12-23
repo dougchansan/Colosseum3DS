@@ -329,7 +329,8 @@ static int say(C3GeneralBattle *b,C3GeneralEventKind kind,unsigned actor,unsigne
 static void plays(C3GeneralBattle *b,uint32_t i,unsigned a,unsigned d,uint16_t id)
 {
     if(i>=b->event_count||b->events[i].play_by)return;
-    b->events[i].play_by=(uint8_t)(a+1u);b->events[i].play_at=(uint8_t)d;b->events[i].play_move=id;
+    b->events[i].play_by=(uint8_t)(a+1u);b->events[i].play_at=(uint8_t)(d<4?d:a);   /* aimed at nobody: at its user */
+    b->events[i].play_move=id;
 }
 static void plays_not(C3GeneralBattle *b,uint32_t i)
 {if(i<b->event_count){C3GeneralEvent *e=&b->events[i];e->play_by=e->play_at=e->play_charge=0;e->play_move=0;}}
@@ -991,7 +992,8 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
         m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;m->landed_move=0;m->landed_type=0;m->landed_by=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
-        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
+        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;
+        m->recharge=0;m->flinch=0;   /* what it meets next time out is new (80206A04) */
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
         for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
         m->mimicked=0;
@@ -1887,7 +1889,8 @@ static void switch_out(C3GeneralBattle *b,unsigned pos)
  * fn_8021EF24), at every entrance but the battle's start: its side's Spikes
  * take max HP / 8, 6 or 4 for 1, 2 or 3 layers, not from a Flying type or
  * Levitate (0x75C5). One they fell goes no further: no Shadow scene, no
- * entrance ability, no Amulet Coin. */
+ * entrance ability, no Amulet Coin. Truant starts on its off turn (0xF9),
+ * which the end of this turn turns over. */
 static int enter_field(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);unsigned layers=b->spikes[pos/2&1u];
@@ -1896,6 +1899,7 @@ static int enter_field(C3GeneralBattle *b,unsigned pos)
            !say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by SPIKES!",who(b,pos)))return 0;
         if(!m->hp)return faint_message(b,pos);
     }
+    if(m)m->loafing=m->ability==AB_TRUANT;
     dark_check_appear(b,pos);if(!on_entry(b,pos))return 0;
     amulet_coin(b,pos);return 1;
 }
@@ -2026,7 +2030,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* A move stopped before it starts leaves no last move (#120). */
     const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
     x->last_move=0xFFFFu;
-    if(x->recharge){x->recharge=0;landing_guess(b,land,0,followed(b,a,c.target));return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
+    /* A recharge (joutai 0x12) is told below sleep, ice and Truant, and is
+     * over with this turn whatever stopped it (fn_80213558 counts it off). */
+    const int tired=x->recharge!=0;x->recharge=0;
     /* The attack turn of a two-turn move (#102) runs the stored move at its
      * stored target, with no PP and no Hyper Mode check. The hidden state
      * ends as the Pokemon acts: sleep, a flinch, confusion or paralysis
@@ -2049,7 +2055,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * draw) while two or more others are out, else the first one up. Follow
      * Me is asked at once, a charge turn too, and a lock keeps what it says.
      * Range 3 draws as it strikes. */
-    if(x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move){
+    if(!tired&&x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move){
         if(!charged)c.slot=(uint8_t)(x->encore_slot&3u);
         const uint8_t *em=move_row(p,x->encore_move);unsigned foes[2],nf=0,foe=(1u-a/2u)*2u;
         for(unsigned i=0;i<2;++i)if(alive(b,foe+i))foes[nf++]=foe+i;
@@ -2057,7 +2063,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c.target=(uint8_t)foes[0];
             if(em[3]==0&&!own&&nf+(unsigned)alive(b,a^1u)>=2){if(!roll(b,nf,&r))return 0;c.target=followed(b,a,foes[r]);}}
     }
-    {const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],drawn_in(b,x,first,charged)?followed(b,a,c.target):c.target);}
+    if(tired)landing_guess(b,land,0,followed(b,a,c.target));
+    else{const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],drawn_in(b,x,first,charged)?followed(b,a,c.target):c.target);}
     /* Canceller case 1: during an uproar a sleeper wakes at once (0x759F)
      * and goes on to its move. */
     if(x->status==C3_GB_SLEEP&&kept_awake(b,x)){x->status=0;x->status_turns=0;
@@ -2067,7 +2074,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned step=x->ability==AB_EARLY_BIRD?2u:1u;
         x->status_turns=(uint8_t)(x->status_turns>step?x->status_turns-step:0);
         /* Snore and Sleep Talk go on in their user's sleep, and tell of it later. */
-        if(x->status_turns){uint16_t sid=called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;if(sid!=MOVE_SNORE&&sid!=MOVE_SLEEP_TALK)
+        if(x->status_turns){uint16_t sid=called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;if(tired||(sid!=MOVE_SNORE&&sid!=MOVE_SLEEP_TALK))
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a));}
         else
         {x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",who(b,a)))return 0;}
@@ -2078,8 +2085,12 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * nothing below stops it (canceller case 13). */
         const uint8_t *fm=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);
         if(!r){x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s was defrosted!",who(b,a)))return 0;}
-        else if(!fm||be16(fm+26)!=E_FLAME_WHEEL)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is frozen solid!",who(b,a));
+        else if(tired||!fm||be16(fm+26)!=E_FLAME_WHEEL)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is frozen solid!",who(b,a));
     }
+    /* Case 3, Truant (0x7666): nothing below is asked or drawn, and a due
+     * recharge goes with it. Case 4, the recharge. */
+    if(x->ability==AB_TRUANT&&x->loafing){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is\nloafing around!",who(b,a));}
+    if(tired){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
     if(x->flinch){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flinched!",who(b,a));}
     /* The attack canceller's Disable and Taunt cases (#120): the move is
      * not used and no PP is spent (0x75FD, 0x75FF). */
@@ -4198,8 +4209,9 @@ static int pursuer(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned
     /* Recharging, its command is zeroed (slot 0, target 0): no Pursuit. The
      * menu refuses any move but an Encore's. */
     if(x->recharge)return 0;
-    /* fn_802175A8 also skips a Truant Pokemon's loafing turn: Truant is not
-     * ported yet. */
+    /* fn_802175A8 asks Truant's off turn too, but not whether the ability
+     * is still there. */
+    if(x->loafing)return 0;
     return x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE;
 }
 static int pursued(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned pos)
@@ -4280,6 +4292,9 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
             b->party[s][n].fresh=1;
             announce_send(b,s,a,&b->party[s][n]);sent_out(b,p,s,(unsigned)n);mark_faced(b);
             if(!enter_field(b,s*2+a))return 0;
+            /* The original fills a place that fell during the turn at once,
+             * before the turn's end turns Truant over: it acts next. */
+            if(b->fell_early>>(s*2+a)&1u)b->party[s][n].loafing=0;
             if(b->party[s][n].hp)break;
             award_fainted(p,b);check_outcome(b);
             if(b->outcome!=C3_GB_RUNNING){b->replace_pending=0;return 1;}
@@ -4444,6 +4459,8 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             unsigned before=b->event_count;++m->stages[4];
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's Speed Boost raised its SPEED!",who(b,pos)))return 0;
             if(b->event_count>before){b->events[before].stat=4;b->events[before].stat_delta=1;}}
+        /* Truant (fn_8022DCB8 case 0x36), asleep or not, with no line. */
+        if(m->ability==AB_TRUANT)m->loafing=!m->loafing;
         /* Leech Seed (80211A00 ~7189, after the abilities and items, before
          * poison): max HP/8 (at least 1) to whoever stands at the planter's
          * position, if it is out; Liquid Ooze (0x40) hurts it instead. */
@@ -4672,6 +4689,8 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
         acted[pos]=1;
         check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
     }
+    b->fell_early=0;
+    for(unsigned q=0;q<4;++q)if(!alive(b,q))b->fell_early|=(uint8_t)(1u<<q);
     if(b->outcome==C3_GB_RUNNING){if(!end_of_turn(b,p,(unsigned)(r->came_in|b->dragged)))return 0;check_outcome(b);}
     /* The hero's forced choice comes first: the turn stops here (after the
      * experience) and c3_general_battle_replace finishes the replacements.
@@ -4743,9 +4762,10 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
     if(!order_actors(b,p,cmd,1,run.order))goto failed;
     /* fn_80211A78, before the first action, a switch or an item too: in the
-     * order they will act, everyone awake whose command is Focus Punch. */
+     * order they will act, everyone awake whose command is Focus Punch and
+     * whose Truant (0xF9 alone) is not on its off turn. */
     for(unsigned k=0;k<4;++k){unsigned pos=run.order[k];const C3GeneralMon *m=pos<4?at(b,pos):NULL;
-        if(!m||!m->hp||cmd[pos].kind||cmd[pos].slot>=4||m->recharge||m->status==C3_GB_SLEEP||m->moves[cmd[pos].slot]!=MOVE_FOCUS_PUNCH)continue;
+        if(!m||!m->hp||cmd[pos].kind||cmd[pos].slot>=4||m->recharge||m->loafing||m->status==C3_GB_SLEEP||m->moves[cmd[pos].slot]!=MOVE_FOCUS_PUNCH)continue;
         if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is tightening its\nfocus!",who(b,pos)))goto failed;}
     /* fn_8022FE20: a Rage ends before anyone acts unless Rage (99) is the
      * move chosen again. */
@@ -4809,7 +4829,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);n=60;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;n=61;MIX(n);
     }
 #undef MIX
     return h;

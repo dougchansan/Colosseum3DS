@@ -7240,6 +7240,133 @@ static void check_kept_in(C3GeneralBattle *b)
     }
 }
 
+/* Truant (status 0xF9, canceller case 3) and the recharge below it (case 4). */
+static void tr_go(C3GeneralBattle *b)
+{
+    const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error)); check_log(b, &pack);
+}
+static void tr_set(C3GeneralBattle *b, uint32_t seed, uint16_t move)
+{
+    static const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 3); p_reserves(b); foes_use(b, 150);
+    for (unsigned s = 0; s < 2; ++s) for (unsigned i = 0; i < b->party_count[s]; ++i) { b->party[s][i].ability = 0; b->party[s][i].hidden = 0; if (!s) { b->party[s][i].moves[0] = move; b->party[s][i].moves[1] = 150; } }
+}
+static unsigned tr_loafs(const C3GeneralBattle *b, int pos) { return count_text(b, " is\nloafing around!", pos); }
+static unsigned tr_used(const C3GeneralBattle *b, unsigned pos) { return event_at(b, C3_GB_EVENT_MOVE, pos, 0) >= 0; }
+static void check_truant(C3GeneralBattle *b)
+{
+    enum { TRUANT = 0x36 };
+    static C3GeneralBattle m; uint8_t *rows = pack.bytes + 128;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(33, 0, 10, 0, 0, 0); typed_row(63, 80, 10, 0, 0, 0); typed_row(214, 97, 0, 0, 5, 0); typed_row(173, 92, 10, 0, 0, 0); typed_row(172, 125, 10, 0, 0, 0);
+    typed_row(37, 27, 10, 0, 3, 0); typed_row(19, 155, 10, 0, 0, 0); typed_row(226, 127, 0, 0, 5, 0); typed_row(18, 28, 0, 0, 0, 0); typed_row(264, 170, 10, 0, 0, 0); rows[18 * 56] = 0;
+    for (unsigned pos = 0; pos < 4; ++pos) {   /* From the battle's start: acts, loafs, acts, loafs. */
+        tr_set(b, 9600 + pos, 33); CHECK(!ab_mon(b, pos)->loafing); ab_mon(b, pos)->ability = TRUANT;
+        for (unsigned t = 0; t < 6; ++t) {
+            unsigned pp = 0, was = 0; for (unsigned k = 0; k < 4; ++k) was += ab_mon(b, pos)->pp[k];
+            tr_go(b); for (unsigned k = 0; k < 4; ++k) pp += ab_mon(b, pos)->pp[k];
+            if (tr_loafs(b, (int)pos) != t % 2 || was - pp != !(t % 2)) { fprintf(stderr, "case tr pos %u t %u loafs %u used %u pp %u-%u flag %u\n", pos, t, tr_loafs(b, (int)pos), tr_used(b, pos), was, pp, ab_mon(b, pos)->loafing); }
+            CHECK(tr_loafs(b, (int)pos) == t % 2 && tr_loafs(b, -1) == t % 2 && tr_used(b, pos) == !(t % 2) && was - pp == !(t % 2) && ab_mon(b, pos)->loafing == !(t % 2));
+            for (unsigned q = 0; q < 4; ++q) CHECK(q == pos || tr_used(b, q));
+            CHECK((ab_mon(b, pos)->last_move == 0xFFFFu) == t % 2);
+        }
+    }
+    {   /* Loafing asks and draws nothing below it, and ends every lock. */
+        uint64_t draws = 0;
+        for (unsigned way = 0; way < 7; ++way) {
+            tr_set(b, 9610, way == 4 ? 37 : way == 5 ? 19 : 33); C3GeneralMon *x = lead(b); x->ability = TRUANT;
+            if (way == 4 || way == 5) { x->ability = 0; tr_go(b); CHECK(way == 4 ? x->rampage : x->charge && x->vanish); x->ability = TRUANT; }
+            x->loafing = 1; if (way == 1) x->confusion = 3; if (way == 2) { x->status = C3_GB_PARALYSIS; x->love = 3; } if (way == 3) { x->flinch = 1; x->taunt = 2; } if (way == 6) { x->bide = 1; x->fury = 3; }
+            const uint64_t from = b->rng.draws; tr_go(b);
+            CHECK(tr_loafs(b, 0) == 1 && !tr_used(b, 0) && !x->loafing && !x->rampage && !x->rampage_turns && !x->charge && !x->vanish && !x->bide && !x->fury);
+            if (!way) draws = b->rng.draws - from; else if (way < 4) CHECK(b->rng.draws - from == draws);
+            if (way == 1) CHECK(x->confusion == 3 && !count_text(b, "confused", -1));
+            if (way == 2) CHECK(!count_text(b, "in love", -1) && !count_text(b, "paralyzed", -1));
+            if (way == 3) CHECK(!count_text(b, "flinched", -1));
+            tr_go(b); CHECK(!tr_loafs(b, 0));
+        }
+    }
+    {   /* Asleep it sleeps, and the off turn comes and goes; waking, it loafs. */
+        tr_set(b, 9620, 33); C3GeneralMon *x = lead(b); x->ability = TRUANT; x->status = C3_GB_SLEEP; x->status_turns = 4;
+        for (unsigned t = 0; t < 3; ++t) { CHECK(x->loafing == t % 2); tr_go(b); CHECK(count_text(b, "fast asleep", 0) == 1 && !tr_loafs(b, 0)); }
+        CHECK(x->loafing); tr_go(b); CHECK(count_text(b, "woke up!", 0) == 1 && tr_loafs(b, 0) == 1 && !tr_used(b, 0));
+        unsigned out[2] = {0};
+        for (uint32_t k = 0; k < 40; ++k) { tr_set(b, spread(k), 33); x = lead(b); x->ability = TRUANT; x->loafing = 1; x->status = C3_GB_FREEZE; tr_go(b);
+            const int free = !x->status; CHECK(count_text(b, "frozen solid", 0) == !free && tr_loafs(b, 0) == (unsigned)free && !tr_used(b, 0)); ++out[free]; }
+        CHECK(out[0] && out[1]);
+    }
+    /* A recharge goes with the off turn: beam, loaf, beam. */
+    tr_set(b, 9630, 63); lead(b)->ability = TRUANT;
+    for (unsigned t = 0; t < 4; ++t) { tr_go(b); CHECK(!count_text(b, "recharge", -1) && tr_loafs(b, 0) == t % 2 && tr_used(b, 0) == !(t % 2) && lead(b)->recharge == !(t % 2)); }
+    tr_set(b, 9631, 63);
+    for (unsigned t = 0; t < 4; ++t) { tr_go(b); CHECK(count_text(b, "must recharge!", 0) == t % 2 && tr_used(b, 0) == !(t % 2)); }
+    /* It is told below sleep and ice, whatever sits in the first slot, and is
+     * over all the same; above a flinch and the rest. */
+    static const uint16_t first[3] = {33, 214, 173};
+    for (unsigned i = 0; i < 3; ++i) for (unsigned wakes = 0; wakes < 2; ++wakes) {
+        tr_set(b, 9640 + i, first[i]); C3GeneralMon *x = lead(b); x->recharge = 1; x->status = C3_GB_SLEEP; x->status_turns = wakes ? 1 : 3; tr_go(b);
+        CHECK(count_text(b, "fast asleep", 0) == !wakes && count_text(b, "woke up!", 0) == wakes && count_text(b, "must recharge!", 0) == wakes && !tr_used(b, 0) && !x->recharge);
+    }
+    for (unsigned i = 0; i < 2; ++i) { unsigned out[2] = {0};
+        for (uint32_t k = 0; k < 40; ++k) { tr_set(b, spread(k), i ? 172 : 33); C3GeneralMon *x = lead(b); x->recharge = 1; x->status = C3_GB_FREEZE; tr_go(b); const int free = !x->status;
+            CHECK(count_text(b, "frozen solid", 0) == !free && count_text(b, "must recharge!", 0) == (unsigned)free && !tr_used(b, 0) && !x->recharge); ++out[free]; }
+        CHECK(out[0] && out[1]); }
+    tr_set(b, 9650, 33); lead(b)->recharge = 1; lead(b)->flinch = 1; lead(b)->confusion = 3; lead(b)->fury = 3; tr_go(b); CHECK(!lead(b)->fury && count_text(b, "must recharge!", 0) == 1 && !count_text(b, "flinched", -1) && lead(b)->confusion == 3);
+    {   /* An Encore gives it no target to draw, and its empty command points
+         * at nobody whatever move is first. */
+        uint64_t draws[2]; for (unsigned i = 0; i < 2; ++i) { tr_set(b, 9651, 33); lead(b)->recharge = 1; if (i) { lead(b)->encore_turns = 3; lead(b)->encore_slot = 0; lead(b)->encore_move = 33; } const uint64_t from = b->rng.draws; tr_go(b); draws[i] = b->rng.draws - from; CHECK(count_text(b, "must recharge!", 0) == 1); }
+        CHECK(draws[0] == draws[1]);
+        typed_row(34, 0, 10, 0, 4, 0); for (unsigned i = 0; i < 2; ++i) { tr_set(b, 9652, i ? 33 : 34); lead(b)->stats[5] = 0; lead(b)->recharge = 1; const uint8_t kind = rows[33 * 56 + 3]; if (i) rows[33 * 56 + 3] = 5; tr_go(b); rows[33 * 56 + 3] = kind; CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move); }
+    }
+    /* Sent out in the turn, chosen, dragged or passed to: acts in the next. */
+    for (unsigned way = 0; way < 3; ++way) {
+        tr_set(b, 9660, way == 2 ? 226 : 33); hero_at(b, 2)->ability = TRUANT; partner(b)->hp = way == 1 ? 0 : 999; C3GeneralMon *gone = lead(b); if (!way) { gone->ability = TRUANT; gone->loafing = 1; }
+        const C3GeneralCommand c[2] = {{way == 0, way == 0 ? 2 : 0, 2}, {0, 1, 0}};
+        if (way == 1) { foes_use(b, 18); other_foe(b)->hp = 0; }
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b) == &b->party[0][2] && !lead(b)->loafing && !gone->loafing && !tr_loafs(b, -1));
+        foes_use(b, 150); lead(b)->moves[0] = 33; tr_go(b); CHECK(tr_used(b, 0) && !tr_loafs(b, 0) && lead(b)->loafing);
+        tr_go(b); CHECK(!tr_used(b, 0) && tr_loafs(b, 0) == 1);
+    }
+    /* In a fainted one's place: felled in the turn, acts in the next; felled
+     * by the turn's end, loafs first. Either side; asked for or not. */
+    for (unsigned side = 0; side < 2; ++side) for (unsigned late = 0; late < 2; ++late) for (unsigned ask = 0; ask < 2; ++ask) {
+        tr_set(b, 9670, 33); b->choose_replace = (uint8_t)ask; b->fell_early = 15; C3GeneralMon *x = side ? mark(b) : lead(b);
+        for (unsigned i = 0; i < b->party_count[side]; ++i) if (&b->party[side][i] != x) b->party[side][i].ability = TRUANT;
+        (side ? other_foe(b) : partner(b))->ability = 0; x->hp = 1; if (late) { x->status = C3_GB_BURN; if (side) lead(b)->moves[0] = 150; } else if (!side) foes_use(b, 33), partner(b)->hp = 0;
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        if (ask && !side) { const uint8_t pick[2] = {2, 2}; CHECK(b->replace_pending == 1 && c3_general_battle_replace(b, &pack, pick, error)); }
+        C3GeneralMon *n = side ? mark(b) : lead(b); CHECK(n != x && n->hp && n->ability == TRUANT);
+        if (n->loafing != late) fprintf(stderr, "case truant side %u late %u ask %u\n", side, late, ask);
+        CHECK(n->loafing == late); foes_use(b, 150); lead(b)->moves[0] = 33; tr_go(b); CHECK(tr_loafs(b, (int)side * 2) == late && tr_used(b, side * 2) == !late);
+    }
+    {   /* The ability gone, the flag stands still and nobody loafs; but the
+         * focus line and Pursuit at a switcher ask the flag alone. */
+        tr_set(b, 9680, 264); lead(b)->loafing = 1; tr_go(b); CHECK(tr_used(b, 0) && !tr_loafs(b, -1) && lead(b)->loafing == 1 && !count_text(b, "tightening", -1));
+        lead(b)->loafing = 0; tr_go(b); CHECK(count_text(b, "tightening", 0) == 1 && !lead(b)->loafing);
+        lead(b)->ability = TRUANT; lead(b)->loafing = 1; tr_go(b); CHECK(!count_text(b, "tightening", -1) && tr_loafs(b, 0) == 1);
+        for (unsigned way = 0; way < 3; ++way) {
+            typed_row(228, 128, 40, 17, 0, 100); chase_setup(b, 9690); if (way) mark(b)->loafing = 1; if (way == 2) mark(b)->ability = TRUANT;
+            const unsigned was = b->party[0][b->active[0][0]].hp; const C3GeneralMon *gone = lead(b); chase_turn(b, go2, stay, chase0, rest_foe);
+            CHECK((gone->hp < was) == !way && tr_loafs(b, 2) == (way == 2) && (lead(b)->hp < 999) == (way == 1));
+        }
+    }
+    {   /* Dragged out before its recharge, it comes back fresh. */
+        tr_set(b, 9700, 63); partner(b)->hp = 0; other_foe(b)->hp = 0; C3GeneralMon *x = lead(b); foes_use(b, 18); tr_go(b);
+        CHECK(tr_used(b, 0) && lead(b) != x && !lead(b)->loafing && !x->recharge && !x->loafing);
+        tr_set(b, 9702, 63); partner(b)->hp = 0; other_foe(b)->hp = 0; x = lead(b); foes_use(b, 18); x->stats[5] = 0; x->flinch = 1; tr_go(b); CHECK(lead(b) != x && !x->flinch);
+        /* METRONOME with both foes just felled calls a move on oneself, aimed
+         * at nobody: it plays at its user. */
+        static uint8_t keep[400]; for (unsigned k = 0; k < pack.moves; ++k) { keep[k] = rows[k * 56 + 12]; rows[k * 56 + 12] = k == 35; }
+        typed_row(35, 51, 0, 0, 5, 0); rows[35 * 56 + 12] = 1; typed_row(118, 83, 0, 0, 1, 0); typed_row(34, 0, 200, 0, 0, 0);
+        tr_set(b, 9703, 118); other_foe(b)->hp = 0; mark(b)->hp = 1; partner(b)->moves[1] = 34; partner(b)->stats[5] = 200;
+        const C3GeneralCommand both[2] = {{0, 0, 2}, {0, 1, 2}}; CHECK(c3_general_battle_turn(b, &pack, both, error));
+        const int first_at = event_at(b, C3_GB_EVENT_MOVE, 0, 0), at = first_at < 0 ? -1 : event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)first_at + 1); CHECK(at >= 0 && b->events[at].move == 35 && b->events[at].target == 255 && b->events[at].play_by == 1 && b->events[at].play_at == 0);
+        for (unsigned k = 0; k < pack.moves; ++k) rows[k * 56 + 12] = keep[k];
+        tr_set(b, 9701, 33); const uint32_t h = c3_general_battle_hash(b); lead(b)->loafing = 1; CHECK(c3_general_battle_hash(b) != h);
+        c3_general_battle_mirror(b, &m); CHECK(m.party[1][m.active[1][0]].loafing == 1);
+    }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7415,6 +7542,7 @@ int main(void)
     check_played(&b);
     check_parts(&b);
     check_kept_in(&b);
+    check_truant(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

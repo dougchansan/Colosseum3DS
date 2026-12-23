@@ -173,6 +173,10 @@ typedef struct C3GeneralMon {
      * 0x3D of the fight record) switched its item off for the whole battle,
      * on the bench too; held_item stays, and the Pokemon has it afterwards. */
     uint8_t cursed, knocked_off;
+    /* loafing: Truant's off turn (status 0xF9). Set as a Pokemon with Truant
+     * is sent out, not at the battle's start, and turned over at each turn's
+     * end while its ability is Truant. */
+    uint8_t loafing;
     /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
      * stands in `ability`; it comes back when the Pokemon leaves.
@@ -415,6 +419,10 @@ typedef struct C3GeneralBattle {
      * a side-0 CPU trainer always). replace_pending: the hero positions (bit
      * 0/1) waiting for that choice; no other command is taken meanwhile. */
     uint8_t choose_replace, replace_pending;
+    /* Scratch for the replacements: a bit per position that was empty before
+     * the turn's end began, for Truant. Every turn sets it first; link
+     * battles replace within the turn, so it is not in the hash. */
+    uint8_t fell_early;
     /* Baton Pass (#120) by the hero while choose_replace is set: the turn
      * stops at the move with its position in replace_pending, passing set
      * and the rest of the turn in run; c3_general_battle_replace makes the
