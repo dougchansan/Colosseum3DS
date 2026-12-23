@@ -6255,6 +6255,115 @@ static void check_beat_up(C3GeneralBattle *b)
     memcpy(chart, was, sizeof was); memcpy(stat + 284 + 0x88, old, 2); memcpy(stat + 2 * 284 + 0x86, old + 2, 2);
 }
 
+/* Metronome and Sleep Talk. The rows' lists: byte 12 and byte 15. */
+static void ms_lists(unsigned byte, const uint16_t *ids, unsigned n)
+{
+    for (unsigned i = 0; i < pack.moves; ++i) pack.bytes[128 + i * 56 + byte] = 0;
+    for (unsigned i = 0; i < n; ++i) pack.bytes[128 + ids[i] * 56 + byte] = 1;
+}
+/* Assist's pool, for its draws: 1, 4 and 354 with the partner. */
+static void ms_mate(C3GeneralBattle *b) { memset(partner(b)->moves, 0, sizeof partner(b)->moves); partner(b)->moves[0] = 1; partner(b)->moves[1] = 150; partner(b)->moves[2] = 4; partner(b)->moves[3] = 354; }
+static void ms_mate2(C3GeneralBattle *b) { ms_mate(b); partner(b)->moves[3] = 0; }
+/* The lead sleeps on `ms_turns` more turns; its other slots hold ms_slot. */
+static uint16_t ms_slot[3]; static uint8_t ms_pp[3], ms_turns; static Prep ms_more;
+static void ms_asleep(C3GeneralBattle *b)
+{
+    C3GeneralMon *m = lead(b); ms_mate2(b); m->status = C3_GB_SLEEP; m->status_turns = ms_turns;
+    for (unsigned i = 0; i < 3; ++i) { m->moves[i + 1] = ms_slot[i]; m->pp[i + 1] = ms_pp[i]; }
+    if (ms_more) ms_more(b);
+}
+static void ms_set(uint16_t a, uint16_t c, uint16_t d, uint8_t turns, Prep more)
+{ ms_slot[0] = a; ms_slot[1] = c; ms_slot[2] = d; ms_pp[0] = ms_pp[1] = ms_pp[2] = 30; ms_turns = turns; ms_more = more; }
+static void ms_awake(C3GeneralBattle *b) { lead(b)->status = lead(b)->status_turns = 0; }
+static void ms_early(C3GeneralBattle *b) { lead(b)->ability = 0x30; }
+static void ms_disabled(C3GeneralBattle *b) { lead(b)->disabled_move = 1; lead(b)->disable_turns = 3; }
+static void ms_torment(C3GeneralBattle *b) { lead(b)->tormented = 1; lead(b)->last_move = 1; }
+static void ms_sealed(C3GeneralBattle *b) { mark(b)->imprison = 1; mark(b)->moves[0] = 353; mark(b)->moves[1] = 1; mark(b)->moves[2] = mark(b)->moves[3] = 0; }   /* 150 stays the partner's to use */
+static void ms_grudge(C3GeneralBattle *b) { mark(b)->hp = 1; mark(b)->grudge = 1; }
+static void ms_bell(C3GeneralBattle *b) { partner(b)->moves[1] = 215; }
+static void ms_last(C3GeneralBattle *b) { ms_mate(b); lead(b)->pp[0] = 1; }
+static void ms_spore(C3GeneralBattle *b) { ms_mate(b); mark(b)->ability = 0x1B; }
+static void ms_seen(C3GeneralBattle *b) { p_alone(b); lead(b)->locked_by = 3; lead(b)->locked_turns = 2; }   /* the foe cannot miss it */
+static void check_metronome_sleep_talk(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; uint8_t *rows = pack.bytes + 128, keep[2][360]; CHECK(pack.moves <= 360);
+    CHECK(c3_general_effect_modelled(83) && c3_general_effect_modelled(97));
+    typed_row(118, 83, 0, 0, 1, 0); typed_row(214, 97, 0, 0, 1, 0); typed_row(274, 180, 0, 0, 1, 0); typed_row(150, 85, 0, 0, 5, 0); typed_row(353, 85, 0, 0, 5, 0); typed_row(264, 170, 50, 0, 0, 0); typed_row(19, 155, 40, 2, 0, 0);
+    assist_row(1, 0, 40, 0, 0); assist_row(4, 0, 40, 0, 4); assist_row(354, 85, 0, 0, 5); typed_row(3, 29, 10, 0, 0, 0); typed_row(253, 117, 30, 0, 0, 0); typed_row(215, 102, 0, 0, 5, 0);
+    for (unsigned i = 0; i < pack.moves; ++i) { keep[0][i] = rows[i * 56 + 12]; keep[1][i] = rows[i * 56 + 15]; }
+    own_turn(b, 8300, 150, 150, ms_mate, idle); const uint64_t rest = b->rng.draws;
+    {   /* By id, one draw, then the target's; Focus Punch, "????" and Shadow Rush never, whatever the row says. */
+        static const uint16_t list[] = {1, 4, 264, 354, 355, 356}; unsigned seen = 0; ms_lists(12, list, 6);
+        for (uint32_t k = 0; k < 60; ++k) {
+            own_turn(&a, spread(k), 274, 150, ms_mate, idle); own_turn(b, spread(k), 118, 150, ms_mate, idle);
+            const int u = event_at(b, C3_GB_EVENT_MOVE, 0, 0), w = event_at(&a, C3_GB_EVENT_MOVE, 0, 0);
+            CHECK(u == 0 && w == 0 && b->events[0].move == 118 && b->events[1].kind == C3_GB_EVENT_MOVE && b->events[1].actor == 0 && b->events[1].move == a.events[1].move);
+            CHECK(b->rng.draws == a.rng.draws && hp_lost(b, 2) == hp_lost(&a, 2));
+            const unsigned id = b->events[1].move; seen |= id == 1 ? 1u : id == 4 ? 2u : id == 354 ? 4u : 8u;
+            CHECK(lead(b)->pp[0] == 29 && lead(b)->pp[1] == 30 && lead(b)->last_move == 118 && !mark(b)->mirror_move && !lead(b)->called_move);
+        }
+        CHECK(seen == 7);
+    }
+    {   /* Its last PP is enough. */
+        static const uint16_t one[] = {1}; ms_lists(12, one, 1); own_turn(b, 8306, 118, 150, ms_last, idle); CHECK(!lead(b)->pp[0] && hp_lost(b, 2) > 0 && count_text(b, "no PP", -1) == 0);
+    }
+    ms_lists(12, NULL, 0); own_turn(b, 8300, 118, 150, ms_mate, idle); CHECK(count_text(b, "But it failed!", 0) == 1 && b->rng.draws == rest && lead(b)->pp[0] == 29);
+    {   /* It may call a caller, and a two-turn move: one PP for both turns. */
+        static const uint16_t assist[] = {274}, fly[] = {19}; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        ms_lists(12, assist, 1); own_turn(b, 8301, 118, 150, ms_mate2, idle); CHECK(uses_of(b, 0, 118) == 1 && uses_of(b, 0, 274) == 1 && uses_of(b, 0, 1) + uses_of(b, 0, 4) == 1);
+        ms_lists(12, fly, 1); own_turn(b, 8302, 118, 150, ms_mate2, idle); CHECK(count_text(b, "flew up high!", 0) == 1 && lead(b)->charge == 1 && lead(b)->called_move == 19 && hp_lost(b, 2) == 0);
+        ms_lists(12, assist, 1); CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(uses_of(b, 0, 19) == 1 && uses_of(b, 0, 118) == 0 && hp_lost(b, 2) > 0 && lead(b)->pp[0] == 29 && !lead(b)->charge);
+    }
+    {   /* Sleep Talk: the three lines, one PP, and Assist's draws. */
+        static const uint16_t list[] = {1, 3, 4, 253, 354, 356}; ms_lists(15, list, 6); unsigned seen = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            ms_set(1, 150, 4, 5, NULL); own_turn(&a, spread(k), 274, 150, ms_mate2, idle); own_turn(b, spread(k), 214, 150, ms_asleep, idle);
+            CHECK(!strcmp(b->events[0].text, "HERO is fast asleep.") && b->events[1].kind == C3_GB_EVENT_MOVE && b->events[1].move == 214 && b->events[2].kind == C3_GB_EVENT_MOVE && b->events[2].actor == 0 && b->events[2].move == a.events[1].move);
+            CHECK(b->rng.draws == a.rng.draws && hp_lost(b, 2) > 0 && hp_lost(b, 2) == hp_lost(&a, 2) && lead(b)->status == C3_GB_SLEEP && lead(b)->status_turns == 4);
+            CHECK(lead(b)->pp[0] == 29 && lead(b)->pp[1] == 30 && lead(b)->pp[2] == 30 && lead(b)->pp[3] == 30 && lead(b)->last_move == 214);
+            seen |= b->events[2].move == 1 ? 1u : 2u;
+        }
+        CHECK(seen == 3);
+        /* Awake, waking now (Early Bird counts two): nothing is drawn. */
+        static const struct { Prep more; uint8_t turns, woke, slept; uint16_t slot; } fails[] = {{ms_awake, 0, 0, 0, 1}, {NULL, 1, 1, 0, 1}, {ms_early, 2, 1, 0, 1}, {NULL, 5, 0, 1, 150}, {NULL, 5, 0, 1, 0}, {ms_disabled, 5, 0, 1, 1}, {ms_torment, 5, 0, 1, 1}, {ms_sealed, 5, 0, 1, 1}};
+        for (unsigned i = 0; i < sizeof fails / sizeof *fails; ++i) {
+            ms_set(fails[i].slot, 0, 0, fails[i].turns, fails[i].more); own_turn(b, 8300, 214, 150, ms_asleep, idle);
+            CHECK(count_text(b, "But it failed!", 0) == 1 && b->rng.draws == rest && uses_of(b, 0, 214) == 1 && lead(b)->pp[0] == 29 && hp_lost(b, 2) == 0);
+            CHECK(count_text(b, "woke up!", 0) == fails[i].woke && count_text(b, "is fast asleep.", 0) == fails[i].slept);
+        }
+        /* What the user may not choose now is not called either. */
+        static const Prep barred[] = {ms_disabled, ms_torment, ms_sealed};
+        for (unsigned i = 0; i < 3; ++i) for (uint32_t k = 0; k < 12; ++k) { ms_set(1, 4, 0, 5, barred[i]); own_turn(b, spread(k), 214, 150, ms_asleep, idle); CHECK(uses_of(b, 0, 4) == 1 && uses_of(b, 0, 1) == 0); }
+        /* A slot without PP can be picked and comes to nothing; Shadow Rush does without. */
+        ms_set(1, 0, 0, 5, NULL); ms_pp[0] = 0; own_turn(b, 8303, 214, 150, ms_asleep, idle);
+        CHECK(uses_of(b, 0, 1) == 1 && count_text(b, "But there was no PP left\nfor the move!", 0) == 1 && hp_lost(b, 2) == 0 && lead(b)->pp[0] == 29 && !lead(b)->pp[1] && b->rng.draws == rest + 2 && lead(b)->last_move == 214);
+        typed_row(356, 0, 40, 0, 0, 0); rows[356 * 56 + 15] = 1; ms_set(356, 0, 0, 5, NULL); ms_pp[0] = 0; own_turn(b, 8303, 214, 150, ms_asleep, idle); CHECK(uses_of(b, 0, 356) == 1 && hp_lost(b, 2) > 0);
+        /* Every strike of a series lands; a Grudge takes Sleep Talk's PP. */
+        for (uint32_t k = 0; k < 12; ++k) { ms_set(3, 0, 0, 5, NULL); own_turn(b, spread(k), 214, 150, ms_asleep, idle); CHECK(count_text(b, "Hit 0 time(s)!", -1) == 0 && count_text(b, "Hit ", -1) == 1 && hp_lost(b, 2) > 0); }
+        ms_set(0, 1, 0, 5, ms_grudge); own_turn(b, 8304, 214, 150, ms_asleep, idle); CHECK(count_text(b, "GRUDGE!", -1) == 1 && !lead(b)->pp[0] && lead(b)->pp[2] == 30);
+        /* A lock begun asleep ends with the turn, unless its user has woken by then; its slot is the called move's. */
+        ms_set(0, 253, 0, 5, NULL); own_turn(b, 8305, 214, 150, ms_asleep, idle); CHECK(uses_of(b, 0, 253) == 1 && hp_lost(b, 2) > 0 && !lead(b)->rampage && !lead(b)->rollout);
+        ms_set(0, 253, 0, 5, ms_bell); own_turn(b, 8305, 214, 150, ms_asleep, idle); CHECK(!lead(b)->status && lead(b)->rampage == 3 && lead(b)->rollout == 1 && lead(b)->called_move == 253);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 0}}; partner(b)->moves[0] = 150; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(uses_of(b, 0, 253) == 1 && uses_of(b, 0, 214) == 0 && lead(b)->rollout == 2 && lead(b)->pp[0] == 29 && lead(b)->pp[2] == 30);
+    }
+    {   /* Not a lock: Fury Cutter's count goes on through the sleep. */
+        ms_set(0, 210, 0, 5, NULL); typed_row(210, 119, 10, 6, 0, 0); rows[210 * 56 + 15] = 1; own_turn(b, 8307, 214, 150, ms_asleep, idle); CHECK(uses_of(b, 0, 210) == 1 && lead(b)->fury == 1);
+        /* A series ends where its user falls asleep. */
+        unsigned slept = 0; rows[3 * 56 + 6] = 1;
+        for (uint32_t k = 0; k < 200; ++k) {
+            own_turn(b, spread(k), 3, 150, ms_spore, idle); if (lead(b)->status != C3_GB_SLEEP) continue;
+            const int at = text_at(b, "made HERO sleep."), hit = event_at(b, C3_GB_EVENT_HP, 2, (unsigned)(at + 1)); ++slept; CHECK(at > 0 && hit < 0);
+        }
+        CHECK(slept > 3);
+        /* A charge or a hidden state is lost to a sleep by the turn's end. */
+        typed_row(79, 1, 0, 0, 0, 0); typed_row(76, 151, 40, 12, 0, 0);
+        own_turn(b, 8308, 76, 79, p_alone, idle); CHECK(lead(b)->status == C3_GB_SLEEP && !lead(b)->charge);
+        own_turn(b, 8308, 76, 150, p_alone, idle); CHECK(!lead(b)->status && lead(b)->charge == 1);
+        own_turn(b, 8309, 19, 79, ms_seen, idle); CHECK(count_text(b, "flew up high!", 0) == 1 && lead(b)->status == C3_GB_SLEEP && !lead(b)->charge && !lead(b)->vanish);
+    }
+    for (unsigned i = 0; i < pack.moves; ++i) { rows[i * 56 + 12] = keep[0][i]; rows[i * 56 + 15] = keep[1][i]; }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -6423,6 +6532,7 @@ int main(void)
     check_grudge_and_camouflage(&b);
     check_conversion_2(&b);
     check_beat_up(&b);
+    check_metronome_sleep_talk(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;

@@ -877,6 +877,36 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Metronome 0x55; Sleep Talk as Snore, 0x1D0 or, waking, 0x1D1, and
+         * refused awake or with nothing to call that has PP. Against a move
+         * worth nothing: 2 always, 1 as often, 0 never. */
+        static const struct { uint16_t id, effect; uint8_t turns, early, callable, pp, value, hit, sees, knows, want; } cases[] = {
+            {118, 83, 0, 0, 1, 10, 1, 1, 1, 1, 2}, {118, 83, 0, 0, 1, 10, 0, 1, 1, 1, 1}, {214, 97, 3, 0, 1, 10, 1, 1, 1, 1, 2}, {214, 97, 1, 0, 1, 10, 1, 1, 1, 1, 0}, {214, 97, 2, 0, 1, 10, 1, 1, 1, 1, 2},
+            {214, 97, 2, 1, 1, 10, 1, 1, 1, 1, 0}, {214, 97, 2, 1, 1, 10, 1, 1, 1, 0, 2}, {214, 97, 0, 0, 1, 10, 1, 1, 1, 1, 0}, {214, 97, 0, 0, 1, 10, 1, 0, 1, 1, 1}, {214, 97, 3, 0, 0, 10, 1, 1, 1, 1, 0},
+            {214, 97, 3, 0, 1, 0, 1, 1, 1, 1, 0}, {214, 97, 3, 0, 1, 10, 1, 1, 0, 1, 0}, {214, 97, 3, 0, 1, 10, 0, 1, 1, 1, 1}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42, 0x55, 0x1D0, 0x1D1};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == 0x3D ? (uint32_t)-200 : codes[k] == 0x55 || codes[k] == 0x1D0 ? 20 : codes[k] == 0x1D1 ? (uint32_t)-10 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].sees; row1[0xC] = cases[i].knows; row1[0xB] = 1; row1[0x19] = 0; row1[0xE] = 1;
+            const uint16_t ids[3] = {cases[i].id, 6, 7};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + ids[k] * 56; memset(m, 0, 56); m[1] = 10; m[3] = 5; m[4] = 100; p16(m + 26, k ? 85 : cases[i].effect); m[15] = k == 2 && cases[i].callable;}
+            unsigned picks = 0, others = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); for (unsigned z = 0; z < 3; ++z) { f->moves[z] = ids[z]; f->pp[z] = z == 2 ? cases[i].pp : 10; } f->ability = cases[i].early ? 0x30 : 0;
+                f->status = cases[i].turns ? C3_GB_SLEEP : 0; f->status_turns = cases[i].turns;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0; others += k.slot != 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0) && picks + others == 60;
+            if (!ok) fprintf(stderr, "round 102 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
     {   /* Beat Up counts as every living member of the side, 3 each here
          * (40 x 10 x 22 / 100 / 50 + 2), against an attack worth 5 or 7. */
         static const struct { uint8_t attack, how, want; } cases[] = {{18, 0, 2}, {29, 0, 0}, {18, 1, 0}, {18, 2, 2}, {18, 4, 2}};

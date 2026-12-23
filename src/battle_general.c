@@ -495,7 +495,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -507,6 +507,7 @@ enum {
 #define MOVE_REVENGE 279u
 #define MOVE_HEAL_BELL 215u
 #define MOVE_SNORE 173u
+#define MOVE_SLEEP_TALK 214u
 #define MOVE_RAGE 99u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
@@ -617,7 +618,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:return 1;
     default:return 0;
     }
 }
@@ -1184,6 +1185,26 @@ static unsigned assist_pool(const C3GeneralBattle *b,const C3BattlePack *p,unsig
         if(i==b->active[s][a%2u]||!m->hp||(b->owner_split&&b->owner[s][i]!=a%2u))continue;
         for(unsigned k=0;k<4;++k){const uint8_t *mv=m->moves[k]?move_row(p,m->moves[k]):NULL;
             if(mv&&mv[14]&&n<24)out[n++]=m->moves[k];}}
+    return n;
+}
+/* Metronome's pool (fn_80219E10, table 0x80279FA0): every move up to 354
+ * but the ones its list leaves out, by id. The pack's row byte 12 is that
+ * list, but for Focus Punch, which the table names too. */
+static unsigned metronome_pool(const C3BattlePack *p,uint16_t out[354])
+{
+    unsigned n=0;
+    for(unsigned id=1;id<=354&&id<p->moves;++id)if(id!=MOVE_FOCUS_PUNCH&&move_row(p,(uint16_t)id)[12])out[n++]=(uint16_t)id;
+    return n;
+}
+static unsigned move_block(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralMon *m,unsigned i);
+/* Sleep Talk's pool (fn_80218D24): the slots Pokemon m at pos may choose
+ * now, one without PP too, but for row byte 15's list (callers, Bide,
+ * Focus Punch, Uproar and the two-turn moves). */
+static unsigned sleep_talk_pool(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralMon *m,uint8_t out[4])
+{
+    unsigned n=0;
+    for(unsigned i=0;i<4;++i){unsigned code=move_block(b,p,pos,m,i);
+        if((!code||code==6)&&move_row(p,m->moves[i])[15])out[n++]=(uint8_t)i;}
     return n;
 }
 /* fn_8022D394 (a move's end): a Pokemon whose ability now guards against
@@ -1879,8 +1900,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Early Bird (0x30) counts two turns at once. */
         unsigned step=x->ability==AB_EARLY_BIRD?2u:1u;
         x->status_turns=(uint8_t)(x->status_turns>step?x->status_turns-step:0);
-        /* Snore goes on in its user's sleep, and tells of it later. */
-        if(x->status_turns){if((called?called:c.slot<4?x->moves[c.slot]:STRUGGLE)!=MOVE_SNORE)
+        /* Snore and Sleep Talk go on in their user's sleep, and tell of it later. */
+        if(x->status_turns){uint16_t sid=called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;if(sid!=MOVE_SNORE&&sid!=MOVE_SLEEP_TALK)
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a));}
         else
         {x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",who(b,a)))return 0;}
@@ -1973,6 +1994,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(be16(mv+26)==E_SNORE&&x->status==C3_GB_SLEEP){
         const C3GeneralMon *y=at(b,alive(b,c.target)?c.target:(unsigned)c.target^1u);
         if(!(y&&y->ability==AB_SOUNDPROOF)&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;}
+    /* Sleep Talk's (0x80376FA6) comes first in any case. */
+    if(be16(mv+26)==E_SLEEP_TALK&&x->status==C3_GB_SLEEP&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
@@ -1988,12 +2011,26 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * The last move stays Nature Power (Disable, Encore, Torment). */
     /* Assist (script 0x80377FE0, fn_80214F10): one draw among its pool, or
      * 0x7647 with the PP spent. It may call Nature Power, which calls on. */
-    while(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE||effect==E_ASSIST){uint16_t cid=0;char cn[C3_GB_NAME];
+    /* Metronome (0x80376D6D): one draw among its pool. Sleep Talk
+     * (0x80376F94): only in its user's sleep; one draw among its pool, or
+     * 0x7647, and the picked move's slot is the one in use from here on. */
+    while(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE||effect==E_ASSIST||effect==E_METRONOME||effect==E_SLEEP_TALK){uint16_t cid=0;char cn[C3_GB_NAME];
+        int talk=effect==E_SLEEP_TALK;
         if(effect==E_NATURE_POWER)cid=terrain_table[terrain_of(b)].move;
         else if(effect==E_ASSIST){uint16_t pool[24];unsigned k=assist_pool(b,p,a,pool);
             if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             if(!roll(b,k,&r))return 0;
             cid=pool[r];}
+        else if(effect==E_METRONOME){uint16_t pool[354];unsigned k=metronome_pool(p,pool);
+            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!roll(b,k,&r))return 0;
+            cid=pool[r];}
+        else if(talk){uint8_t pool[4];C3GeneralMon m=*x;unsigned k=0;
+            m.last_move=before_last;   /* Torment still asks for the move before */
+            if(x->status==C3_GB_SLEEP)k=sleep_talk_pool(b,p,a,&m,pool);
+            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!roll(b,k,&r))return 0;
+            c.slot=pool[r];cid=x->moves[c.slot];}
         /* Mirror Move (callmirrormove, fn_8021CCE0): the last copyable move
          * that hit the user; that record gone, one draw among the foes' own
          * (a lone one too); none, 0x7649 with the PP spent. */
@@ -2014,6 +2051,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c.target=nf?(uint8_t)foes[0]:255;aimed=1;
             if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
+        /* The called move's own PP test (0x7662); none is taken from it. */
+        if(talk&&!x->pp[c.slot]&&cid!=SHADOW_RUSH)
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no PP left\nfor the move!");
         id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
     landing_undo(land);if(c.target!=a)landing_guess(b,land,range,c.target);   /* a called move's; a's own Curse has none */
@@ -2353,7 +2393,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     uint32_t dealt_total=0;
     /* The target whose exchange (after_hit) is still to end, and whether
      * the hit made contact: it ends after the move's own effects. */
-    unsigned met=NO_MON;int contact=0,struck=0,taken=0,passed=0;
+    unsigned met=NO_MON;int contact=0,struck=0,taken=0,passed=0,dozing=x->status==C3_GB_SLEEP;   /* Snore, or a move of Sleep Talk's */
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
         if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;struck=0;}
         /* A user taken by Destiny Bond still strikes its other targets. */
@@ -2727,7 +2767,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * already down in the original. */
         int bound=y->bond&&a/2!=d/2&&effect!=E_EXPLOSION;
         int grudged=y->grudge&&a/2!=d/2&&effect!=E_EXPLOSION&&id!=STRUGGLE&&id!=SHADOW_RUSH;
-        for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||effect==E_SNORE);++h){
+        for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||dozing);++h){
             if(triple&&h){int hit;if(!hit_roll(b,a,d,mv,effect,&hit))return 0;if(!hit)break;}
             uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
@@ -3162,6 +3202,15 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x13]==1&&eff==E_SNORE&&asleep)
                 sc=ai_add(sc,ai_code(p,x->status_turns>(ai[0xC]==1&&x->ability==AB_EARLY_BIRD?2u:1u)?0x1D0:0x1D1));
             if(ai[0x15]==1&&((eff==E_SNORE&&!asleep)||ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43))can=0x3D;}
+        /* Sleep Talk: Snore's value; refused (Hit097) awake, or with no
+         * move to call that could be chosen now, PP included. */
+        if(eff==E_SLEEP_TALK){int asleep=ai[5]==1&&x->status==C3_GB_SLEEP,any=0;
+            if(ai[0x13]==1&&asleep)
+                sc=ai_add(sc,ai_code(p,x->status_turns>(ai[0xC]==1&&x->ability==AB_EARLY_BIRD?2u:1u)?0x1D0:0x1D1));
+            for(unsigned i=0;i<4;++i)any|=!move_block(b,p,pos,x,i)&&move_row(p,x->moves[i])[15];
+            if(ai[0x15]==1&&(!asleep||!any))can=0x3D;}
+        /* Metronome (ValueTokubetuYuusen, Hit083): never refused. */
+        if(eff==E_METRONOME&&ai[0x13]==1)sc=ai_add(sc,ai_code(p,0x55));
         /* Skill Swap (ValueSukirusuwappu, Hit191): a Truant or Color Change
          * of its own to be rid of, or of the target's to be given. */
         if(eff==E_SKILL_SWAP&&y&&ai[0xC]==1){
@@ -4024,7 +4073,10 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s's MIST wore off!",side_word(b,s));
     for(unsigned s=0;s<2;++s)if(b->safeguard[s]&&!--b->safeguard[s])
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s's SAFEGUARD faded!",side_word(b,s));
-    for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);if(m){m->flinch=0;m->protect=0;m->helping=0;}}
+    /* The first step's _fightSeqTurnCheckSubFightOutPokemon: a sleeper's
+     * locked move (one Sleep Talk called) ends. */
+    for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);if(m){m->flinch=0;m->protect=0;m->helping=0;
+        if(m->status==C3_GB_SLEEP&&(m->charge||m->bide||m->rampage)){cancel_multi(m);m->charge=0;m->vanish=0;}}}
     uint8_t ary[4];
     if(!order_actors(b,p,NULL,0,ary))return 0;
     /* Wish (fn_80232024, 0x80379052), before the weather: whoever stands
