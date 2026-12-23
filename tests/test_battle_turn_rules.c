@@ -5516,6 +5516,144 @@ static void check_kicks(C3GeneralBattle *b)
     y_more = NULL; memcpy(chart, was, sizeof was);
 }
 
+/* Teeter Dance (199, 0x803782C6) and Focus Punch (170, 0x80377E2D,
+ * fn_80211A78) (#120). The dancer's company sleeps, so nothing else draws
+ * and its confusion is not counted. */
+static Prep z_more; static uint8_t z_pos;
+static C3GeneralMon *z_mon(C3GeneralBattle *b) { return &b->party[z_pos / 2][b->active[z_pos / 2][z_pos % 2]]; }
+static void z_floor_all(C3GeneralBattle *b)
+{
+    other_foe(b)->hp = 999;
+    for (unsigned q = 1; q < 4; ++q) { C3GeneralMon *m = &b->party[q / 2][b->active[q / 2][q % 2]]; m->status = C3_GB_SLEEP; m->status_turns = 5; }
+    if (z_more) z_more(b);
+}
+static void z_tempo(C3GeneralBattle *b) { z_mon(b)->ability = 0x14; }
+static void z_dizzy(C3GeneralBattle *b) { z_mon(b)->confusion = 9; }
+static void z_shield(C3GeneralBattle *b) { z_mon(b)->protect = 1; }
+static void z_gone(C3GeneralBattle *b) { z_mon(b)->vanish = 1; }
+static void z_aimed(C3GeneralBattle *b) { z_mon(b)->vanish = 1; z_mon(b)->locked_by = 1; z_mon(b)->locked_turns = 2; }
+static void z_aimed_else(C3GeneralBattle *b) { z_aimed(b); z_mon(b)->locked_by = 2; }
+static void z_ghost(C3GeneralBattle *b) { z_mon(b)->types[0] = z_mon(b)->types[1] = 7; }
+static void z_down(C3GeneralBattle *b) { z_mon(b)->hp = 0; }
+static void z_tempo_shield(C3GeneralBattle *b) { z_tempo(b); z_shield(b); }
+static void z_dizzy_shield(C3GeneralBattle *b) { z_dizzy(b); z_shield(b); }
+static void z_shield_gone(C3GeneralBattle *b) { z_shield(b); z_gone(b); }
+static void z_veil(C3GeneralBattle *b) { b->safeguard[z_pos / 2] = 5; }
+static void z_veil_shield(C3GeneralBattle *b) { z_veil(b); z_shield(b); }
+static void z_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; }
+static void z_blind_veil(C3GeneralBattle *b) { z_blind(b); z_veil(b); }
+static void z_single(C3GeneralBattle *b) { b->active_count = 1; z_blind(b); }
+static void z_assist(C3GeneralBattle *b) { memset(partner(b)->moves, 0, sizeof partner(b)->moves); partner(b)->moves[0] = 298; partner(b)->moves[1] = 2; }
+static void z_foe_blind(C3GeneralBattle *b) { p_alone(b); mark(b)->stages[5] = -6; lead(b)->stages[6] = 6; }
+static void z_foe_poor(C3GeneralBattle *b) { p_alone(b); mark(b)->hp = 500; }
+static void z_holds(C3GeneralBattle *b) { p_alone(b); lead(b)->protect = 2; lead(b)->hp = 1; }
+static void z_partner_wave(C3GeneralBattle *b) { partner(b)->moves[1] = 57; }
+static void z_asleep(C3GeneralBattle *b) { p_alone(b); lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 5; }
+static void z_wakes(C3GeneralBattle *b) { z_asleep(b); lead(b)->status_turns = 1; }
+static void z_numb(C3GeneralBattle *b) { p_alone(b); lead(b)->status = C3_GB_PARALYSIS; }
+static void z_iced(C3GeneralBattle *b) { p_alone(b); lead(b)->status = C3_GB_FREEZE; }
+static void z_tired(C3GeneralBattle *b) { p_alone(b); lead(b)->recharge = 1; }
+static void z_two(C3GeneralBattle *b) { partner(b)->moves[1] = 264; }
+static void z_two_back(C3GeneralBattle *b) { z_two(b); partner(b)->stats[5] = 95; }
+static void check_teeter_and_focus(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    uint8_t *rows = pack.bytes + 128;
+    CHECK(c3_general_effect_modelled(170) && c3_general_effect_modelled(199));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0);
+    flagged_row(298, 199, 0, 0, 6); rows[298 * 56 + 7] = 1; rows[298 * 56 + 10] = 0; rows[298 * 56 + 14] = 1;
+    z_more = NULL; unsigned seen[4] = {0};
+    for (uint32_t k = 0; k < 80; ++k) {   /* Everyone, by slot, then side: 2, 1, 3. */
+        static const uint8_t want[3] = {2, 1, 3}; unsigned n = 0;
+        own_turn(b, spread(k), 298, 150, z_floor_all, idle);
+        for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "became confused!")) {CHECK(n < 3 && b->events[i].target == want[n]); ++n;}
+        CHECK(n == 3 && !lead(b)->confusion && lead(b)->pp[0] == 29 && lead(b)->last_move == 298 && !mark(b)->mirror_move);
+        for (z_pos = 1; z_pos < 4; ++z_pos) {const unsigned c = z_mon(b)->confusion; CHECK(c >= 2 && c <= 5); if (c >= 2 && c <= 5) seen[z_pos] |= 1u << (c - 2);}
+    }
+    CHECK(seen[1] == 15 && seen[2] == 15 && seen[3] == 15 && own_draws(b, 7800, 298, 150, z_floor_all) == 6);
+    static const struct { Prep more; const char *said; uint8_t draws, hit; } each[] = {   /* one of them at a time */
+        {z_tempo, "prevents confusion!", 4, 0}, {z_dizzy, "is already confused!", 4, 0}, {z_shield, "protected itself!", 4, 0}, {z_gone, "HERO's attack missed!", 4, 0},
+        {z_aimed, "became confused!", 5, 1}, {z_aimed_else, "HERO's attack missed!", 4, 0}, {z_ghost, "became confused!", 6, 1}, {z_down, "", 4, 0},
+        {z_tempo_shield, "prevents confusion!", 4, 0}, {z_dizzy_shield, "is already confused!", 4, 0}, {z_shield_gone, "protected itself!", 4, 0}, {z_veil_shield, "protected itself!", 0, 0}, {z_veil, "is protected by SAFEGUARD!", 0, 0}};
+    for (unsigned i = 0; i < sizeof each / sizeof *each; ++i) for (z_pos = 1; z_pos < 4; ++z_pos) {
+        z_more = each[i].more; const unsigned drawn = own_draws(b, 7810 + i, 298, 150, z_floor_all); const uint8_t me = z_pos;
+        /* Safeguard is asked after the accuracy draw, for the whole side. */
+        const unsigned veiled = each[i].more == z_veil || each[i].more == z_veil_shield ? me == 1 ? 1 : 2 : 0;
+        const unsigned want = each[i].more == z_veil ? 6 - veiled : each[i].more == z_veil_shield ? 5 - veiled : each[i].draws;
+        if (drawn != want || (each[i].said[0] && count_text(b, each[i].said, me) != 1)) fprintf(stderr, "dance case %u at %u: %u draws\n", i, me, drawn);
+        CHECK(drawn == want && (!each[i].said[0] || count_text(b, each[i].said, me) == 1) && count_text(b, "became confused!", me) == each[i].hit);
+        CHECK(count_text(b, "became confused!", -1) == (veiled ? 3 - veiled : 2u + each[i].hit));
+    }
+    {   /* The roll, each its own; a miss is told before Safeguard is asked. */
+        unsigned hit[4] = {0}, mixed = 0, veil = 0;
+        for (uint32_t k = 0; k < 80; ++k) {
+            z_more = z_blind; own_turn(b, spread(k), 298, 150, z_floor_all, idle); unsigned n = 0;
+            for (unsigned q = 1; q < 4; ++q) {const unsigned h = count_text(b, "became confused!", (int)q); hit[q] += h; n += h; CHECK(h + count_text(b, "avoided the attack!", (int)q) == 1);}
+            mixed += n && n < 3; CHECK(count_text(b, "missed!", -1) == 0);
+            z_pos = 2; z_more = z_blind_veil; own_turn(b, spread(k), 298, 150, z_floor_all, idle);
+            veil += count_text(b, "SAFEGUARD!", 2); CHECK(count_text(b, "SAFEGUARD!", 2) + count_text(b, "avoided the attack!", 2) == 1 && count_text(b, "SAFEGUARD!", 1) == 0);
+            z_more = z_single; own_turn(b, spread(k), 298, 150, z_floor_all, idle); CHECK(count_text(b, "became confused!", 2) + count_text(b, "HERO's attack missed!", 2) == 1 && count_text(b, "avoided", -1) == 0 && count_text(b, "became confused!", -1) <= 1);
+        }
+        for (unsigned q = 1; q < 4; ++q) CHECK(hit[q] > 10 && hit[q] < 50);
+        CHECK(mixed > 20 && veil > 10 && veil < 50);
+    }
+    typed_row(274, 180, 0, 0, 5, 0); z_more = z_assist; own_turn(b, 7830, 274, 150, z_floor_all, idle);
+    CHECK(count_text(b, "became confused!", -1) == 3 && !lead(b)->confusion && lead(b)->last_move == 274);
+    {   /* A foe's: 0, 1, 3; the hero's partner's: 0, 2, 3. */
+        static const uint8_t order[2][3] = {{0, 1, 3}, {0, 2, 3}};
+        for (unsigned i = 0; i < 2; ++i) {
+            const unsigned sp[4] = {1, 2, 3, 4}; setup(b, 7840 + i, sp, 2); b->link = 1; const unsigned from = i ? 1 : 2; unsigned n = 0;
+            for (unsigned q = 0; q < 4; ++q) {C3GeneralMon *m = &b->party[q / 2][b->active[q / 2][q % 2]]; m->moves[0] = q == from ? 298 : 150; if (q != from) { m->status = C3_GB_SLEEP; m->status_turns = 5; }}
+            C3GeneralCommand c[4] = {{0, 0, 2}, {0, 0, 2}, {0, 0, 0}, {0, 0, 0}};
+            CHECK(c3_general_battle_turn_link(b, &pack, c, error));
+            for (uint32_t e = 0; e < b->event_count; ++e) if (strstr(b->events[e].text, "became confused!")) {CHECK(n < 3 && b->events[e].target == order[i][n]); ++n;}
+            CHECK(n == 3);
+        }
+    }
+
+    flagged_row(264, 170, 150, 1, 0); flagged_row(33, 0, 150, 1, 0); rows[264 * 56] = rows[33 * 56] = 253; rows[264 * 56 + 7] = rows[33 * 56 + 7] = 1;
+    flagged_row(1, 0, 40, 0, 0); flagged_row(52, 0, 40, 10, 0); flagged_row(49, 130, 1, 0, 0); flagged_row(220, 91, 0, 0, 0); flagged_row(57, 0, 40, 5, 6); flagged_row(45, 18, 0, 0, 4);
+    for (uint32_t k = 0; k < 20; ++k) {   /* The line first, then the plain hit, last of all. */
+        own_turn(&a, spread(k), 33, 150, p_alone, idle); own_turn(b, spread(k), 264, 150, p_alone, idle);
+        CHECK(first_damage(b) && first_damage(b) == first_damage(&a) && b->rng.draws == a.rng.draws && b->event_count == a.event_count + 1);
+        CHECK(text_at(b, "HERO is tightening its\nfocus!") == 0 && b->events[0].actor == 0 && count_text(b, "focus", -1) == 1 && lead(b)->last_move == 264 && lead(b)->pp[0] == 29);
+    }
+    static const struct { uint16_t foe; Prep prep; uint8_t broken; } hurt[] = {{1, p_alone, 1}, {52, p_alone, 1}, {49, p_alone, 1}, {150, z_partner_wave, 1}, {45, p_alone, 0}, {1, z_foe_blind, 0}, {220, z_foe_poor, 0}, {1, z_holds, 0}};
+    for (unsigned i = 0; i < sizeof hurt / sizeof *hurt; ++i) {unsigned lost = 0, went = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            const uint64_t before = 0; (void)before; own_turn(b, spread(k), 264, hurt[i].foe, hurt[i].prep, idle);
+            const unsigned l = count_text(b, "HERO lost its focus and\ncouldn't move!", 0), u = count_text(b, "HERO used", 2); lost += l; went += u;
+            CHECK(l + u == 1 && lead(b)->pp[0] == 29 && lead(b)->last_move == (l ? 0xFFFF : 264) && count_text(b, "tightening", 0) == 1 && (l || lost_by(b, 2, 0)));
+        }
+        if (hurt[i].broken ? went : i == 5 ? lost > 30 || went < 5 : lost) fprintf(stderr, "focus case %u: %u lost\n", i, lost);
+        CHECK(hurt[i].broken ? !went : i == 5 ? lost < 30 && went > 5 : !lost);
+    }
+    own_turn(&a, 7850, 150, 1, p_alone, idle); own_turn(b, 7850, 264, 1, p_alone, idle); CHECK(a.rng.draws == b->rng.draws);
+    /* Asleep it says nothing, nor does it on the turn it wakes and strikes; ice and paralysis do not hush it. */
+    own_turn(b, 7851, 264, 150, z_asleep, idle); CHECK(count_text(b, "tightening", -1) == 0 && !first_damage(b));
+    own_turn(b, 7852, 264, 150, z_wakes, idle); CHECK(count_text(b, "tightening", -1) == 0 && count_text(b, "woke up!", 0) == 1 && first_damage(b));
+    own_turn(b, 7853, 264, 150, z_numb, idle); CHECK(text_at(b, "tightening") == 0);
+    own_turn(b, 7854, 264, 150, z_iced, idle); CHECK(text_at(b, "tightening") == 0);
+    own_turn(b, 7855, 264, 150, z_tired, idle); CHECK(count_text(b, "tightening", -1) == 0 && count_text(b, "must recharge!", 0) == 1);
+    own_turn(b, 7856, 150, 264, p_alone, idle); CHECK(text_at(b, "Foe FOE is tightening its\nfocus!") == 0 && b->events[0].actor == 2 && count_text(b, "Foe FOE used", 0) == 1);
+    for (unsigned i = 0; i < 2; ++i) {   /* Two of them, as they will act. */
+        const C3GeneralCommand too = {0, 1, 2}; own_turn(b, 7857, 264, 150, i ? z_two_back : z_two, too);
+        CHECK(strstr(b->events[0].text, "tightening") && strstr(b->events[1].text, "tightening") && b->events[0].actor == i && b->events[1].actor == 1 - i && count_text(b, "tightening", -1) == 2);
+        int first = -1; for (uint32_t e = 0; first < 0 && e < b->event_count; ++e) if (b->events[e].kind == C3_GB_EVENT_MOVE && b->events[e].actor < 2) first = b->events[e].actor;
+        CHECK(first == (int)i);
+    }
+    {   /* Before a switch as well; the one that switches says nothing. */
+        const unsigned sp[4] = {90, 1, 2, 3};
+        for (unsigned i = 0; i < 2; ++i) {
+            setup(b, 7860, sp, 4); lead(b)->moves[0] = partner(b)->moves[0] = partner(b)->moves[2] = 264; foes_use(b, 150);
+            C3GeneralCommand c[2] = {{0, 0, 2}, {1, 2, 0}}; if (i) c[0].slot = 1;
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            CHECK(count_text(b, "tightening", -1) == !i && text_at(b, "come back!") == !i);
+        }
+    }
+    z_more = NULL;
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5679,7 +5817,8 @@ int main(void)
     check_magic_coat(&b);
     check_dream_eater_and_payback(&b);
     check_kicks(&b);
+    check_teeter_and_focus(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch ok");
     return 0;
 }

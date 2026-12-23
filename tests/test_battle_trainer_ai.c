@@ -45,7 +45,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10},
         {0x17C, 10}, {0x17D, 20}, {0x17E, -10}, {0x17F, -20}, {0x160, 20}, {0x161, 20},
         {0x58, 10}, {0x59, 10}, {0x5A, -5}, {0xF6, 50}, {0xF7, 5}, {0xF9, -30}, {0xFA, -5}, {0x1D0, 50}, {0x1D1, -10}, {0x1E0, 10}, {0x1E1, -10}, {0x166, 20},
-        {0x56, 20}, {0x57, -5}, {0x135, 10}, {0x143, 10}, {0x162, 10}, {0x163, 10}, {0x164, 10}, {0x165, 10}, {0x223, 5}, {0x45, 5}};
+        {0x56, 20}, {0x57, -5}, {0x135, 10}, {0x143, 10}, {0x162, 10}, {0x163, 10}, {0x164, 10}, {0x165, 10}, {0x223, 5}, {0x45, 5},
+        {0x5B, 30}, {0x5C, 30}, {0x5D, 30}, {0x5E, 7}, {0x1C7, 10}, {0x1C8, 5}, {0x1C9, 10}, {0x1CA, -5}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -736,7 +737,7 @@ int main(void)
             {33, 0, 1, 1, 1, .type = 7, .want = 0}, {33, 0, 1, 0, 1, .type = 7, .want = 1}, {33, 0, 1, 1, 1, .type = 7, .how = W_UNTYPED, .want = 1}, {33, 0, 1, 1, 1, .want = 1}, {136, 0, 1, 1, 1, .type = 7, .want = 0}, {167, 0, 1, 1, 1, .type = 7, .want = 0}, {220, 0, 1, 1, 1, .type = 7, .want = 1}, {245, 0, 1, 1, 1, .type = 7, .want = 1},
             {167, 0x44, 1, 1, 1, .other = 21, .want = 2}, {167, 0x44, 1, 1, 1, .other = 23, .want = 2}, {167, 0x44, 1, 1, 1, .other = 22, .want = 0}, {3, 0x44, 1, 1, 1, .other = 21, .want = 2}, {3, 0x44, 1, 1, 1, .other = 22, .want = 0},
             {24, 0x44, 1, 1, 1, .other = 21, .want = 2}, {24, 0x44, 1, 1, 1, .other = 22, .want = 0}, {41, 0x44, 1, 1, 1, .other = 21, .want = 2}, {41, 0x44, 1, 1, 1, .other = 22, .want = 0}};
-        static const uint16_t codes[] = {0x56, 0x57, 0x135, 0x143, 0x162, 0x163, 0x164, 0x165, 0x223, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const uint16_t codes[] = {0x5B, 0x5C, 0x5D, 0x5E, 0x56, 0x57, 0x135, 0x143, 0x162, 0x163, 0x164, 0x165, 0x223, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
         static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{138, 8, 100, 14, 0}, {265, 171, 60, 0, 0}, {279, 185, 60, 1, 0}, {12, 38, 1, 0, 0}, {68, 89, 1, 1, 1}, {243, 144, 1, 14, 1}, {117, 26, 1, 0, 5}, {264, 170, 150, 1, 0}, {33, 0, 60, 0, 0}, {52, 0, 60, 10, 0}, {6, 85, 0, 0, 5}, {136, 45, 60, 1, 0}, {167, 104, 10, 1, 0}, {220, 91, 1, 0, 0}, {245, 158, 40, 0, 0}, {3, 29, 20, 0, 0}, {24, 44, 30, 0, 0}, {41, 77, 30, 0, 0}, {21, 0, 50, 1, 0}, {23, 0, 57, 1, 0}, {22, 0, 80, 1, 0}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             const unsigned how = cases[i].how;
@@ -761,6 +762,54 @@ int main(void)
             }
             int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
             if (!ok) fprintf(stderr, "round 95 score case %u (move %u code %x): %u\n", i, cases[i].move, cases[i].only, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* Focus Punch (ValueKiaipanti) and Teeter Dance (ValueHurahuradansu,
+         * Hit199), each code alone, against a move that does nothing. The
+         * states are of the first hero Pokemon, the second and the partner. */
+        enum { V_TWO = 1, V_NO_SECOND = 2, V_NO_PARTNER = 4, V_BLIND = 8, V_VEIL = 16, V_OWN_VEIL = 32 };
+        static const struct { uint16_t move, only; uint8_t value, hit, see; uint16_t last; uint8_t s1, s2, c1, c2, a1, a2, ap, item, how, want; } cases[] = {
+            {264, 0x5B, 1, 1, 1, .last = 279, .want = 2}, {264, 0x5B, 1, 1, 1, .last = 264, .want = 1}, {264, 0x5B, 1, 1, 0, .last = 279, .want = 2}, {264, 0x5B, 0, 1, 1, .last = 279, .want = 1},
+            {264, 0x5C, 1, 1, 1, .s1 = C3_GB_SLEEP, .want = 2}, {264, 0x5C, 1, 1, 1, .s1 = C3_GB_FREEZE, .want = 1}, {264, 0x5C, 1, 1, 0, .s1 = C3_GB_SLEEP, .want = 1}, {264, 0x5C, 0, 1, 1, .s1 = C3_GB_SLEEP, .want = 1},
+            {264, 0x5C, 1, 1, 1, .s2 = C3_GB_SLEEP, .how = V_TWO, .want = 2}, {264, 0x5C, 1, 1, 1, .s2 = C3_GB_SLEEP, .how = V_TWO | V_NO_SECOND, .want = 1},
+            {264, 0x5D, 1, 1, 1, .s1 = C3_GB_FREEZE, .want = 2}, {264, 0x5D, 1, 1, 1, .s1 = C3_GB_SLEEP, .want = 1}, {264, 0x5D, 1, 1, 0, .s1 = C3_GB_FREEZE, .want = 1}, {264, 0x5D, 1, 1, 1, .s2 = C3_GB_FREEZE, .how = V_TWO, .want = 2}, {264, 0x5D, 1, 1, 1, .s2 = C3_GB_FREEZE, .how = V_TWO | V_NO_SECOND, .want = 1},
+            {264, 0x5E, 1, 1, 1, .want = 2}, {264, 0x5E, 0, 1, 1, .want = 1}, {264, 0, 1, 1, 1, .last = 279, .s1 = C3_GB_SLEEP, .want = 1},
+            {298, 0x1C7, 1, 1, 1, .how = V_TWO, .want = 2}, {298, 0x1C7, 1, 1, 1, .how = V_TWO | V_NO_PARTNER, .want = 2}, {298, 0x1C7, 1, 1, 1, .want = 1}, {298, 0x1C7, 0, 1, 1, .how = V_TWO, .want = 1},
+            {298, 0x1C8, 1, 1, 1, .item = 140, .how = V_TWO, .want = 2}, {298, 0x1C8, 1, 1, 1, .item = 141, .how = V_TWO, .want = 2}, {298, 0x1C8, 1, 1, 1, .item = 139, .how = V_TWO, .want = 1}, {298, 0x1C8, 1, 1, 1, .item = 142, .how = V_TWO, .want = 1}, {298, 0x1C8, 1, 1, 1, .item = 140, .how = V_TWO | V_NO_PARTNER, .want = 1}, {298, 0x1C8, 1, 1, 1, .item = 140, .want = 1}, {298, 0x1C8, 0, 1, 1, .item = 140, .how = V_TWO, .want = 1},
+            {298, 0x1C9, 1, 1, 1, .ap = 0x14, .how = V_TWO, .want = 2}, {298, 0x1C9, 1, 1, 1, .ap = 0x13, .how = V_TWO, .want = 1}, {298, 0x1C9, 1, 1, 1, .ap = 0x14, .how = V_TWO | V_BLIND, .want = 1}, {298, 0x1C9, 1, 1, 1, .ap = 0x14, .how = V_TWO | V_NO_PARTNER, .want = 1}, {298, 0x1C9, 1, 1, 1, .ap = 0x14, .want = 1},
+            {298, 0x1CA, 1, 1, 1, .how = V_TWO, .want = 0}, {298, 0x1CA, 1, 1, 1, .how = V_TWO | V_NO_PARTNER, .want = 1}, {298, 0x1CA, 1, 1, 1, .want = 1}, {298, 0x1CA, 0, 1, 1, .how = V_TWO, .want = 1},
+            {298, 0, 1, 1, 1, .want = 1}, {298, 0, 1, 1, 1, .c1 = 3, .want = 0}, {298, 0, 1, 0, 1, .c1 = 3, .want = 1}, {298, 0, 1, 1, 0, .c1 = 3, .want = 1}, {298, 0, 1, 1, 1, .a1 = 0x14, .want = 0}, {298, 0, 1, 1, 1, .a1 = 0x14, .how = V_BLIND, .want = 1},
+            {298, 0, 1, 1, 1, .how = V_VEIL, .want = 0}, {298, 0, 1, 1, 0, .how = V_VEIL, .want = 0}, {298, 0, 1, 1, 1, .how = V_OWN_VEIL, .want = 1}, {298, 0, 1, 1, 1, .c1 = 3, .how = V_TWO, .want = 1}, {298, 0, 1, 1, 1, .c2 = 3, .how = V_TWO, .want = 1}, {298, 0, 1, 1, 1, .c1 = 3, .c2 = 3, .how = V_TWO, .want = 0}, {298, 0, 1, 1, 1, .c1 = 3, .a2 = 0x14, .how = V_TWO, .want = 0}, {298, 0, 1, 1, 1, .c1 = 3, .how = V_TWO | V_NO_SECOND, .want = 0}};
+        static const uint16_t codes[] = {0x5B, 0x5C, 0x5D, 0x5E, 0x1C7, 0x1C8, 0x1C9, 0x1CA, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{264, 170, 150, 1, 0}, {298, 199, 0, 0, 6}, {6, 85, 0, 0, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) if (codes[k] != cases[i].only) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = !(how & V_BLIND); row1[0x19] = 0; row1[0xE] = 1;
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = rows[k].range; m[4] = 100; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                const unsigned mine = b.active[1][0] ? 0 : 1, second = b.active[0][0] ? 0 : 1; C3GeneralCommand k;
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *o = &b.party[1][mine], *y = &b.party[0][b.active[0][0]], *z = &b.party[0][second];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; f->last_move = cases[i].last;
+                f->hp = f->max_hp = o->hp = o->max_hp = y->hp = y->max_hp = z->hp = z->max_hp = 999;
+                y->status = cases[i].s1; z->status = cases[i].s2; y->status_turns = z->status_turns = 3; y->confusion = cases[i].c1; z->confusion = cases[i].c2; y->ability = cases[i].a1; z->ability = cases[i].a2;
+                y->types[0] = y->types[1] = z->types[0] = z->types[1] = 0; o->ability = cases[i].ap; o->held_item = cases[i].item; o->knocked_off = 0;
+                if (how & V_NO_SECOND) z->hp = 0;
+                if (how & V_NO_PARTNER) o->hp = 0;
+                if (how & V_VEIL) b.safeguard[0] = 5;
+                if (how & V_OWN_VEIL) b.safeguard[1] = 5;
+                b.active[1][1] = (uint8_t)mine; b.active[0][1] = (uint8_t)second; b.active_count = how & V_TWO ? 2 : 1;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 97 score case %u (move %u code %x): %u\n", i, cases[i].move, cases[i].only, picks);
             CHECK(ok);
         }
     }

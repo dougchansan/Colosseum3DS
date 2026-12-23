@@ -486,7 +486,7 @@ enum {
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
     E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,E_MAGIC_COAT=183,
     E_DREAM_EATER=8,E_SMELLING_SALT=171,E_REVENGE=185,E_CRASH=45,E_TRIPLE_KICK=104,
-    E_FOCUS_PUNCH=170,   /* named for the AI alone: not modelled yet */
+    E_FOCUS_PUNCH=170,E_TEETER_DANCE=199,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -501,6 +501,8 @@ enum {
 #define MOVE_ZAP_CANNON 192u
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
+#define MOVE_FOCUS_PUNCH 264u
+#define MOVE_REVENGE 279u
 #define MOVE_HEAL_BELL 215u
 #define MOVE_SNORE 173u
 #define MOVE_RAGE 99u
@@ -607,7 +609,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
-    case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:return 1;
+    case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
+    case E_FOCUS_PUNCH:case E_TEETER_DANCE:return 1;
     default:return 0;
     }
 }
@@ -618,6 +621,8 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_MACHO_BRACE 181u
 #define ITEM_QUICK_CLAW 183u
 #define ITEM_ENIGMA_BERRY 175u
+#define ITEM_PERSIM_BERRY 140u
+#define ITEM_LUM_BERRY 141u
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
 #define QUICK_CLAW_BUFF 20u
@@ -1859,6 +1864,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                     say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no PP left\nfor the move!");}}
         else if(x->hidden>>c.slot&1u){unsigned left=x->pp[c.slot]-1u;x->own_pp[c.slot]=(uint8_t)(left<x->own_pp_max[c.slot]?left:x->own_pp_max[c.slot]);}
         else --x->pp[c.slot];}
+    /* Focus Punch (0x80377E2D, fn_80216264): HP lost this turn to a move,
+     * a partner's too, breaks it: the PP is spent, the attack string is not
+     * told and it leaves no last move. */
+    if(be16(mv+26)==E_FOCUS_PUNCH&&(x->hit_physical||x->hit_special))
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s lost its focus and\ncouldn't move!",who(b,a));
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
     /* fn_8022B2CC (:140): the Curse of any but a Ghost is aimed at its user. */
     if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
@@ -2016,6 +2026,25 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             const uint8_t *cm=move_row(p,chosen);
             if(!low0&&!low2&&cm&&cm[10])y->mirror_move=chosen;}
         return faint_message(b,a);}
+    /* Teeter Dance (0x803782C6): everyone else who is out, by slot and then
+     * by side, the partner as any foe. Each has the checks to itself: Own
+     * Tempo, confused already, Protect, hidden, one accuracy draw, and only
+     * then Safeguard. No type is asked, and row byte 10 keeps it from
+     * Mirror Move. */
+    if(effect==E_TEETER_DANCE){static const uint8_t turn[4]={0,2,1,3};
+        for(unsigned k=0;k<4;++k){unsigned d=turn[k];C3GeneralMon *y=at(b,d);int hit,immune,go;
+            if(d==a||!alive(b,d))continue;
+            if(!(go=status_move_checks(b,p,d,E_CONFUSE,mv[2])))return 0;
+            if(go!=1)continue;
+            if(y->protect==1&&mv[7]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;continue;}
+            if(y->vanish&&y->locked_by!=a+1u){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;continue;}
+            if(!hit_roll(b,a,d,mv,effect,&hit))return 0;
+            if(!hit){if(!miss_line(b,p,a,d,id,mv,&immune))return 0;continue;}
+            if(b->safeguard[d/2]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;continue;}
+            if(!roll(b,4,&r))return 0;
+            y->confusion=(uint8_t)(2+r);
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}
+        return 1;}
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -2966,6 +2995,15 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
                 if(eff==E_SMELLING_SALT&&ai[5]==1&&y->status==C3_GB_PARALYSIS)sc=ai_add(sc,ai_code(p,0x143));
                 if(eff==E_REVENGE){if(ai_attack(lv))sc=ai_add(sc,ai_code(p,0x56));sc=ai_add(sc,ai_code(p,0x57));}
                 if(eff==E_OHKO)sc=ai_add(sc,ai_code(p,0x135));
+                /* Focus Punch (ValueKiaipanti): its own last move was
+                 * Revenge; a foe out asleep, one frozen. */
+                if(eff==E_FOCUS_PUNCH){int still=0,ice=0;
+                    for(unsigned i=0;ai[5]==1&&i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
+                        if(f&&f->hp){still|=f->status==C3_GB_SLEEP;ice|=f->status==C3_GB_FREEZE;}}
+                    if(x->last_move==MOVE_REVENGE)sc=ai_add(sc,ai_code(p,0x5B));
+                    if(still)sc=ai_add(sc,ai_code(p,0x5C));
+                    if(ice)sc=ai_add(sc,ai_code(p,0x5D));
+                    sc=ai_add(sc,ai_code(p,0x5E));}
                 if(eff==E_COUNTER||eff==E_MIRROR_COAT){unsigned sp=eff==E_MIRROR_COAT,lt=lv?ai_move_type(ai,lm,lv):9u;int strong=0;
                     for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
                         const uint8_t *fs=f&&f->hp?species_row(p,f->species):NULL;
@@ -2978,6 +3016,17 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         /* The attacks' hit functions (Hit000 and its kin) refuse what the
          * type cannot touch; Pain Split's and Fake Out's do not ask. */
         if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
+        /* Teeter Dance (ValueHurahuradansu, Hit199): what the partner has
+         * against confusion; one foe it would confuse is enough. */
+        if(eff==E_TEETER_DANCE){int any=0;const C3GeneralMon *o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
+            for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
+                any|=f&&f->hp&&!(ai[0xC]==1&&f->ability==AB_OWN_TEMPO)&&!(ai[5]==1&&f->confusion)&&!b->safeguard[1-pos/2];}
+            if(ai[0x13]==1){
+                if(b->active_count>1)sc=ai_add(sc,ai_code(p,0x1C7));
+                if(o&&(live_item(o)==ITEM_PERSIM_BERRY||live_item(o)==ITEM_LUM_BERRY))sc=ai_add(sc,ai_code(p,0x1C8));
+                if(o&&ai[0xC]==1&&o->ability==AB_OWN_TEMPO)sc=ai_add(sc,ai_code(p,0x1C9));
+                if(o)sc=ai_add(sc,ai_code(p,0x1CA));}
+            if(ai[0x15]==1&&!any)can=0x3D;}
         /* Magic Coat (ValueMajikkukooto): on its user's first turn out. */
         if(eff==E_MAGIC_COAT&&ai[0x13]==1&&x->fresh)sc=ai_add(sc,ai_code(p,0x166));
         /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
@@ -4097,6 +4146,11 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 if(lm&&lm[3]==0&&others>=2)cmd[pos].target=m->lock_target;
                 else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
     if(!order_actors(b,p,cmd,1,run.order))goto failed;
+    /* fn_80211A78, before the first action, a switch or an item too: in the
+     * order they will act, everyone awake whose command is Focus Punch. */
+    for(unsigned k=0;k<4;++k){unsigned pos=run.order[k];const C3GeneralMon *m=pos<4?at(b,pos):NULL;
+        if(!m||!m->hp||cmd[pos].kind||cmd[pos].slot>=4||m->recharge||m->status==C3_GB_SLEEP||m->moves[cmd[pos].slot]!=MOVE_FOCUS_PUNCH)continue;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is tightening its\nfocus!",who(b,pos)))goto failed;}
     /* fn_8022FE20: a Rage ends before anyone acts unless Rage (99) is the
      * move chosen again. */
     for(unsigned pos=0;pos<4;++pos){C3GeneralMon *m=at(b,pos);
