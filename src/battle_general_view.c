@@ -84,7 +84,9 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
         snprintf(e->text, sizeof e->text, "%s", g->text);
         switch (g->kind) {
         case C3_GB_EVENT_MOVE:
-            e->kind = C3_PREVIEW_EVENT_MOVE; e->move = g->move;
+            /* Named, but played only when it works (play_by, below). */
+            e->kind = C3_PREVIEW_EVENT_MESSAGE; e->move = g->move;
+            if (g->special && e->actor < 4) { e->kind = C3_PREVIEW_EVENT_STATUS; e->target = e->actor; e->effect = g->special; }
             v->group = v->sequence; v->last_move = g->move; v->last_actor = e->actor;
             v->last_move_group = v->group;
             break;
@@ -144,6 +146,13 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
                 e->effect = status_special(g->status);
             }
             break;
+        }
+        if (g->play_by && g->play_by <= 4) {
+            /* The event that names the move, or hands it to another user. */
+            e->kind = C3_PREVIEW_EVENT_MOVE; e->move = g->play_move; e->effect = 0;
+            e->actor = (uint8_t)(g->play_by - 1u);
+            e->target = g->play_at < 4 ? g->play_at : C3_PREVIEW_NO_SLOT;
+            v->group = v->sequence; v->last_move = e->move; v->last_actor = e->actor; v->last_move_group = v->group;
         }
         memcpy(e->stages, v->stages, sizeof e->stages);
         e->group = v->group;

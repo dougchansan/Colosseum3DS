@@ -307,6 +307,13 @@ typedef struct C3GeneralEvent {
      * closes only after the aura), it never times out. */
     uint16_t special, waza_effect;
     uint8_t cutin, hold;
+    /* The move's animation plays with this event (attackanimation, fn_80226FD4:
+     * only a move that works): play_move, by position play_by - 1 (0: none)
+     * at position play_at. A move that misses, fails or is blocked has only
+     * its texts. On a MOVE event `special` is played instead (a Curse on its
+     * own user). */
+    uint8_t play_by, play_at;
+    uint16_t play_move;
     char text[96];
 } C3GeneralEvent;
 

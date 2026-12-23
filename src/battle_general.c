@@ -319,6 +319,20 @@ static int say(C3GeneralBattle *b,C3GeneralEventKind kind,unsigned actor,unsigne
     va_list ap;va_start(ap,f);vsnprintf(e->text,sizeof e->text,f,ap);va_end(ap);
     return 1;
 }
+/* attackanimation (op 09, fn_80226FD4) plays a move only when it is neither a
+ * miss, a failure nor without effect (fightWazaIsHit: 0x40, 0x43, 0x45). The
+ * event that names it, or the line that hands it to another user (Snatch,
+ * Magic Coat), is told first; this says it plays there, from a at d. The
+ * first target it works on counts. i: the event's index, as event_count was
+ * before it (a full log has none). */
+static void plays(C3GeneralBattle *b,uint32_t i,unsigned a,unsigned d,uint16_t id)
+{
+    if(i>=b->event_count||b->events[i].play_by)return;
+    b->events[i].play_by=(uint8_t)(a+1u);b->events[i].play_at=(uint8_t)d;b->events[i].play_move=id;
+}
+static void plays_not(C3GeneralBattle *b,uint32_t i)
+{if(i<b->event_count){C3GeneralEvent *e=&b->events[i];e->play_by=e->play_at=0;e->play_move=0;}}
+static int fails(C3GeneralBattle *b,uint32_t i,unsigned a){plays_not(b,i);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");}
 /* The positions before a new log starts (log_start_*): the HUD's state
  * until the log's first event is shown. */
 static void begin_log(C3GeneralBattle *b)
@@ -557,6 +571,7 @@ static unsigned weather_now(const C3GeneralBattle *b,int check)
 #define MOVE_WHIRLPOOL 250u
 #define MOVE_DIVE 291u
 #define MOVE_BOUNCE 340u
+#define MOVE_TELEPORT 100u
 static int two_turn(uint16_t e)
 {return e==E_RAZOR_WIND||e==E_SKY_ATTACK||e==E_SKULL_BASH||e==E_SOLARBEAM||e==E_SEMI_INVULNERABLE;}
 /* fn_80216874's move dispatch: Fly / Bounce set status 0x1F, Dig 0x20, Dive 0x21. */
@@ -2100,6 +2115,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!(y&&y->ability==AB_SOUNDPROOF)&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;}
     /* Sleep Talk's (0x80376FA6) comes first in any case. */
     if(be16(mv+26)==E_SLEEP_TALK&&x->status==C3_GB_SLEEP&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;
+    uint32_t told=b->event_count;
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
@@ -2150,6 +2166,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             cid=from[r];}
         const uint8_t *cm=move_row(p,cid);
         if(!cm)return 0;
+        /* Nature Power and Mirror Move have no animation of their own. */
+        if(effect==E_METRONOME||effect==E_ASSIST||talk)plays(b,told,a,c.target,id);
         c3_battle_pack_move_name(p,cid,cn);
         if(effect==E_NATURE_POWER&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s turned into %s!",name,cn))return 0;
         /* fn_8022B2CC: range 0 or 3 a random foe, else the first one up;
@@ -2160,6 +2178,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c.target=nf?(uint8_t)foes[0]:255;aimed=1;
             if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}
             if(cm[3]==0)c.target=followed(b,a,c.target);}   /* after the draw */
+        told=b->event_count;
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         /* The called move's own PP test (0x7662); none is taken from it. */
         if(talk&&!x->pp[c.slot]&&cid!=SHADOW_RUSH)
@@ -2186,6 +2205,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!m||!m->hp||m->snatch!=k)continue;
             m->snatch=0;thief=q;
             if(x->ability==AB_PRESSURE)spend_known(m,MOVE_SNATCH,1);
+            told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
         if(thief!=NO_MON){
             if(range==5)x->last_move=before_last;
@@ -2203,6 +2223,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * (fn_802128D0: the weather 1 test before fn_8022B2CC picks its target). */
     if(two_turn(effect)&&!charged&&c.slot<4&&!(effect==E_SOLARBEAM&&weather_now(b,1)==W_SUN)){
         int ok;const char *n=who(b,a);
+        plays(b,told,a,c.target,id);
         x->charge=(uint8_t)(c.slot+1u);x->called_move=called;x->charge_target=c.target;x->vanish=(uint8_t)vanish_of(id);
         switch(effect){
         case E_RAZOR_WIND:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s whipped up a whirlwind!",n);break;
@@ -2225,11 +2246,12 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * field, or either already helped, fails (#120). */
     if(effect==E_HELPING_HAND){unsigned q=a^1u;C3GeneralMon *y=b->active_count>1?at(b,q):NULL;
         if(!y||!y->hp||x->helping||y->helping)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-        y->helping=1;return say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is ready to help %s!",who(b,a),who(b,q));}
+        plays(b,told,a,q,id);y->helping=1;return say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is ready to help %s!",who(b,a),who(b,q));}
     /* Magic Coat (fn_80214E50, 0x75ED): fails as Snatch does; no draw. */
     if(effect==E_MAGIC_COAT){int later=0;char mn[C3_GB_NAME];
         for(unsigned q=0;q<4;++q)later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);
         if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        plays(b,told,a,c.target,id);
         x->coat=1;c3_battle_pack_move_name(p,id,mn);
         {unsigned foe=(1u-a/2u)*2u;move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);}
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s shrouded itself\nin %s!",who(b,a),mn);}
@@ -2240,6 +2262,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(m&&m->snatch>last)last=m->snatch;
             later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);}
         if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        plays(b,told,a,c.target,id);
         x->snatch=(uint8_t)(last+1u);
         move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s waits for its target\nto make a move!",who(b,a));}
@@ -2247,12 +2270,14 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * (0xED) is up; else 0x7647 after the attack string, no accuracy roll. */
     if(effect==E_FAKE_OUT&&!x->fresh)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     /* Bide (setbide, fn_8021B760): the lock is set, no line of its own. */
-    if(effect==E_BIDE&&!biding&&c.slot<4){cancel_multi(x);x->bide=(uint8_t)(c.slot+1u);x->called_move=called;return 1;}
+    if(effect==E_BIDE&&!biding&&c.slot<4){plays(b,told,a,c.target,id);cancel_multi(x);x->bide=(uint8_t)(c.slot+1u);x->called_move=called;return 1;}
     /* Curse (0x80377269), not a Ghost's: Speed -1, Attack +1, Defense +1,
      * each with its line, a stage at its limit too; it fails only with all
-     * three there. No draw; Mist and Clear Body do not stop it. */
+     * three there. No draw; Mist and Clear Body do not stop it. Special
+     * 0x2D (playanimation 0x1A) in place of the move's own animation. */
     if(effect==E_CURSE&&!is_ghost(x)){
         if(x->stages[4]<=-6&&x->stages[0]>=6&&x->stages[1]>=6)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        if(told<b->event_count)b->events[told].special=0x2D;
         return change_stage(b,a,4,-1)&&change_stage(b,a,0,1)&&change_stage(b,a,1,1);}
     /* A Ghost's (0x8037730B): no accuracy roll, past Protect; a hidden or
      * already cursed target fails it. Half its max HP, down to a faint. */
@@ -2261,7 +2286,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
         unsigned d=one[0];C3GeneralMon *y=at(b,d);
         if(!y||(y->vanish&&y->locked_by!=a+1u)||y->cursed)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-        landing_start(b,land,d);y->cursed=1;
+        plays(b,told,a,d,id);landing_start(b,land,d);y->cursed=1;
         if(!hurt_as(b,a,x->max_hp/2u,0,0)||
            !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s cut its own HP and\nlaid a CURSE on %s!",who(b,a),who(b,d)))return 0;
         move_landed(b,p,a,d,chosen,id,mv[2]);
@@ -2280,6 +2305,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!hurt_as(b,a,x->hp,0,0))return 0;
         if(guarded){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;}
         else{int low0=at_floor(b,d,0),low2=at_floor(b,d,2);
+            plays(b,told,a,d,id);
             if((!low0&&!lower_stage(b,d,0,-2,1))||
                (!low2&&!lower_stage(b,d,2,-2,y->ability!=AB_CLEAR_BODY&&y->ability!=AB_WHITE_SMOKE&&!b->mist[d/2])))return 0;
             const uint8_t *cm=move_row(p,chosen);
@@ -2302,6 +2328,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!hit){if(!miss_line(b,p,a,d,id,mv,&immune))return 0;continue;}
             if(b->safeguard[d/2]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;continue;}
             if(!roll(b,4,&r))return 0;
+            plays(b,told,a,d,id);
             y->confusion=(uint8_t)(2+r);move_landed(b,p,a,d,chosen,id,mv[2]);
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}
         return 1;}
@@ -2315,33 +2342,37 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned d=one[0];
         if(b->future[d])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         if(!damage(b,p,a,d,id,mv,power,0,&v,NULL,NULL,NULL))return 0;
+        plays(b,told,a,d,id);
         b->future[d]=3;b->future_by[d]=(uint8_t)a;b->future_move[d]=id;b->future_damage[d]=v;
         move_landed(b,p,a,d,chosen,id,mv[2]);
         return id==MOVE_DOOM_DESIRE?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s chose\n%s as its destiny!",who(b,a),name):
                                     say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s foresaw an attack!",who(b,a));}
-    /* Self / side moves. */
+    /* Self / side moves: played unless they fail or no stage can move. */
     if(!power&&(range==2||range==5||range==7||self)){
-        if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
+        #define ROOM(stat) (x->stages[stat]<6)
+        plays(b,told,a,c.target,id);
+        if(is_stat&&self){if(x->stages[effect_stage[s]]==(delta>0?6:-6))plays_not(b,told);
+            return change_stage(b,a,effect_stage[s],delta);}
         switch(effect){
         case E_HAZE:for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);if(m)memset(m->stages,0,sizeof m->stages);}
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"All stat changes were eliminated!");
         case E_REFLECT:case E_LIGHT_SCREEN:{unsigned k=effect==E_LIGHT_SCREEN;
-            if(b->screens[a/2][k])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(b->screens[a/2][k])return fails(b,told,a);
             b->screens[a/2][k]=5;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s raised its team's %s!",who(b,a),k?"Sp. Def":"Defense");}
         /* #120. Focus Energy (0x803769A4): joutai 0x0F once, 0x7593. */
         case E_FOCUS_ENERGY:
-            if(x->focus_energy)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(x->focus_energy)return fails(b,told,a);
             x->focus_energy=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is getting pumped!",who(b,a));
         /* Mud Sport and Water Sport (fn_802149B8, 0x75F1 / 0x75F2): fail
          * only when this Pokemon already has the same one. Charge
          * (WS_JUUDEN, 0x75D6) never fails: used again, it starts over. */
         case E_MUD_SPORT:case E_WATER_SPORT:{uint8_t *f=effect==E_MUD_SPORT?&x->mud_sport:&x->water_sport;
-            if(*f)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(*f)return fails(b,told,a);
             *f=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's power was weakened!",effect==E_MUD_SPORT?"Electricity":"Fire");}
         /* Spikes (fn_802182D4): a layer more on the other side's ground, up
          * to three; no roll, nobody need be there. 0x75C4. */
         case E_SPIKES:{unsigned o=1u-a/2u;
-            if(b->spikes[o]>=3)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(b->spikes[o]>=3)return fails(b,told,a);
             ++b->spikes[o];move_landed(b,p,a,alive(b,o*2u)?o*2u:o*2u+1u,chosen,id,mv[2]);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s\nteam had SPIKES scattered around it!",side_word(b,o));}
         /* Perish Song (fn_80218018): everyone out, the user and its partner
          * too, but for those already counting and the Soundproof; it fails
@@ -2351,7 +2382,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
                 if(m&&m->hp&&!m->perish&&m->ability!=AB_SOUNDPROOF){m->perish=4;++took;}}
             spend_known(x,MOVE_PERISH_SONG,pressure_count(b,a,0));   /* done or not */
-            if(!took)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!took)return fails(b,told,a);
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"All affected POK\xC3\xA9MON will faint in\nthree turns!"))return 0;
             for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
                 if(m&&m->hp&&m->ability==AB_SOUNDPROOF&&!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"%s's %s\nblocks %s!",who(b,q),ability_name(m->ability),name))return 0;}
@@ -2359,7 +2390,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Belly Drum (fn_80217434): half its max HP, which must leave some,
          * for Attack +6 from any lower stage. No roll. 0x75CB. */
         case E_BELLY_DRUM:{unsigned half=x->max_hp/2u?x->max_hp/2u:1u,before;int was=x->stages[0];
-            if(was>=6||x->hp<=half)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(was>=6||x->hp<=half)return fails(b,told,a);
             x->stages[0]=6;if(!hurt_as(b,a,half,0,0))return 0;
             before=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s cut its own HP and\nmaximized ATTACK!",who(b,a)))return 0;
@@ -2367,18 +2398,20 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             return 1;}
         /* Stockpile (fn_8021C490, 0x75A4 / 0x75A5): up to three, no stage. */
         case E_STOCKPILE:
+            if(x->stockpile>=3)plays_not(b,told);
             if(x->stockpile>=3)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s can't STOCKPILE\nany more!",who(b,a));
             ++x->stockpile;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s STOCKPILED %u!",who(b,a),x->stockpile);
         /* Swallow (fn_8021C190): max HP / 4, 2 or 1 for a stock of 1, 2 or
          * 3. It is used up at full HP too (0x7659, 0x7577). */
         case E_SWALLOW:{unsigned amount=x->stockpile>=3?x->max_hp:x->stockpile==2?x->max_hp/2u:x->max_hp/4u;
+            if(!x->stockpile||x->hp>=x->max_hp)plays_not(b,told);
             if(!x->stockpile)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed to SWALLOW a thing!");
             x->stockpile=0;
             if(x->hp>=x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's HP is full!",who(b,a));
             heal(b,a,amount?amount:1u);return 1;}
         /* Refresh (fn_80216364, 0x75D8): poison, burn and paralysis only. */
         case E_REFRESH:
-            if(!x->status||x->status==C3_GB_SLEEP||x->status==C3_GB_FREEZE)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!x->status||x->status==C3_GB_SLEEP||x->status==C3_GB_FREEZE)return fails(b,told,a);
             x->status=0;x->status_turns=0;x->toxic_count=0;
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's status returned\nto normal!",who(b,a));
         /* Heal Bell and Aromatherapy (fn_8021847C, 0x765F / 0x75F4): the
@@ -2400,22 +2433,22 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             for(unsigned q=(1u-a/2u)*2u,e=q+2u;q<e;++q){const C3GeneralMon *m=at(b,q);
                 for(unsigned k=0;m&&m->hp&&k<4;++k)shared|=x->moves[k]!=0x163&&slot_of(m,x->moves[k])>=0;}
             if(!x->imprison)spend_known(x,MOVE_IMPRISON,pressure_count(b,a,1));
-            if(x->imprison||!shared)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(x->imprison||!shared)return fails(b,told,a);
             x->imprison=1;
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sealed the\nopponent's move!",who(b,a));}
         /* Wish (fn_80215AEC): one at a position; nothing is said. */
         case E_WISH:
-            if(b->wish[a])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(b->wish[a])return fails(b,told,a);
             b->wish[a]=2;b->wish_by[a]=b->active[a/2][a%2];return 1;
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
         case E_INGRAIN:
-            if(x->rooted)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(x->rooted)return fails(b,told,a);
             x->rooted=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s planted its roots!",who(b,a));
         /* Baton Pass: only an empty bench fails it, not Mean Look or
          * Ingrain. The hero's choice stops the turn (turn_rest). */
         case E_BATON_PASS:{int n=next_healthy(b,a/2,a%2);
-            if(n<0)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(n<0)return fails(b,told,a);
             if(a/2==0&&b->choose_replace&&!b->link&&!b->info.cpu_side0){b->passing=1;b->replace_pending=(uint8_t)(1u<<a);return 1;}
             {const uint8_t *ai=ai_row(b,p,a/2);if(ai)n=ai_select_dasu(b,p,ai,a/2,NULL,1);}
             return n>=0&&baton_pass(b,p,a,(unsigned)n);}
@@ -2429,7 +2462,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * the terrain's until it leaves the field; having it in either
          * fails it. No roll. */
         case E_CAMOUFLAGE:{uint8_t ty=terrain_table[terrain_of(b)].type;
-            if(x->types[0]==ty||x->types[1]==ty)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(x->types[0]==ty||x->types[1]==ty)return fails(b,told,a);
             return retype(b,a,ty);}
         /* Conversion 2 (0x80376F2C, fn_80219354): both types become one that
          * the last move to land on it is weak against (0x42) or cannot touch
@@ -2441,22 +2474,23 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(lv&&q&&(two_turn(be16(lv+26))||be16(lv+26)==E_BIDE)&&(q->charge||q->bide||q->rampage))lv=NULL;
             for(unsigned ty=0;lv&&ty<18;++ty){unsigned code=x->landed_type<18?be16(p->bytes+p->types_at+x->landed_type*TYPE_ROW+8+ty*2u):0;
                 if((code==0x42||code==0x43)&&ty!=x->types[0]&&ty!=x->types[1])fit[k++]=(uint8_t)ty;}
-            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!k)return fails(b,told,a);
             if(!roll(b,k,&r))return 0;
             return retype(b,a,fit[r]);}
         /* Defense Curl (WS_MARUKUNARU, 0x1A) and Minimize (WS_CHIISAKUNARU,
          * 0x23): the flag stays set even when the stage won't go higher. */
-        case E_DEFENSE_CURL:x->curled=1;return change_stage(b,a,1,1);
-        case E_MINIMIZE:x->minimized=1;return change_stage(b,a,6,1);
+        case E_DEFENSE_CURL:x->curled=1;if(!ROOM(1))plays_not(b,told);return change_stage(b,a,1,1);
+        case E_MINIMIZE:x->minimized=1;if(!ROOM(6))plays_not(b,told);return change_stage(b,a,6,1);
         /* Safeguard (fn_802178F4, side 0x4B) and Mist (fn_8021A764, 0x4C):
          * 5 turns for the user's side; already up, the move fails. */
         case E_SAFEGUARD:
-            if(b->safeguard[a/2])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(b->safeguard[a/2])return fails(b,told,a);
             b->safeguard[a/2]=5;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s covered by a veil!",side_word(b,a/2));
         case E_MIST:
-            if(b->mist[a/2])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(b->mist[a/2])return fails(b,told,a);
             b->mist[a/2]=5;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s became shrouded in MIST!",side_word(b,a/2));
         case E_RESTORE_HP:case E_SOFTBOILED:case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:{
+            if(x->hp==x->max_hp)plays_not(b,told);
             if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's HP is full!",who(b,a));
             /* Morning Sun, Synthesis, Moonlight: half in clear weather, 2/3
              * in sun, a quarter in other weather (Ruby / Sapphire's
@@ -2464,28 +2498,33 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             unsigned amount=x->max_hp/2u,w=weather_now(b,1);
             if((effect==E_MORNING_SUN||effect==E_SYNTHESIS||effect==E_MOONLIGHT)&&w)amount=w==W_SUN?x->max_hp*20u/30u:x->max_hp/4u;
             heal(b,a,amount?amount:1u);return 1;}
-        case E_RAIN_DANCE:case E_SUNNY_DAY:case E_SANDSTORM:case E_HAIL:
-            return set_weather(b,a,effect==E_SUNNY_DAY?W_SUN:effect==E_RAIN_DANCE?W_RAIN:effect==E_SANDSTORM?W_SAND:W_HAIL);
+        case E_RAIN_DANCE:case E_SUNNY_DAY:case E_SANDSTORM:case E_HAIL:{
+            unsigned w=effect==E_SUNNY_DAY?W_SUN:effect==E_RAIN_DANCE?W_RAIN:effect==E_SANDSTORM?W_SAND:W_HAIL;
+            if(b->weather==w)plays_not(b,told);
+            return set_weather(b,a,w);}
         case E_REST:
+            if(x->status==C3_GB_SLEEP||kept_awake(b,x)||status_guard(x,C3_GB_SLEEP))plays_not(b,told);
             if(x->status==C3_GB_SLEEP)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is already asleep!",who(b,a));   /* a stolen one's */
             if(kept_awake(b,x))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,awake_text(x),who(b,a));
             if(status_guard(x,C3_GB_SLEEP))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s stayed awake using its %s!",who(b,a),ability_name(x->ability));
-            if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(x->hp==x->max_hp)return fails(b,told,a);
             x->status=C3_GB_SLEEP;x->status_turns=3;heal(b,a,x->max_hp);
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s slept and became healthy!",who(b,a));
         case E_PROTECT:case E_ENDURE:x->protect=effect==E_PROTECT?1:2;
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s %s itself!",who(b,a),effect==E_PROTECT?"protected":"braced");
-        case E_BULK_UP:return change_stage(b,a,0,1)&&change_stage(b,a,1,1);
-        case E_CALM_MIND:return change_stage(b,a,2,1)&&change_stage(b,a,3,1);
-        case E_DRAGON_DANCE:return change_stage(b,a,0,1)&&change_stage(b,a,4,1);
-        case E_COSMIC_POWER:return change_stage(b,a,1,1)&&change_stage(b,a,3,1);
+        case E_BULK_UP:if(!ROOM(0)&&!ROOM(1))plays_not(b,told);return change_stage(b,a,0,1)&&change_stage(b,a,1,1);
+        case E_CALM_MIND:if(!ROOM(2)&&!ROOM(3))plays_not(b,told);return change_stage(b,a,2,1)&&change_stage(b,a,3,1);
+        case E_DRAGON_DANCE:if(!ROOM(0)&&!ROOM(4))plays_not(b,told);return change_stage(b,a,0,1)&&change_stage(b,a,4,1);
+        case E_COSMIC_POWER:if(!ROOM(1)&&!ROOM(3))plays_not(b,told);return change_stage(b,a,1,1)&&change_stage(b,a,3,1);
         /* Follow Me (fn_802165B4, 0x75D5): never fails; the side's last
          * user of it counts. */
         case E_FOLLOW_ME:b->follow[a/2]=(uint8_t)(a+1u);
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s became the center\nof attention!",who(b,a));
         case E_SPLASH:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
-        default:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
+        default:if(id==MOVE_TELEPORT)plays_not(b,told);   /* 0x8037793B has no animation */
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
         }
+        #undef ROOM
     }
     /* Damp (fn_8021D090, 0x7604): Selfdestruct and Explosion end here, PP
      * spent and nobody hurt. The holder counts as their target, hit. */
@@ -2494,7 +2533,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             landing_start(b,land,h);y->landed_move=id;y->landed_type=(uint8_t)move_type(b,id,mv);y->landed_by=(uint8_t)(a+1u);
             move_landed(b,p,a,h,chosen,id,y->landed_type);
             c3_battle_pack_move_name(p,id,mn);
-            return say(b,C3_GB_EVENT_MESSAGE,h,a,0,"%s's %s\nprevents %s from using\n%s!",who(b,h),ability_name(y->ability),who(b,a),mn);}}
+            return say(b,C3_GB_EVENT_MESSAGE,h,a,0,"%s's %s\nprevents %s from using\n%s!",who(b,h),ability_name(y->ability),who(b,a),mn);}
+        /* The user's blast (0x80376171) whatever becomes of the targets. */
+        plays(b,told,a,c.target,id);}
     /* Counter / Mirror Coat (fightSeqAimStoredTarget, fight_range_candidate
      * _80219838): the position that last hit the user physically /
      * specially this turn, a foe still standing there, is the target;
@@ -2550,6 +2591,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(y->coat&&mv[8]==1){char bn[C3_GB_NAME];unsigned back=a;
             c3_battle_pack_move_name(p,id,bn);y->coat=0;
             if(x->ability==AB_PRESSURE)spend_known(y,MOVE_MAGIC_COAT,1);
+            told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
             if(!passed)x->last_move=before_last;   /* as with Snatch */
             land->a=d;
@@ -2591,6 +2633,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * Bide stores the target's loss; Counter does not see it. */
         if(effect==E_PAIN_SPLIT){
             if(y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+            plays(b,told,a,d,id);
             unsigned half=((unsigned)x->hp+y->hp)/2u;
             if(y->hp>half)bide_store(y,y->hp-half,a);
             if(!set_hp(b,a,half)||!set_hp(b,d,half)||
@@ -2608,6 +2651,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             const int seen=!y->vanish||sure;
             if(seen)x->last_move=0xFFFFu;
             if(!seen||k>3||!can_mimic(p,x,y)){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+            plays(b,told,a,d,id);
             x->own_pp[k]=x->pp[k];
             x->mimicked|=(uint8_t)(1u<<k);x->moves[k]=lm;
             {unsigned most=move_row(p,lm)[1];x->pp[k]=x->pp_max[k]=(uint8_t)(most<5u?most:5u);}
@@ -2668,7 +2712,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!critical_roll(b,x,y,id,mv,&critical)||!roll(b,16,&r))return 0;
                 if(critical)v*=2u;
                 v=v*(100u-r)/100u;if(!v)v=1;
-                ++strikes;bide_store(y,v,a);
+                ++strikes;plays(b,told,a,d,id);bide_store(y,v,a);
                 if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack!",m->name)||!hurt_as(b,d,v,1,0))return 0;
                 if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
                 y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
@@ -2679,8 +2723,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!strikes&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
             continue;}
         if(!power){
-            if(is_stat&&!self){int kept=!at_floor(b,d,effect_stage[s]);
+            if(is_stat&&!self){int kept=!at_floor(b,d,effect_stage[s]),was=y->stages[effect_stage[s]];
                 if(!lower_stage(b,d,effect_stage[s],delta,1))return 0;
+                if(y->stages[effect_stage[s]]!=was)plays(b,told,a,d,id);
                 if(kept)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
                 continue;}
             /* Safeguard on the target's side: the status moves' scripts jump
@@ -2690,7 +2735,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;
                 continue;
             }
-            met=d;int kept=1;
+            met=d;int kept=1,show=-1;   /* show: played, where that is not kept */
             switch(effect){
             case E_SLEEP:if(!inflict(b,d,C3_GB_SLEEP))return 0;break;
             case E_POISON:if(!inflict(b,d,C3_GB_POISON))return 0;break;
@@ -2701,9 +2746,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;
                 break;
             /* Clear Body tells of itself once a move (status 0x113). */
-            case E_TICKLE:kept=!at_floor(b,d,0)&&!at_floor(b,d,1);
+            case E_TICKLE:{int was=y->stages[0]+y->stages[1];kept=!at_floor(b,d,0)&&!at_floor(b,d,1);
                 if(!lower_stage(b,d,0,-1,1)||!lower_stage(b,d,1,-1,y->ability!=AB_CLEAR_BODY&&y->ability!=AB_WHITE_SMOKE&&!b->mist[d/2]))return 0;
-                break;
+                show=y->stages[0]+y->stages[1]!=was;break;}
             /* #120. Mean Look, Block, Spider Web (fn_802249B8 case 32): joutai
              * 0x16 with the user stored; it fails on a Pokemon already held. */
             case E_MEAN_LOOK:
@@ -2728,7 +2773,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * Own Tempo (0x760B) or Safeguard (0x757D) stops and an existing
              * confusion makes silent (fn_802249B8 case 7). */
             case E_SWAGGER:case E_FLATTER:{unsigned k=effect==E_SWAGGER?0u:2u;
-                kept=y->stages[k]<6;
+                kept=y->stages[k]<6;show=1;   /* before the stage and what stops the confusion */
                 if(kept&&!change_stage(b,d,k,effect==E_SWAGGER?2:1))return 0;
                 if(y->ability==AB_OWN_TEMPO){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents confusion!",who(b,d),ability_name(y->ability)))return 0;break;}
                 if(b->safeguard[d/2]){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;break;}
@@ -2767,7 +2812,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             /* Attract (fight_range_exact_8021A6CC): Oblivious (0x7609), then
              * the same gender, in love already or no gender fails (0x7570). */
             case E_ATTRACT:
-                if(y->ability==AB_OBLIVIOUS){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents romance!",who(b,d),ability_name(y->ability)))return 0;break;}
+                if(y->ability==AB_OBLIVIOUS){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents romance!",who(b,d),ability_name(y->ability)))return 0;show=0;break;}
                 if(x->gender==y->gender||y->love||x->gender==2||y->gender==2){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->love=(uint8_t)(a+1u);
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s fell in love!",who(b,d)))return 0;
@@ -2833,6 +2878,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 break;
             default:if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But nothing happened!"))return 0;
             }
+            if(show<0?kept:show)plays(b,told,a,d,id);
             if(kept)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
             continue;
         }
@@ -2841,6 +2887,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * against a Ghost too. */
         if(effect==E_BRICK_BREAK){unsigned fs=1u-a/2u;
             if(b->screens[fs][0]||b->screens[fs][1]){b->screens[fs][0]=b->screens[fs][1]=0;
+                plays(b,told,a,d,id);
                 if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"The wall shattered!"))return 0;}}
         /* Levitate (fn_802274F0: after accuracy, before the type table; not for Struggle or
          * Shadow Rush): a damaging Ground move misses, Fissure included. */
@@ -2871,6 +2918,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_PRESENT){if(!roll(b,256,&r))return 0;
                 if(r>=204){
                     if(y->hp>=y->max_hp){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's HP is full!",who(b,d)))return 0;continue;}
+                    plays(b,told,a,d,id);
                     heal(b,d,y->max_hp/4u?y->max_hp/4u:1u);
                     if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s regained health!",who(b,d)))return 0;
                     continue;}
@@ -2903,6 +2951,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if((effect==E_SUPER_FANG||effect==E_DRAGON_RAGE||effect==E_SONICBOOM||effect==E_LEVEL_DAMAGE||effect==E_OHKO||
             effect==E_COUNTER||effect==E_MIRROR_COAT||effect==E_ENDEAVOR||effect==E_PSYWAVE||effect==E_BIDE)){
             unsigned en,ed;if(!effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}}
+        plays(b,told,a,d,id);
         unsigned hits=1;
         if(effect==E_MULTI_HIT){if(!roll(b,8,&r))return 0;hits=r<3?2:r<6?3:r<7?4:5;}
         if(effect==E_DOUBLE_HIT||effect==E_TWINEEDLE)hits=2;
@@ -4082,12 +4131,14 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(!y||!y->hp)break;
         if(!pursuer(b,cmd,pos,q))continue;
         acted[q]=1;
+        uint32_t told=b->event_count;
         if(!say(b,C3_GB_EVENT_MOVE,q,pos,MOVE_PURSUIT,"%s used %s!",who(b,q),name))return 0;
         spend_pp(x,cmd[q].slot);spend_more(x,cmd[q].slot,y->ability==AB_PRESSURE,0);
         uint32_t v=0;int critical=0,ok;unsigned num=1,den=1;
         b->pursuing=1;ok=damage(b,p,q,pos,MOVE_PURSUIT,mv,(unsigned)(int16_t)be16(mv+22),0,&v,&critical,&num,&den);b->pursuing=0;
         if(!ok)return 0;
         if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It doesn't affect %s...",who(b,pos)))return 0;continue;}
+        plays(b,told,q,pos,MOVE_PURSUIT);
         /* No Counter / Mirror Coat record: leaving the field clears it. */
         unsigned before=y->hp;
         if(!hurt_as(b,pos,v,1,0))return 0;

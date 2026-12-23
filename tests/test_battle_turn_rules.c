@@ -34,6 +34,29 @@ static void move_row(unsigned id, int priority, unsigned range, unsigned power)
 
 /* A double battle, every Pokemon with the same sturdy stats: HP 999, Atk,
  * Def, SpA, SpD 100, Speed by position; no critical hits. */
+/* Every turn of this file: a move whose first consequence is HP lost plays
+ * its animation there; one that comes to nothing at once plays none
+ * (attackanimation, fn_80226FD4). Explosion's user goes off either way. */
+static void check_log(const C3GeneralBattle *b, const C3BattlePack *p)
+{
+    for (uint32_t i = 0; i + 1 < b->event_count; ++i) {
+        const C3GeneralEvent *e = &b->events[i], *n = e + 1; int lost = 0;
+        if (e->play_by) CHECK(e->play_by <= 4 && e->play_move && e->text[0]);
+        if (e->kind != C3_GB_EVENT_MOVE) continue;
+        const uint8_t *row = p->bytes + 128 + e->move * 56; if ((row[26] << 8 | row[27]) == 7) continue;
+        for (uint32_t k = i + 1; k < b->event_count && b->events[k].kind != C3_GB_EVENT_MOVE; ++k) lost |= b->events[k].damage != 0;
+        if (strstr(n->text, "critical") && i + 2 < b->event_count) ++n;
+        if (n->kind == C3_GB_EVENT_HP && n->damage && n->actor != e->actor) CHECK(e->play_by == e->actor + 1 && e->play_at == n->actor && e->play_move == e->move);
+        if (!lost && b->active_count < 3 && row[3] != 4 && row[3] != 6 && (strstr(n->text, "missed!") || strstr(n->text, "doesn't affect") || strstr(n->text, "it failed!"))) CHECK(!e->play_by);
+    }
+}
+static int logged_turn(C3GeneralBattle *b, const C3BattlePack *p, const C3GeneralCommand c[2], char *e)
+{
+    const int ok = c3_general_battle_turn(b, p, c, e);
+    if (ok) check_log(b, p);
+    return ok;
+}
+#define c3_general_battle_turn logged_turn
 static void setup(C3GeneralBattle *b, uint32_t seed, const unsigned speed[4], unsigned party_count)
 {
     make_party(party, 1, 50, party_count, 0);
@@ -6903,6 +6926,137 @@ static void check_pressure(C3GeneralBattle *b)
     for (unsigned who = 0; who < 2; ++who) { chase_setup(b, 9009); hero_at(b, 0)->ability = who ? 0x2E : 0x04; const unsigned pp = mark(b)->pp[0]; chase_turn(b, go2, stay, chase0, rest_foe); CHECK(uses_of(b, 2, 228) == 1 && mark(b)->pp[0] == pp - 1 - who); }
 }
 
+/* attackanimation (fn_80226FD4) by fightWazaIsHit: what a move that works
+ * plays, from whom and at whom, and that nothing else does. */
+#define PL(name, body) static void pl_##name(C3GeneralBattle *b) { body; }
+PL(hidden, mark(b)->vanish = 1) PL(both_hidden, mark(b)->vanish = other_foe(b)->vanish = 1) PL(all_hidden, mark(b)->vanish = other_foe(b)->vanish = partner(b)->vanish = 1)
+PL(levitate, mark(b)->ability = 0x1A) PL(ghost, mark(b)->types[0] = mark(b)->types[1] = 7) PL(volt, mark(b)->ability = 0x0A) PL(quiet, mark(b)->ability = 0x2B) PL(damp, mark(b)->ability = 6)
+PL(sturdy, mark(b)->ability = 5) PL(higher, mark(b)->level = 90) PL(poisoned, mark(b)->status = C3_GB_POISON) PL(veil, b->safeguard[1] = 5) PL(insomnia, mark(b)->ability = 0x0F)
+PL(low0, mark(b)->stages[0] = -6) PL(low01, mark(b)->stages[0] = mark(b)->stages[1] = -6) PL(low02, mark(b)->stages[0] = mark(b)->stages[2] = -6) PL(mist, b->mist[1] = 5) PL(clear, mark(b)->ability = 0x1D)
+PL(top0, lead(b)->stages[0] = 6) PL(top1, lead(b)->stages[1] = 6) PL(top2, lead(b)->stages[2] = 6) PL(top6, lead(b)->stages[6] = 6)
+PL(top01, lead(b)->stages[0] = lead(b)->stages[1] = 6) PL(top23, lead(b)->stages[2] = lead(b)->stages[3] = 6) PL(top04, lead(b)->stages[0] = lead(b)->stages[4] = 6) PL(top13, lead(b)->stages[1] = lead(b)->stages[3] = 6)
+PL(cursed_out, pl_top01(b); lead(b)->stages[4] = -6) PL(is_ghost, lead(b)->types[0] = 7) PL(cursed, pl_is_ghost(b); mark(b)->cursed = 1)
+PL(dizzy, mark(b)->confusion = 4) PL(all_dizzy, mark(b)->confusion = other_foe(b)->confusion = partner(b)->confusion = 4) PL(waits, b->future[2] = 3; b->future_by[2] = 1; b->future_move[2] = 354; b->future_damage[2] = 1)
+PL(walls, b->screens[0][0] = b->screens[0][1] = 3) PL(their_wall, b->screens[1][0] = 3) PL(wall_ghost, pl_ghost(b); pl_their_wall(b)) PL(pumped, lead(b)->focus_energy = 1) PL(muddy, lead(b)->mud_sport = lead(b)->water_sport = 1) PL(laid, b->spikes[1] = 3)
+PL(sung, for (unsigned q = 0; q < 4; ++q) ab_mon(b, q)->perish = 3) PL(half, lead(b)->hp = 400) PL(hurt, lead(b)->hp = 500) PL(stock3, lead(b)->stockpile = 3) PL(stock1, lead(b)->stockpile = 1) PL(stock_hurt, pl_stock1(b); pl_hurt(b))
+PL(sick, lead(b)->status = C3_GB_POISON) PL(sealing, lead(b)->imprison = 1) PL(wished, b->wish[0] = 2) PL(rooted, lead(b)->rooted = 1) PL(own_veil, b->safeguard[0] = b->mist[0] = 5) PL(rain, b->weather = 2; b->weather_turns = 4)
+PL(hurt_awake, pl_hurt(b); lead(b)->ability = 0x0F) PL(late, lead(b)->stats[5] = 0) PL(stale, lead(b)->fresh = 0) PL(asleep, lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4) PL(they_sleep, mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 4)
+PL(able, mark(b)->ability = 0x2E) PL(did, mark(b)->last_move = 150) PL(seeded, mark(b)->seeded_by = 1) PL(grass, mark(b)->types[0] = 12) PL(pair, lead(b)->gender = 0; mark(b)->gender = 1) PL(same, lead(b)->gender = mark(b)->gender = 1) PL(oblivious, pl_pair(b); mark(b)->ability = 0x0C)
+PL(told, mark(b)->tormented = 1; mark(b)->taunt = 2; mark(b)->trapped_by = 1; mark(b)->yawn = 2) PL(proud, mark(b)->stages[0] = 6) PL(proud_dizzy, pl_proud(b); pl_dizzy(b)) PL(all_sick, lead(b)->status = partner(b)->status = C3_GB_BURN)
+PL(bench, b->party[1][2] = b->party[1][0]; b->party[1][2].hp = 999; b->party_count[1] = 3) PL(mirrors, lead(b)->mirror_move = 353) PL(top3, lead(b)->stages[3] = 6) PL(top4, lead(b)->stages[4] = 6) PL(noisy, pl_hurt(b); partner(b)->uproar = 3)
+static void check_played(C3GeneralBattle *b)
+{
+    uint8_t *rows = pack.bytes + 128, *chart = pack.bytes + pack.types_at, keep[2] = {chart[1 * 44 + 8 + 14], chart[1 * 44 + 8 + 15]}, dark[2] = {chart[17 * 44 + 8 + 14], chart[17 * 44 + 8 + 15]};
+    const uint16_t me = 354, both = 353;
+    chart[1 * 44 + 8 + 14] = chart[17 * 44 + 8 + 14] = 0; chart[1 * 44 + 8 + 15] = chart[17 * 44 + 8 + 15] = 0x43;   /* FIGHT and DARK do nothing to a Ghost */
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(182, 111, 0, 0, 5, 0); rows[182 * 56] = 3; typed_row(both, 0, 40, 1, 4, 0); rows[150 * 56 + 13] = 1;
+    static const struct { uint16_t effect; uint8_t power, type, range, foe; Prep more; uint8_t by, at; } cases[] = {
+        /* Hits, and what stops them. */
+        {0, 40, 1, 0, 150, NULL, 1, 2}, {0, 40, 1, 0, 182, NULL, 0, 0}, {0, 40, 1, 0, 150, pl_hidden, 0, 0}, {0, 40, 4, 0, 150, pl_levitate, 0, 0}, {0, 40, 1, 0, 150, pl_ghost, 0, 0}, {0, 40, 13, 0, 150, pl_volt, 0, 0},
+        {87, 1, 1, 0, 150, pl_ghost, 0, 0}, {87, 1, 1, 0, 150, NULL, 1, 2}, {38, 1, 1, 0, 150, pl_sturdy, 0, 0}, {38, 1, 1, 0, 150, pl_higher, 0, 0}, {104, 10, 1, 0, 150, NULL, 1, 2}, {29, 10, 1, 0, 150, NULL, 1, 2}, {151, 40, 12, 0, 150, NULL, 1, 2},
+        {0, 40, 1, 4, 150, NULL, 1, 2}, {0, 40, 1, 4, 150, pl_hidden, 1, 3}, {0, 40, 1, 4, 150, pl_both_hidden, 0, 0}, {126, 1, 4, 6, 150, NULL, 1, 2},
+        {7, 40, 1, 6, 150, NULL, 1, 2}, {7, 40, 1, 6, 150, pl_all_hidden, 1, 2}, {7, 40, 1, 6, 150, pl_damp, 0, 0},
+        {158, 40, 1, 0, 150, NULL, 1, 2}, {158, 40, 1, 0, 150, pl_stale, 0, 0}, {89, 1, 1, 1, 150, NULL, 0, 0}, {189, 1, 1, 0, 150, pl_hurt, 1, 2}, {189, 1, 1, 0, 150, NULL, 0, 0},
+        {92, 40, 1, 0, 150, NULL, 0, 0}, {8, 40, 1, 0, 150, NULL, 0, 0}, {8, 40, 1, 0, 150, pl_they_sleep, 1, 2}, {161, 40, 1, 0, 150, NULL, 0, 0}, {161, 40, 1, 0, 150, pl_stock1, 1, 2}, {161, 40, 1, 0, 182, pl_stock1, 0, 0},
+        {154, 10, 1, 0, 150, NULL, 1, 2}, {154, 10, 1, 0, 150, pl_all_sick, 0, 0}, {186, 40, 1, 0, 150, pl_ghost, 0, 0}, {186, 40, 1, 0, 150, pl_wall_ghost, 1, 2}, {186, 40, 1, 0, 150, pl_their_wall, 1, 2},
+        /* Status and stages of the target. */
+        {1, 0, 0, 0, 150, NULL, 1, 2}, {66, 0, 0, 0, 150, NULL, 1, 2}, {33, 0, 0, 0, 150, NULL, 1, 2}, {67, 0, 0, 0, 150, NULL, 1, 2}, {167, 0, 0, 0, 150, NULL, 1, 2}, {49, 0, 0, 0, 150, NULL, 1, 2},
+        {1, 0, 0, 0, 150, pl_poisoned, 0, 0}, {66, 0, 0, 0, 150, pl_poisoned, 0, 0}, {33, 0, 0, 0, 150, pl_veil, 0, 0}, {49, 0, 0, 0, 150, pl_veil, 0, 0}, {49, 0, 0, 0, 150, pl_dizzy, 0, 0}, {1, 0, 0, 0, 150, pl_insomnia, 0, 0},
+        {18, 0, 0, 0, 150, NULL, 1, 2}, {18, 0, 0, 0, 150, pl_low0, 0, 0}, {18, 0, 0, 0, 150, pl_mist, 0, 0}, {18, 0, 0, 0, 150, pl_clear, 0, 0},
+        {205, 0, 0, 0, 150, NULL, 1, 2}, {205, 0, 0, 0, 150, pl_low0, 1, 2}, {205, 0, 0, 0, 150, pl_low01, 0, 0}, {205, 0, 0, 0, 150, pl_mist, 0, 0}, {205, 0, 0, 0, 150, pl_clear, 0, 0},
+        {118, 0, 0, 0, 150, NULL, 1, 2}, {118, 0, 0, 0, 150, pl_proud, 1, 2}, {118, 0, 0, 0, 150, pl_dizzy, 1, 2}, {118, 0, 0, 0, 150, pl_proud_dizzy, 0, 0}, {118, 0, 0, 0, 150, pl_veil, 1, 2},
+        {168, 0, 0, 0, 150, NULL, 1, 2}, {168, 0, 0, 0, 182, NULL, 0, 0}, {168, 0, 0, 0, 150, pl_low02, 0, 0}, {168, 0, 0, 0, 150, pl_mist, 1, 2},
+        {199, 0, 0, 6, 150, NULL, 1, 2}, {199, 0, 0, 6, 150, pl_dizzy, 1, 1}, {199, 0, 0, 6, 150, pl_all_dizzy, 0, 0}, {148, 40, 1, 0, 150, NULL, 1, 2}, {148, 40, 1, 0, 150, pl_waits, 0, 0},
+        {91, 0, 0, 0, 150, NULL, 1, 2}, {91, 0, 0, 0, 150, pl_hidden, 0, 0}, {178, 0, 0, 0, 150, pl_able, 1, 2}, {178, 0, 0, 0, 150, NULL, 0, 0}, {191, 0, 0, 0, 150, pl_able, 1, 2}, {191, 0, 0, 0, 150, NULL, 0, 0},
+        {82, 0, 0, 0, 150, pl_did, 1, 2}, {82, 0, 0, 0, 150, NULL, 0, 0}, {84, 0, 12, 0, 150, NULL, 1, 2}, {84, 0, 12, 0, 150, pl_seeded, 0, 0}, {84, 0, 12, 0, 150, pl_grass, 0, 0}, {86, 0, 0, 0, 150, pl_did, 1, 2}, {86, 0, 0, 0, 150, NULL, 0, 0},
+        {90, 0, 0, 0, 150, pl_did, 1, 2}, {90, 0, 0, 0, 150, NULL, 0, 0}, {100, 0, 0, 0, 150, pl_did, 1, 2}, {100, 0, 0, 0, 150, NULL, 0, 0}, {120, 0, 0, 0, 150, pl_pair, 1, 2}, {120, 0, 0, 0, 150, pl_same, 0, 0}, {120, 0, 0, 0, 150, pl_oblivious, 0, 0},
+        {165, 0, 0, 0, 150, NULL, 1, 2}, {165, 0, 0, 0, 150, pl_told, 0, 0}, {175, 0, 0, 0, 150, NULL, 1, 2}, {175, 0, 0, 0, 150, pl_told, 0, 0}, {106, 0, 0, 0, 150, NULL, 1, 2}, {106, 0, 0, 0, 150, pl_told, 0, 0}, {187, 0, 0, 0, 150, NULL, 1, 2}, {187, 0, 0, 0, 150, pl_told, 0, 0},
+        {94, 0, 0, 0, 150, NULL, 1, 2}, {113, 0, 0, 0, 150, NULL, 1, 2}, {143, 0, 0, 0, 150, NULL, 1, 2}, {28, 0, 0, 0, 150, NULL, 0, 0}, {28, 0, 0, 0, 150, pl_bench, 1, 2},
+        /* The user's own, and its side's. */
+        {10, 0, 0, 5, 150, NULL, 1, 2}, {10, 0, 0, 5, 150, pl_top0, 0, 0}, {208, 0, 0, 5, 150, NULL, 1, 2}, {208, 0, 0, 5, 150, pl_top0, 1, 2}, {208, 0, 0, 5, 150, pl_top1, 1, 2}, {208, 0, 0, 5, 150, pl_top01, 0, 0},
+        {211, 0, 0, 5, 150, pl_top2, 1, 2}, {211, 0, 0, 5, 150, pl_top3, 1, 2}, {211, 0, 0, 5, 150, pl_top23, 0, 0}, {212, 0, 0, 5, 150, pl_top0, 1, 2}, {212, 0, 0, 5, 150, pl_top4, 1, 2}, {212, 0, 0, 5, 150, pl_top04, 0, 0}, {206, 0, 0, 5, 150, pl_top1, 1, 2}, {206, 0, 0, 5, 150, pl_top3, 1, 2}, {206, 0, 0, 5, 150, pl_top13, 0, 0},
+        {156, 0, 0, 5, 150, NULL, 1, 2}, {156, 0, 0, 5, 150, pl_top1, 0, 0}, {108, 0, 0, 5, 150, NULL, 1, 2}, {108, 0, 0, 5, 150, pl_top6, 0, 0}, {109, 0, 7, 0, 150, pl_is_ghost, 1, 2}, {109, 0, 7, 0, 150, pl_cursed, 0, 0},
+        {25, 0, 0, 5, 150, NULL, 1, 2}, {65, 0, 0, 5, 150, NULL, 1, 2}, {65, 0, 0, 5, 150, pl_walls, 0, 0}, {35, 0, 0, 5, 150, NULL, 1, 2}, {35, 0, 0, 5, 150, pl_walls, 0, 0}, {47, 0, 0, 5, 150, NULL, 1, 2}, {47, 0, 0, 5, 150, pl_pumped, 0, 0},
+        {201, 0, 0, 5, 150, NULL, 1, 2}, {201, 0, 0, 5, 150, pl_muddy, 0, 0}, {112, 0, 0, 7, 150, NULL, 1, 2}, {112, 0, 0, 7, 150, pl_laid, 0, 0}, {114, 0, 0, 5, 150, NULL, 1, 2}, {114, 0, 0, 5, 150, pl_sung, 0, 0}, {142, 0, 0, 5, 150, NULL, 1, 2}, {142, 0, 0, 5, 150, pl_half, 0, 0},
+        {160, 0, 0, 5, 150, NULL, 1, 2}, {160, 0, 0, 5, 150, pl_stock3, 0, 0}, {162, 0, 0, 5, 150, NULL, 0, 0}, {162, 0, 0, 5, 150, pl_hurt, 0, 0}, {162, 0, 0, 5, 150, pl_stock1, 0, 0}, {162, 0, 0, 5, 150, pl_stock_hurt, 1, 2}, {193, 0, 0, 5, 150, pl_sick, 1, 2}, {193, 0, 0, 5, 150, NULL, 0, 0},
+        {102, 0, 0, 5, 150, NULL, 1, 2}, {192, 0, 0, 5, 150, NULL, 1, 2}, {192, 0, 0, 5, 150, pl_sealing, 0, 0}, {179, 0, 0, 5, 150, NULL, 1, 2}, {179, 0, 0, 5, 150, pl_wished, 0, 0}, {174, 0, 0, 5, 150, NULL, 1, 2}, {181, 0, 0, 5, 150, NULL, 1, 2}, {181, 0, 0, 5, 150, pl_rooted, 0, 0},
+        {127, 0, 0, 5, 150, NULL, 0, 0}, {98, 0, 0, 5, 150, NULL, 1, 2}, {194, 0, 0, 5, 150, NULL, 1, 2}, {93, 0, 0, 5, 150, NULL, 0, 0}, {124, 0, 0, 5, 150, NULL, 1, 2}, {124, 0, 0, 5, 150, pl_own_veil, 0, 0}, {46, 0, 0, 5, 150, NULL, 1, 2}, {46, 0, 0, 5, 150, pl_own_veil, 0, 0},
+        {32, 0, 0, 5, 150, pl_hurt, 1, 2}, {32, 0, 0, 5, 150, NULL, 0, 0}, {136, 0, 0, 5, 150, NULL, 1, 2}, {136, 0, 0, 5, 150, pl_rain, 0, 0}, {137, 0, 0, 5, 150, pl_rain, 1, 2}, {37, 0, 0, 5, 150, pl_hurt, 1, 2}, {37, 0, 0, 5, 150, NULL, 0, 0}, {37, 0, 0, 5, 150, pl_hurt_awake, 0, 0}, {37, 0, 0, 5, 150, pl_noisy, 0, 0},
+        {111, 0, 0, 5, 150, NULL, 1, 2}, {172, 0, 0, 5, 150, NULL, 1, 2}, {85, 0, 0, 5, 150, NULL, 1, 2}, {153, 0, 0, 5, 150, NULL, 1, 2}, {26, 0, 0, 1, 150, NULL, 1, 2}, {176, 0, 0, 1, 150, NULL, 1, 1},
+        {183, 0, 0, 1, 150, NULL, 1, 2}, {183, 0, 0, 1, 150, pl_late, 0, 0}, {195, 0, 0, 1, 150, NULL, 1, 2}, {195, 0, 0, 1, 150, pl_late, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (uint32_t k = 0; k < 3; ++k) {
+        typed_row(me, cases[i].effect, cases[i].power, cases[i].type, cases[i].range, 0); rows[me * 56 + 7] = cases[i].range == 0; rows[me * 56 + 8] = rows[me * 56 + 9] = rows[me * 56 + 16] = 0;
+        pr_turn(b, spread(k) + 9301, me, 2, 0, cases[i].foe, cases[i].more);
+        const int at = event_at(b, C3_GB_EVENT_MOVE, 0, 0); if (at < 0) fprintf(stderr, "case %u: effect %u: %s / %s\n", i, cases[i].effect, b->events[0].text, b->events[1].text);
+        CHECK(at >= 0); const C3GeneralEvent *e = &b->events[at];
+        if (e->play_by != cases[i].by || (e->play_by && e->play_at != cases[i].at)) fprintf(stderr, "case %u: effect %u plays %u at %u, not %u at %u (%s / %s)\n", i, cases[i].effect, e->play_by, e->play_at, cases[i].by, cases[i].at, e->text, e[1].text);
+        CHECK(e->play_by == cases[i].by && e->play_at == cases[i].at && e->play_move == (cases[i].by ? me : 0) && !e->special);
+    }
+    /* A Curse on its own user: special 0x2D in its place, but not once all three stages are spent. */
+    typed_row(me, 109, 0, 7, 0, 0);
+    for (unsigned way = 0; way < 2; ++way) { pr_turn(b, 9302, me, 2, 0, 150, way ? pl_cursed_out : NULL); const C3GeneralEvent *e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)]; CHECK(!e->play_by && e->special == (way ? 0 : 0x2D)); }
+    /* Teleport has none; Soundproof; Baton Pass with someone to take over. */
+    typed_row(100, 153, 0, 0, 5, 0); pr_turn(b, 9303, 100, 2, 0, 150, NULL); CHECK(!b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by);
+    typed_row(173, 92, 40, 1, 0, 0); pr_turn(b, 9303, 173, 2, 0, 150, pl_asleep); { const C3GeneralEvent *e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)]; CHECK(e->play_by == 1 && e->play_at == 2); }   /* Snore, asleep */
+    typed_row(me, 0, 40, 1, 0, 0); rows[me * 56 + 16] = 1; pr_turn(b, 9304, me, 2, 0, 150, pl_quiet); CHECK(count_text(b, "blocks", -1) == 1 && !b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by); rows[me * 56 + 16] = 0;
+    { const unsigned sp[4] = {90, 1, 2, 3}; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; typed_row(me, 127, 0, 0, 5, 0);
+      setup(b, 9305, sp, 3); foes_use(b, 150); lead(b)->moves[0] = me; partner(b)->moves[1] = 150; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(b->active[0][0] == 2 && b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by == 1); }
+    {   /* By the roll: a miss, a one-hit KO, Present. */
+        unsigned seen[3][2] = {{0}};
+        for (unsigned way = 0; way < 3; ++way) for (uint32_t k = 0; k < 40; ++k) {
+            static const uint16_t effect[3] = {0, 38, 122}; typed_row(me, effect[way], way == 1 ? 1 : 40, 1, 0, way == 2 ? 0 : 50);
+            pr_turn(b, spread(k), me, 2, 0, 150, NULL); const C3GeneralEvent *e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)];
+            const int none = count_text(b, way == 2 ? "HP is full" : "missed", -1) > 0; CHECK(e->play_by == !none); ++seen[way][none];
+        }
+        for (unsigned way = 0; way < 3; ++way) CHECK(seen[way][0] && seen[way][1]);
+        typed_row(me, 122, 40, 1, 0, 0); unsigned fed = 0;   /* and the heal, of a Ghost too */
+        for (uint32_t k = 0; k < 40; ++k) { pr_turn(b, spread(k), me, 2, 0, 150, pl_ghost); mark(b)->hp = 500; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+            const int healed = count_text(b, "regained health!", -1) > 0; fed += healed; CHECK(b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by == healed); }
+        CHECK(fed && fed < 40);
+    }
+    {   /* Called moves: Metronome, Assist and Sleep Talk have their own first,
+         * Nature Power and Mirror Move none; what they call is asked by itself. */
+        static const struct { uint16_t effect, id; Prep more; uint8_t own; } calls[] = {{83, 354, NULL, 1}, {180, 354, pr_pool_all, 1}, {97, 214, pr_dreams, 1}, {9, 354, pl_mirrors, 0}, {173, 354, NULL, 0}};
+        pr_called = both; ms_lists(12, &both, 1); ms_lists(14, &both, 1); ms_lists(15, &both, 1);
+        for (unsigned i = 0; i < 5; ++i) {
+            const uint16_t id = calls[i].id; typed_row(id, calls[i].effect, 0, 0, 1, 0); pr_turn(b, 9306, id, 2, 0, 150, calls[i].more);
+            const int own = event_at(b, C3_GB_EVENT_MOVE, 0, 0), next = event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)own + 1); if (own < 0 || next <= own) fprintf(stderr, "case call %u: %s / %s\n", i, b->events[0].text, b->events[1].text);
+            CHECK(own >= 0 && next > own);
+            const C3GeneralEvent *e = &b->events[own], *n = &b->events[next];
+            CHECK(e->move == id && e->play_by == calls[i].own && e->play_move == (calls[i].own ? id : 0) && n->move != id);
+            CHECK(n->play_by == (hp_lost(b, 2) || hp_lost(b, 3)) && (!n->play_by || n->play_move == n->move));
+        }
+        typed_row(me, 83, 0, 0, 1, 0); pr_turn(b, 9307, me, 2, 0, 150, pl_both_hidden);   /* it misses */
+        const int own = event_at(b, C3_GB_EVENT_MOVE, 0, 0), next = event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)own + 1); CHECK(next > own && b->events[own].play_by == 1 && !b->events[next].play_by);
+        {   /* Rest, called in its sleep. */
+            const uint16_t rest = me; pr_called = rest; typed_row(214, 97, 0, 0, 1, 0); typed_row(rest, 37, 0, 0, 5, 0); ms_lists(15, &rest, 1); pr_turn(b, 9308, 214, 2, 0, 150, pr_dreams);
+            const int own = event_at(b, C3_GB_EVENT_MOVE, 0, 0), next = event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)own + 1);
+            if (next <= own) for (uint32_t i = 0; i < b->event_count; ++i) fprintf(stderr, "case rest: %s\n", b->events[i].text);
+            CHECK(next > own && b->events[own].play_by == 1 && b->events[next].move == rest && !b->events[next].play_by && count_text(b, "is already asleep!", 0) == 1);
+        }
+        typed_row(me, 97, 0, 0, 1, 0); pr_turn(b, 9308, me, 2, 0, 150, NULL); CHECK(count_text(b, "it failed", 0) == 1 && !b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by);
+    }
+    {   /* Snatch and Magic Coat: from the one who took it, with that line. */
+        typed_row(289, 195, 0, 17, 1, 0); rows[289 * 56] = 4; typed_row(277, 183, 0, 14, 1, 0); rows[277 * 56] = 4; typed_row(14, 50, 0, 0, 5, 0); typed_row(92, 33, 0, 3, 0, 0); rows[14 * 56 + 9] = 1; rows[92 * 56 + 8] = 1;
+        for (unsigned way = 0; way < 2; ++way) {
+            pr_turn(b, 9309, way ? 92 : 14, 2, 0, way ? 277 : 289, NULL); const int own = event_at(b, C3_GB_EVENT_MOVE, 0, 0); unsigned n = 0; CHECK(own >= 0 && !b->events[own].play_by);
+            for (uint32_t i = (uint32_t)own + 1; i < b->event_count; ++i) if (b->events[i].play_by && b->events[i].kind != C3_GB_EVENT_MOVE) {
+                const C3GeneralEvent *e = &b->events[i]; ++n; CHECK(strstr(e->text, way ? "bounced back" : "SNATCHED") && e->play_move == (way ? 92 : 14));
+                if (way) CHECK(e->play_by == 3 && e->play_at == 0); else CHECK(e->play_by == e->actor + 1 && e->play_by >= 3 && ab_mon(b, e->actor)->stages[0] == 2);
+            }
+            CHECK(n == 1);
+        }
+        rows[14 * 56 + 9] = rows[92 * 56 + 8] = 0;
+    }
+    {   /* Pursuit at a Pokemon that leaves. */
+        typed_row(228, 128, 40, 17, 0, 100);
+        for (unsigned way = 0; way < 2; ++way) { chase_setup(b, 9310); hero_at(b, 0)->types[0] = hero_at(b, 0)->types[1] = way ? 7 : 0; chase_turn(b, go2, stay, chase0, rest_foe);
+            const C3GeneralEvent *e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 2, 0)]; CHECK(e->move == 228 && e->play_by == (way ? 0 : 3) && (way || e->play_at == 0)); }
+    }
+    memcpy(chart + 1 * 44 + 8 + 14, keep, 2); memcpy(chart + 17 * 44 + 8 + 14, dark, 2);
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7075,7 +7229,8 @@ int main(void)
     check_mimic(&b);
     check_set_off(&b);
     check_pressure(&b);
+    check_played(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;
 }

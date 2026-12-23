@@ -26,7 +26,7 @@ static char error[256];
  * with the species it brings in. */
 static C3GeneralView view;
 static C3BattlePresentation timeline;
-static unsigned send_outs, hits_with_actor;
+static unsigned send_outs, hits_with_actor, plays_seen, named_only;
 static void check_view(const C3GeneralBattle *b)
 {
     static C3BattlePreviewEvent out[C3_PREVIEW_EVENT_LIMIT];
@@ -44,6 +44,12 @@ static void check_view(const C3GeneralBattle *b)
             if (send) { CHECK(i == 0 || first + i == 0); CHECK(species && position < 4 && e->target == position); ++send_outs; }
             if (e->kind == C3_PREVIEW_EVENT_HP) { CHECK(e->target < 4); hits_with_actor += e->actor < 4; }
             if (e->kind == C3_PREVIEW_EVENT_FAINT) CHECK(e->target < 4 && b->events[first + i].hp[e->target] == 0);
+            {   /* A move is only named, unless the event says that it plays. */
+                const C3GeneralEvent *g = &b->events[first + i];
+                CHECK((e->kind == C3_PREVIEW_EVENT_MOVE) == (g->play_by || g->waza_effect));
+                if (g->play_by) { CHECK(e->move == g->play_move && e->actor == g->play_by - 1 && e->target == g->play_at && e->group == e->sequence); ++plays_seen; }
+                else if (g->kind == C3_GB_EVENT_MOVE) { CHECK(e->kind == (g->special ? C3_PREVIEW_EVENT_STATUS : C3_PREVIEW_EVENT_MESSAGE) && e->group == e->sequence && e->effect == g->special && !strcmp(e->text, g->text)); ++named_only; }
+            }
         }
         /* Play the batch out so the next submit is accepted. */
         timeline.cursor = timeline.count; timeline.last_sequence = out[n - 1].sequence;
@@ -135,8 +141,36 @@ static const char *prize_line(const C3GeneralBattle *b)
     return NULL;
 }
 
+/* A log by hand: a move that works, one that misses, the Curse of one's own,
+ * and a stolen move that plays with its line from the thief. */
+static void check_played_view(void)
+{
+    static C3GeneralBattle b; C3BattlePreviewEvent out[8]; C3GeneralView v; uint32_t first;
+    static const C3GeneralEventKind kinds[8] = {C3_GB_EVENT_MESSAGE, C3_GB_EVENT_MOVE, C3_GB_EVENT_HP, C3_GB_EVENT_MOVE, C3_GB_EVENT_MESSAGE, C3_GB_EVENT_MOVE, C3_GB_EVENT_MESSAGE, C3_GB_EVENT_HP};
+    memset(&b, 0, sizeof b); b.event_count = 8;
+    for (unsigned i = 0; i < 8; ++i) {
+        C3GeneralEvent *e = &b.events[i]; e->kind = kinds[i]; e->actor = 1; e->target = 2; e->stat = -1; snprintf(e->text, sizeof e->text, "line %u", i);
+        for (unsigned q = 0; q < 4; ++q) e->hp[q] = e->max_hp[q] = 100;
+    }
+    b.events[1].move = 33; b.events[1].play_by = 2; b.events[1].play_at = 3; b.events[1].play_move = 34;
+    b.events[2].actor = b.events[2].target = 3; b.events[2].damage = 40; for (unsigned i = 2; i < 8; ++i) b.events[i].hp[3] = 60;
+    b.events[3].move = 45; b.events[5].move = 174; b.events[5].special = 0x2D;
+    b.events[6].actor = b.events[6].target = 3; b.events[6].play_by = 4; b.events[6].play_at = 0; b.events[6].play_move = 14;
+    b.events[7].actor = b.events[7].target = 0; b.events[7].damage = 40; b.events[7].hp[0] = 60;
+    memset(&v, 0, sizeof v); c3_general_view_restart(&v, &b);
+    for (unsigned q = 0; q < 4; ++q) v.hp[q] = 100;
+    CHECK(c3_general_view_batch(&v, &b, out, 8, &first) == 8 && first == 0);
+    CHECK(out[1].kind == C3_PREVIEW_EVENT_MOVE && out[1].move == 34 && out[1].actor == 1 && out[1].target == 3 && out[1].group == out[1].sequence);
+    CHECK(out[2].kind == C3_PREVIEW_EVENT_HP && out[2].actor == 1 && out[2].target == 3 && out[2].group == out[1].group);
+    CHECK(out[3].kind == C3_PREVIEW_EVENT_MESSAGE && out[3].move == 45 && !out[3].effect && out[3].group == out[3].sequence && out[4].group == out[3].group);
+    CHECK(out[5].kind == C3_PREVIEW_EVENT_STATUS && out[5].effect == 0x2D && out[5].actor == 1 && out[5].target == 1 && out[5].group == out[5].sequence);
+    CHECK(out[6].kind == C3_PREVIEW_EVENT_MOVE && out[6].move == 14 && out[6].actor == 3 && out[6].target == 0 && out[6].group == out[6].sequence);
+    CHECK(out[7].kind == C3_PREVIEW_EVENT_HP && out[7].actor == 3 && out[7].target == 0 && out[7].group == out[6].group);
+    for (unsigned i = 0; i < 8; ++i) CHECK(!strcmp(out[i].text, b.events[i].text));
+}
 static void synthetic(void)
 {
+    check_played_view();
     size_t n; uint8_t *bytes = make_pack(2, 5, &n);
     C3BattlePack pack = {0}; C3BattleEncounterInfo info;
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -871,7 +905,8 @@ static void private_sweep(const char *pack_path, const char *newgame_dir, const 
     }
     printf("battle-general: snag sweep %u Shadow battles (%u Shadow Pokemon): %u snagged, %u to the party, %u to boxes, %u with no room\n",
            shadow_battles, shadow_total, snagged, stored_party, stored_box, full);
-    printf("battle-general: view send_outs=%u hits_with_attacker=%u\n", send_outs, hits_with_actor);
+    printf("battle-general: view send_outs=%u hits_with_attacker=%u played=%u named=%u\n", send_outs, hits_with_actor, plays_seen, named_only);
+    CHECK(plays_seen && named_only);
     printf("battle-general: %u battles with Pokemon in reserve, %u saw every opponent Pokemon\n", reserve_battles, reserve_out);
     encounter17(&pack, party);
     printf("battle-general: private sweep %u admitted (%u refused): %u won, %u lost, %u draw, %lu turns, %u writebacks checked (%u Premium pool shares)\n",
