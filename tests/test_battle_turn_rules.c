@@ -5835,6 +5835,125 @@ static void check_wish_and_future(C3GeneralBattle *b)
     memcpy(chart, was, sizeof was); wf_case = 0;
 }
 
+static unsigned gc_terrain; static uint8_t gc_types[2];
+static void gc_low(C3GeneralBattle *b) { p_alone(b); lead(b)->hp = 1; mark(b)->hidden = 0; }
+static void gc_low_pair(C3GeneralBattle *b) { lead(b)->hp = 1; mark(b)->hidden = 0; }
+static void gc_both(C3GeneralBattle *b) { gc_low(b); lead(b)->bond = 1; lead(b)->grudge = 1; lead(b)->stats[5] = 0; }
+static void gc_held_pair(C3GeneralBattle *b) { gc_low_pair(b); lead(b)->grudge = 1; lead(b)->stats[5] = 0; }
+static void gc_held(C3GeneralBattle *b) { gc_held_pair(b); p_alone(b); }
+static void gc_strong(C3GeneralBattle *b) { gc_held(b); lead(b)->hp = 999; }
+static void gc_held_fast(C3GeneralBattle *b) { gc_low(b); lead(b)->grudge = 1; }
+static void gc_asleep(C3GeneralBattle *b) { gc_held_fast(b); lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; }
+static void gc_poison(C3GeneralBattle *b) { gc_low(b); lead(b)->status = C3_GB_POISON; }
+static void gc_struggle(C3GeneralBattle *b) { gc_low(b); mark(b)->pp[0] = 0; mark(b)->pp[2] = 7; mark(b)->disabled_move = mark(b)->moves[2]; mark(b)->disable_turns = 4; }
+static void gc_due(C3GeneralBattle *b) { gc_low(b); wf_wait(b, 0, 2, 248, 500); }
+static void gc_assist(C3GeneralBattle *b)
+{
+    gc_low(b); C3GeneralMon *o = other_foe(b);
+    o->hp = 999; o->stats[5] = 0; memset(o->moves, 0, sizeof o->moves); o->moves[0] = 150; o->moves[1] = 2; o->pp[0] = 30;
+}
+static void gc_flown(C3GeneralBattle *b) { gc_held(b); C3GeneralMon *m = mark(b); m->moves[0] = 119; m->moves[1] = 2; m->pp[1] = 9; m->charge = 1; m->called_move = 19; m->charge_target = 0; m->vanish = 1; }
+static void gc_frail(C3GeneralBattle *b) { gc_held(b); mark(b)->hp = 1; }
+static void gc_ground(C3GeneralBattle *b)
+{
+    p_alone(b); b->info.terrain = (uint8_t)gc_terrain;
+    lead(b)->types[0] = mark(b)->types[0] = gc_types[0]; lead(b)->types[1] = mark(b)->types[1] = gc_types[1];
+}
+static void gc_name(uint16_t id, char *out, size_t n)
+{
+    char name[C3_GB_NAME]; CHECK(c3_battle_pack_move_name(&pack, id, name));
+    snprintf(out, n, "Foe FOE's %s\nlost all its PP due to the GRUDGE!", name);
+}
+static void check_grudge_and_camouflage(C3GeneralBattle *b)
+{
+    const C3GeneralCommand away = {0, 1, 2};
+    char line[160]; static C3GeneralBattle m;
+    CHECK(c3_general_effect_modelled(194) && c3_general_effect_modelled(213));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 0, 40, 0, 0, 100); typed_row(1, 0, 40, 0, 0, 100); typed_row(4, 0, 40, 0, 4, 100);
+    typed_row(288, 194, 0, 7, 5, 100); typed_row(293, 213, 0, 0, 5, 100); pack.bytes[128 + 293 * 56 + 9] = 1;
+    typed_row(289, 195, 0, 17, 1, 100); pack.bytes[128 + 289 * 56] = 4;
+    typed_row(165, 48, 50, 0, 0, 100); typed_row(0x164, 48, 90, 0, 0, 0); typed_row(153, 7, 100, 0, 0, 100); typed_row(36, 48, 40, 0, 0, 100);
+    typed_row(274, 180, 0, 0, 1, 100); typed_row(19, 155, 40, 2, 0, 100); typed_row(119, 9, 0, 0, 1, 0); typed_row(37, 27, 40, 0, 0, 100);
+
+    CHECK(own_draws(b, 8000, 288, 150, p_alone) == 0);
+    CHECK(lead(b)->grudge == 1 && lead(b)->pp[0] == 29 && count_text(b, "HERO wants the opponent\nto bear a GRUDGE!", 0) == 1 && count_text(b, "fail", -1) == 0);
+    {   /* It outlasts the turn, and a second use in a row does not fail. */
+        C3GeneralCommand c[2] = {{0, 0, 2}, idle}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(lead(b)->grudge == 1 && count_text(b, "to bear a GRUDGE!", 0) == 1 && count_text(b, "fail", -1) == 0);
+        lead(b)->hp = 1; lead(b)->stats[5] = 0; mark(b)->moves[0] = 1; mark(b)->pp[0] = 17; gc_name(1, line, sizeof line);
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && count_text(b, line, 2) == 1 && !b->party[1][0].pp[0] && b->party[1][0].hp);
+    }
+    /* The line, Destiny Bond's, the foe's faint, the holder's. */
+    own_turn(b, 8001, 2, 1, gc_both, away); gc_name(1, line, sizeof line);
+    {
+        int g = text_at(b, line), took = taken(b), foe = event_at(b, C3_GB_EVENT_FAINT, 2, 0), own = event_at(b, C3_GB_EVENT_FAINT, 0, 0);
+        CHECK(g > 0 && took > g && foe > took && own > foe && b->events[g].actor == 0 && b->events[g].target == 2 && !b->party[1][0].pp[0]);
+    }
+    own_turn(b, 8002, 2, 1, gc_held, away);
+    CHECK(text_at(b, line) >= 0 && event_at(b, C3_GB_EVENT_FAINT, 0, 0) > text_at(b, line) && b->party[1][0].hp && !b->party[1][0].pp[0] && !b->party[0][0].grudge);
+    own_turn(b, 8002, 2, 1, gc_strong, away); CHECK(b->party[0][0].hp < 999 && b->party[0][0].hp && b->party[1][0].pp[0] == 29 && count_text(b, "GRUDGE", -1) == 0);
+    /* Not once it has acted, slept, or when nobody's move or no foe's did it. */
+    own_turn(b, 8003, 2, 1, gc_held_fast, away); CHECK(!b->party[0][0].hp && count_text(b, "GRUDGE", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8003, 2, 1, gc_asleep, away); CHECK(!b->party[0][0].hp && count_text(b, "GRUDGE", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8004, 288, 150, gc_low_pair, idle); CHECK(!b->party[0][0].hp && count_text(b, "lost all", -1) == 0 && partner(b)->pp[1] == 29);
+    own_turn(b, 8005, 288, 150, gc_poison, idle); CHECK(!b->party[0][0].hp && count_text(b, "to bear", -1) == 1 && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    typed_row(248, 148, 80, 14, 0, 100); own_turn(b, 8006, 288, 150, gc_due, idle); CHECK(!b->party[0][0].hp && count_text(b, " took\n", -1) == 1 && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    /* Neither Struggle nor Shadow Rush; Explosion's and recoil's victims are down. */
+    own_turn(b, 8007, 288, 1, gc_struggle, idle); CHECK(!b->party[0][0].hp && uses_of(b, 2, 165) == 1 && b->party[1][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[2] == 7);
+    own_turn(b, 8008, 288, 0x164, gc_low, idle); CHECK(!b->party[0][0].hp && uses_of(b, 2, 0x164) == 1 && b->party[1][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8009, 288, 153, gc_low, idle); CHECK(!b->party[0][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8010, 2, 36, gc_frail, away); CHECK(!b->party[0][0].hp && !b->party[1][0].hp && count_text(b, "hit with recoil!", -1) == 1 && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8010, 2, 36, gc_held, away); gc_name(36, line, sizeof line); CHECK(text_at(b, line) > text_at(b, "hit with recoil!") && !b->party[1][0].pp[0]);
+    /* The move chosen, not the one it called; called and stored: the slot. */
+    pack.bytes[128 + 2 * 56 + 14] = 1; own_turn(b, 8011, 288, 274, gc_assist, idle); gc_name(274, line, sizeof line); CHECK(uses_of(b, 2, 2) == 1 && count_text(b, line, 2) == 1 && !b->party[1][0].pp[0]);
+    own_turn(b, 8012, 2, 1, gc_flown, away); gc_name(119, line, sizeof line); CHECK(uses_of(b, 2, 19) == 1 && count_text(b, line, 2) == 1 && !b->party[1][0].pp[0] && b->party[1][0].pp[1] == 9);
+    /* A lock on the emptied move goes on. */
+    own_turn(b, 8013, 2, 37, gc_held, away); CHECK(count_text(b, "lost all", 2) == 1 && !b->party[1][0].pp[0] && b->party[1][0].rampage);
+    /* The other target is struck all the same. */
+    own_turn(b, 8014, 2, 4, gc_held_pair, away); CHECK(count_text(b, "lost all", 2) == 1 && lost_by(b, 1, 2) > 0);
+    {   /* A ball, a call or an item ends it; so does leaving. */
+        for (unsigned kind = 2; kind < 5; ++kind) {
+            const unsigned sp[4] = {90, 1, 2, 3};
+            setup(b, 8015, sp, 2); foes_use(b, 150); b->party[1][b->active[1][1]].hp = 0;
+            b->snag = 1; b->balls[4] = 5; b->party[1][0].shadow = 1; lead(b)->grudge = 1;
+            b->bag_count = 1; b->bag[0].item = 14; b->bag[0].count = 5; b->bag[0].use = C3_GB_USE_MEDICINE; b->bag[0].param[3] = 0x10; lead(b)->status = C3_GB_POISON;   /* an Antidote */
+            C3GeneralCommand c[2] = {{(uint8_t)kind, kind == 2 ? 4 : 0, kind == 2 ? 2 : kind == 4 ? b->active[0][0] : 0}, {0, 1, 2}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error) && !lead(b)->grudge && !(kind == 4 && lead(b)->status));
+        }
+        chase_setup(b, 8016); b->party[0][0].grudge = 1;
+        const C3GeneralCommand rest = {0, 1, 0}; chase_turn(b, go2, rest, rest, rest); CHECK(b->active[0][0] == 2 && !b->party[0][0].grudge);
+    }
+
+    {   /* The ground's type in both slots, without a draw. */
+        static const struct { uint8_t type; const char *name; } want[9] = {{12, "GRASS"}, {12, "GRASS"}, {4, "GROUND"}, {11, "WATER"}, {11, "WATER"}, {11, "WATER"}, {5, "ROCK"}, {5, "ROCK"}, {0, "NORMAL"}};
+        for (gc_terrain = 0; gc_terrain < 10; ++gc_terrain) {
+            const unsigned k = gc_terrain < 9 ? gc_terrain : 8;
+            gc_types[0] = 3; gc_types[1] = 6; snprintf(line, sizeof line, "HERO transformed into\nthe %s type!", want[k].name);
+            CHECK(own_draws(b, 8020, 293, 150, gc_ground) == 0 && count_text(b, line, 0) == 1 && lead(b)->pp[0] == 29);
+            CHECK(lead(b)->types[0] == want[k].type && lead(b)->types[1] == want[k].type && lead(b)->retyped && lead(b)->own_types[0] == 3 && lead(b)->own_types[1] == 6);
+            for (unsigned s = 0; s < 2; ++s) {   /* Either slot refuses it. */
+                gc_types[s] = want[k].type; gc_types[s ^ 1u] = 3; own_turn(b, 8021, 293, 150, gc_ground, idle);
+                CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "transformed", -1) == 0 && !lead(b)->retyped && lead(b)->types[s] == want[k].type && lead(b)->types[s ^ 1u] == 3);
+            }
+            gc_types[0] = 3; gc_types[1] = 6; own_turn(b, 8022, 289, 293, gc_ground, idle);   /* Snatched: the thief's type. */
+            CHECK(count_text(b, line, 0) == 1 && lead(b)->types[0] == want[k].type && mark(b)->types[0] == 3 && mark(b)->types[1] == 6 && !mark(b)->retyped);
+        }
+    }
+    {   /* Its own types come back when it leaves, or is next sent out. */
+        chase_setup(b, 8023); lead(b)->moves[0] = 293; lead(b)->types[0] = 3; lead(b)->types[1] = 6; b->info.terrain = 2;
+        for (unsigned i = 0; i < b->party_count[1]; ++i) { b->party[1][i].moves[1] = 150; b->party[1][i].pp[1] = 30; }
+        const C3GeneralCommand use = {0, 0, 0}, rest = {0, 1, 0}; chase_turn(b, use, rest, rest, rest); CHECK(b->party[0][0].types[0] == 4 && b->party[0][0].types[1] == 4);
+        b->info.terrain = 7; chase_turn(b, use, rest, rest, rest); CHECK(b->party[0][0].types[0] == 5 && b->party[0][0].types[1] == 5 && b->party[0][0].own_types[0] == 3);
+        C3GeneralMon *in = &b->party[0][2]; in->types[0] = in->types[1] = 11; in->retyped = 1; in->own_types[0] = 14; in->own_types[1] = 2;
+        chase_turn(b, go2, rest, rest, rest);
+        CHECK(b->active[0][0] == 2 && b->party[0][0].types[0] == 3 && b->party[0][0].types[1] == 6 && !b->party[0][0].retyped && in->types[0] == 14 && in->types[1] == 2 && !in->retyped);
+    }
+    own_turn(b, 8024, 150, 150, NULL, idle); C3GeneralMon *l = lead(b); const uint32_t h = c3_general_battle_hash(b);
+    uint8_t *const states[] = {&l->grudge, &l->types[0], &l->types[1], &l->retyped, &l->own_types[0], &l->own_types[1]};
+    for (unsigned k = 0; k < sizeof states / sizeof *states; ++k) { ++*states[k]; CHECK(c3_general_battle_hash(b) != h); --*states[k]; }
+    CHECK(c3_general_battle_hash(b) == h); c3_general_battle_mirror(b, &m); c3_general_battle_mirror(&m, &m); CHECK(c3_general_battle_hash(&m) == h);
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -6000,7 +6119,8 @@ int main(void)
     check_kicks(&b);
     check_teeter_and_focus(&b);
     check_wish_and_future(&b);
+    check_grudge_and_camouflage(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;
 }

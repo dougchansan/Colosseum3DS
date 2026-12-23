@@ -151,8 +151,9 @@ typedef struct C3GeneralMon {
     /* Bide: its slot + 1 while it stores energy (joutai 0x0C / 0x22), the
      * turns stored, the damage taken (status 0xF5) and the last hitter's
      * position + 1 (0xF6). bond: Destiny Bond (0x15), until the user next
-     * acts. rage: Rage (0x13), while Rage stays the chosen move (#120). */
-    uint8_t bide, bide_count, bide_by, bond, rage;
+     * acts. rage: Rage (0x13), while Rage stays the chosen move (#120).
+     * grudge: Grudge (0x28), which starts and ends as bond does. */
+    uint8_t bide, bide_count, bide_by, bond, rage, grudge;
     uint16_t bide_damage;
     /* Mirror Move: the last copyable move (row byte 10) that hit it, by
      * anyone (status 0xF7), and by the foe at each position (0x122); the
@@ -166,8 +167,9 @@ typedef struct C3GeneralMon {
     uint8_t cursed, knocked_off;
     /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
-     * stands in `ability`; it comes back when the Pokemon leaves. */
-    uint8_t perish, own_ability;
+     * stands in `ability`; it comes back when the Pokemon leaves.
+     * retyped: Camouflage changed `types`; own_types come back then too. */
+    uint8_t perish, own_ability, own_types[2], retyped;
     /* Snatch (joutai 0x33) until the turn's end: 0 no, else its place among
      * those waiting, 1 for who used it first. */
     uint8_t snatch;

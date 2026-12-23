@@ -848,6 +848,35 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Camouflage (one draw % 21, Hit213) and Grudge (ValueMitizure, Hit194). */
+        enum { G_FIRST = 1, G_SECOND = 2, G_UNTYPED = 4, G_NOVALUE = 8, G_NOHIT = 16, G_BLIND = 32, G_HELD = 64 };
+        static const struct { uint16_t move, only, hp; uint8_t how, want; } cases[] = {
+            {293, 0x1CB, 999, 0, 3}, {293, 0x1CB, 999, G_NOVALUE, 1}, {293, 0, 999, 0, 1}, {293, 0x3D, 999, 0, 1}, {293, 0x3D, 999, G_FIRST, 0}, {293, 0x3D, 999, G_SECOND, 0}, {293, 0x3D, 999, G_FIRST | G_UNTYPED, 1}, {293, 0x3D, 999, G_FIRST | G_NOHIT, 1},
+            {288, 0x199, 499, 0, 2}, {288, 0x199, 500, 0, 1}, {288, 0x19A, 299, 0, 2}, {288, 0x19A, 300, 0, 1}, {288, 0x19B, 99, 0, 2}, {288, 0x19B, 100, 0, 1}, {288, 0x19B, 99, G_NOVALUE, 1}, {288, 0x3D, 999, 0, 1}, {288, 0x3D, 999, G_HELD, 0}, {288, 0x3D, 999, G_HELD | G_BLIND, 1}, {288, 0x3D, 999, G_HELD | G_NOHIT, 1}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42, 0x1CB, 0x199, 0x19A, 0x19B};
+        static const struct { uint16_t id, effect; uint8_t type; } rows[] = {{293, 213, 0}, {288, 194, 7}, {6, 85, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] != cases[i].only ? 0 : codes[k] == 0x3D ? (uint32_t)-200 : 20);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = !(how & G_NOVALUE); row1[0x15] = !(how & G_NOHIT); row1[5] = !(how & G_BLIND); row1[0xC] = 1; row1[0xB] = !(how & G_UNTYPED); row1[0x19] = 0; row1[0xE] = 1;
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = 5; m[4] = 100; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k; b.info.terrain = 6;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; f->max_hp = 999; f->hp = cases[i].hp;
+                f->types[0] = how & G_FIRST ? 5 : 3; f->types[1] = how & G_SECOND ? 5 : 3; f->grudge = !!(how & G_HELD);
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == 3 ? picks > 50 : cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0) && picks < (cases[i].want == 1 ? 45u : 61u);
+            if (!ok) fprintf(stderr, "round 99 score case %u (move %u code %x): %u\n", i, cases[i].move, cases[i].only, picks);
+            CHECK(ok);
+        }
+    }
     {   /* The trainer knows what a Hidden Power is: its power in the estimate
          * (against a Dark 50), its type for Charge, for switching out, and
          * for the Pokemon it sends in (0x1F, 0x22 and the hero's, 0x23). */

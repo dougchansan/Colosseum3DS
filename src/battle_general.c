@@ -494,7 +494,8 @@ enum {
     /* Electric and Fire power halved, Electric damage doubled (#120). */
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
-    E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,
+    E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
+    E_CAMOUFLAGE=213,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -511,11 +512,15 @@ enum {
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
  * building. Secret Power's side effect (its FightKoukaId as the matching
  * Gen-3 hit effect: poison, sleep, accuracy / Defense / Attack / Speed -1,
- * confusion, flinch, paralysis) and the move Nature Power becomes. Story
+ * confusion, flinch, paralysis), the move Nature Power becomes and the
+ * type Camouflage gives (its column +0). Story
  * floors use grass, sand, underwater, mountain, cave and building; an id
  * past the table (never used) reads as building here. */
-static const struct{uint8_t effect;uint16_t move;}terrain_table[9]={
-    {E_POISON_HIT,78},{E_SLEEP,75},{73,89},{69,56},{68,57},{70,61},{E_CONFUSE_HIT,157},{E_FLINCH_HIT,247},{E_PARALYZE_HIT,129}};
+static const struct{uint8_t effect;uint16_t move;uint8_t type;}terrain_table[9]={
+    {E_POISON_HIT,78,12},{E_SLEEP,75,12},{73,89,4},{69,56,11},{68,57,11},{70,61,11},{E_CONFUSE_HIT,157,5},{E_FLINCH_HIT,247,5},{E_PARALYZE_HIT,129,0}};
+/* The types' names (common_rel 0xBB9.. by the type row's message). */
+static const char *const type_names[18]={"NORMAL","FIGHT","FLYING","POISON","GROUND","ROCK","BUG","GHOST","STEEL","???",
+    "FIRE","WATER","GRASS","ELECTR","PSYCHC","ICE","DRAGON","DARK"};
 static unsigned terrain_of(const C3GeneralBattle *b){return b->info.terrain<9?b->info.terrain:8u;}
 #define MOVE_MIRROR_MOVE 119u
 #define MOVE_ENCORE 227u
@@ -611,7 +616,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
-    case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:return 1;
+    case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
+    case E_GRUDGE:case E_CAMOUFLAGE:return 1;
     default:return 0;
     }
 }
@@ -903,7 +909,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
     C3GeneralMon *m=at(b,pos);
     if(m){memset(m->stages,0,sizeof m->stages);m->confusion=0;m->charge=0;m->vanish=0;m->flash_fire=0;
         m->trapped_by=0;m->focus_energy=0;m->curled=0;m->minimized=0;m->identified=0;
-        m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->rage=0;m->rooted=0;
+        m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
         m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
@@ -921,11 +927,15 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         /* A foe's Mirror Move record goes whoever set it, and this position's. */
         if(s!=pos/2){o->mirror_move=0;o->mirror_from[pos%2]=0;}}
 }
-/* A copied ability (Role Play) goes when the Pokemon leaves the field; a
- * fainted one's still counts for the rest of the move that felled it, so it
- * is dropped in switch_out and when the Pokemon is next sent out. */
-static void own_ability_back(C3GeneralMon *m)
-{if(m->own_ability){m->ability=(uint8_t)(m->own_ability-1u);m->own_ability=0;}}
+/* A copied ability (Role Play) and Camouflage's type go when the Pokemon
+ * leaves the field; a fainted one's still count for the rest of the move
+ * that felled it, so they are dropped in switch_out and when the Pokemon is
+ * next sent out. */
+static void own_traits_back(C3GeneralMon *m)
+{
+    if(m->own_ability){m->ability=(uint8_t)(m->own_ability-1u);m->own_ability=0;}
+    if(m->retyped){memcpy(m->types,m->own_types,sizeof m->types);m->retyped=0;}
+}
 /* The slot holding move id, or -1 (none, 0xFFFF and Struggle never are). */
 static int slot_of(const C3GeneralMon *m,uint16_t id)
 {
@@ -1476,7 +1486,7 @@ static void gauge_filter(const C3BattlePack *p,C3GeneralMon *m,unsigned filter)
 static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsigned index)
 {
     C3GeneralMon *m=&b->party[side][index];
-    own_ability_back(m);
+    own_traits_back(m);
     if(m->gauge_dropped||!hyper_capable(b,p,side*2,m))return;
     m->gauge_dropped=1;gauge_filter(p,m,0);
 }
@@ -1612,7 +1622,7 @@ static void switch_out(C3GeneralBattle *b,unsigned pos)
     leave_field(b,pos);
     if(m)m->toxic_count=0;
     if(m&&m->ability==AB_NATURAL_CURE){m->status=0;m->status_turns=0;}
-    if(m)own_ability_back(m);
+    if(m)own_traits_back(m);
 }
 /* What meets a Pokemon once its send-out line is told (opcode 0x52,
  * fn_8021EF24), at every entrance but the battle's start: its side's Spikes
@@ -1751,8 +1761,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     C3GeneralMon *x=at(b,a);unsigned r;
     if(!x||!x->hp)return 1;
     b->sync_status=0;
-    /* Canceller case 0: Destiny Bond ends as its user acts, even asleep. */
-    x->bond=0;
+    /* Canceller case 0: Destiny Bond and Grudge end as their user acts, even
+     * asleep. */
+    x->bond=0;x->grudge=0;
     /* A move stopped before it starts leaves no last move (#120). */
     const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
     x->last_move=0xFFFFu;
@@ -2163,6 +2174,17 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Destiny Bond (WS_MICHIDURE, 0x75BB): no roll; its failure rule
          * (kind byte 0x18) is off in every encounter's kind. */
         case E_DESTINY_BOND:x->bond=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is trying to take its\nfoe with it!",who(b,a));
+        /* Grudge (WS_ONNEN 0x8037826E, 0x75EB): no roll; its failure rule,
+         * already set, never holds, for acting has just cleared it. */
+        case E_GRUDGE:x->grudge=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s wants the opponent\nto bear a GRUDGE!",who(b,a));
+        /* Camouflage (0x803786DA, fn_802146C4, 0x7574): both types become
+         * the terrain's until it leaves the field; having it in either
+         * fails it. No roll. */
+        case E_CAMOUFLAGE:{uint8_t ty=terrain_table[terrain_of(b)].type;
+            if(x->types[0]==ty||x->types[1]==ty)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!x->retyped){memcpy(x->own_types,x->types,sizeof x->own_types);x->retyped=1;}
+            x->types[0]=x->types[1]=ty;
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s transformed into\nthe %s type!",who(b,a),type_names[ty]);}
         /* Defense Curl (WS_MARUKUNARU, 0x1A) and Minimize (WS_CHIISAKUNARU,
          * 0x23): the flag stays set even when the stage won't go higher. */
         case E_DEFENSE_CURL:x->curled=1;return change_stage(b,a,1,1);
@@ -2574,6 +2596,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* The bond mark (hitmarker 0x40): a foe's move; Explosion's user is
          * already down in the original. */
         int bound=y->bond&&a/2!=d/2&&effect!=E_EXPLOSION;
+        int grudged=y->grudge&&a/2!=d/2&&effect!=E_EXPLOSION&&id!=STRUGGLE&&id!=SHADOW_RUSH;
         for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||effect==E_SNORE);++h){
             if(triple&&h){int hit;if(!hit_roll(b,a,d,mv,effect,&hit))return 0;if(!hit)break;}
             uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
@@ -2628,6 +2651,13 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             unsigned rv=dealt_total/(effect==E_RECOIL?4u:3u);
             if(id==SHADOW_RUSH){if(!roll(b,3,&r))return 0;rv=x->max_hp/16u+r;rv=rv?rv-1u:0;}
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is hit with recoil!",who(b,a))||!hurt(b,a,rv?rv:1,0))return 0;}
+        /* Grudge (fn_80224158, 0x80379167, 0x75EC): the move the attacker
+         * chose, not the one it called, loses all its PP; not found, the
+         * slot in use does. A lock on it goes on. */
+        if(landed&&!y->hp&&grudged&&x->hp){int k=slot_of(x,chosen);char gn[C3_GB_NAME];if(k<0)k=c.slot&3;
+            x->pp[k]=0;
+            c3_battle_pack_move_name(p,x->moves[k],gn);
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\nlost all its PP due to the GRUDGE!",who(b,a),gn))return 0;}
         /* Destiny Bond (tryfaintmon, script 0x80378D54): the attacker loses
          * all its HP, 0x75BC, its faint, then the target's. What the other
          * targets' damage reads of it is kept until the move is over. */
@@ -3164,6 +3194,11 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_ROLE_PLAY){unsigned r;
             if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
             if(ai[0x15]==1&&y&&ai[0xC]==1&&y->ability==AB_WONDER_GUARD)can=0x3D;}
+        /* Camouflage: the same draw; not with the terrain's type (Hit213,
+         * fn_80237DBC). */
+        if(eff==E_CAMOUFLAGE){unsigned r;uint8_t ty=terrain_table[terrain_of(b)].type;
+            if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
+            if(ai[0x15]==1&&ai[0xB]==1&&(x->types[0]==ty||x->types[1]==ty))can=0x3D;}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
             for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];uint8_t orow[56];const uint8_t *om=mon_row(p,x,o,orow);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
@@ -3191,8 +3226,10 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_MEMENTO&&ai[0x15]==1&&y){unsigned ab=ai[0xC]==1?y->ability:0;
             if(b->mist[target/2]||ab==AB_CLEAR_BODY||ab==AB_WHITE_SMOKE||
                ((y->stages[0]<=-6||ab==AB_HYPER_CUTTER)&&y->stages[2]<=-6))can=0x3D;}
-        /* Destiny Bond, Memento (ValueMitizure): the user at 10, 30 or 50% HP. */
-        if((eff==E_DESTINY_BOND||eff==E_MEMENTO)&&ai[0x13]==1){unsigned full=x->max_hp;
+        /* Destiny Bond, Memento, Grudge (ValueMitizure): the user at 10, 30
+         * or 50% HP. Grudge not while it holds one (Hit194). */
+        if(eff==E_GRUDGE&&ai[0x15]==1&&ai[5]==1&&x->grudge)can=0x3D;
+        if((eff==E_DESTINY_BOND||eff==E_MEMENTO||eff==E_GRUDGE)&&ai[0x13]==1){unsigned full=x->max_hp;
             sc=ai_add(sc,x->hp<=full/10u?ai_code(p,0x19B):x->hp<=full*3u/10u?ai_code(p,0x19A):x->hp<=full/2u?ai_code(p,0x199):0);}
         sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y&&ai[0xB]==1){unsigned code=ai_effect_code(p,type,y);
@@ -4130,9 +4167,9 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
             switch_out(b,pos);
             r->came_in|=(uint8_t)(1u<<pos);b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);if(!enter_field(b,pos))return 0;
-        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
-        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!call_pokemon(b,p,pos))return 0;}
-        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
+        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
+        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!call_pokemon(b,p,pos))return 0;}
+        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
         else{if(!use_move(b,p,pos,cmd[pos],acted))return 0;
             if(b->passing){b->run=*r;return 1;}
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
@@ -4278,7 +4315,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
         buf[34]=m->cursed;buf[35]=m->knocked_off;
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
-        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;n=45;MIX(n);
+        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
+        buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];n=51;MIX(n);
     }
 #undef MIX
     return h;
