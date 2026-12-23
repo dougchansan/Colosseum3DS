@@ -2126,7 +2126,7 @@ static void missed_lock(C3GeneralMon *x,const C3GeneralMon *y,unsigned effect,un
     if(locked&&(effect==E_THRASH||effect==E_UPROAR)){spend_pp(x,slot);spend_more(x,slot,y->ability==AB_PRESSURE,0);}
 }
 static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side);
-static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass);
+static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,const uint8_t reserved[C3_GB_PARTY],int pass);
 /* Whether another Pokemon out has still to act this turn
  * (fightFloorIsLastActionFightOutPokemon). */
 static int more_to_act(C3GeneralBattle *b,unsigned a,const uint8_t acted[4])
@@ -2637,7 +2637,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_BATON_PASS:{int n=next_healthy(b,a/2,a%2);
             if(n<0)return fails(b,told,a);
             if(a/2==0&&b->choose_replace&&!b->link&&!b->info.cpu_side0){b->passing=1;b->replace_pending=(uint8_t)(1u<<a);return 1;}
-            {const uint8_t *ai=ai_row(b,p,a/2);if(ai)n=ai_select_dasu(b,p,ai,a/2,NULL,1);}
+            {const uint8_t *ai=ai_row(b,p,a/2);if(ai)n=ai_select_dasu(b,p,ai,a,NULL,1);}
             return n>=0&&baton_pass(b,p,a,(unsigned)n);}
         /* Destiny Bond (WS_MICHIDURE, 0x75BB): no roll; its failure rule
          * (kind byte 0x18) is off in every encounter's kind. */
@@ -4074,7 +4074,7 @@ static int32_t ai_rate(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *a
 }/* mate: the move the partner has already chosen this turn (Struggle, 0xA5, counts
    * as an attack: ValueTedasuke skips 0x163 and 0x165 only), MATE_LEAVES, or 0. */
 static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
-                      const uint8_t *slots,unsigned n,int jit,int32_t scores[4])
+                      const uint8_t *slots,unsigned n,int jit,int32_t scores[4],unsigned *refused)
 {
     C3GeneralMon *x=at(b,pos),*y=at(b,target);
     int32_t dmg[4]={0},diff[4]={0},metric[4]={0},max_dmg=-0xFFFF,max_metric=0;
@@ -4377,6 +4377,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         /* The others that are only ValueToriaezutukae. */
         if(eff==E_CONFUSE||eff==E_LEECH_SEED||eff==E_PARALYZE||eff==E_FOCUS_ENERGY||eff==E_ATTRACT||eff==E_SAFEGUARD||id==MOVE_SPORE)can=0x3E;
         if(ai[0x15]==1&&mv&&y&&ai_refuses(b,p,ai,pos,target,id,mv))can=0x3D;
+        if(refused)*refused|=(can==0x3Du)<<k;
         if(ai[0x13]==1&&mv&&y)sc=ai_rate(b,p,ai,pos,target,mate,id,mv,eff,type,dmg[k],sc);
         sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y){unsigned code=ai_type_against(p,ai,type,y,(int16_t)be16(mv+22));
@@ -4419,13 +4420,13 @@ static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *
     if(ai[0x11]==1){if(!ai_draw(b,0,&r))return 0;target=foes[(r&0xFFFFu)%nf];}
     else{   /* fn_8023B498's main path: the foe whose best score is highest */
         int32_t best=-0x7fffffff;target=foes[0];
-        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],mate,slots,n,-1,sc))return 0;
+        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],mate,slots,n,-1,sc,NULL))return 0;
             for(unsigned k=0;k<n;++k)if(sc[k]>best){best=sc[k];target=foes[i];}}
     }
     int k;
     if(ai[0x12]==1){if(!ai_draw(b,0,&r))return 0;k=(int)((r&0xFFFFu)%n);}
     else{
-        int32_t sc[4];if(!ai_scores(b,p,ai,pos,target,mate,slots,n,ai[0x19],sc))return 0;
+        int32_t sc[4];if(!ai_scores(b,p,ai,pos,target,mate,slots,n,ai[0x19],sc,NULL))return 0;
         if(!ai_argmax(b,sc,n,&k))return 0;
         if(k<0)return 1;
     }
@@ -4497,18 +4498,32 @@ static int32_t ai_type_score(const C3BattlePack *p,const uint8_t *ai,const C3Gen
 }
 static unsigned mon_moves(const C3BattlePack *p,const C3GeneralMon *m,uint16_t ids[4])
 {unsigned n=0;for(unsigned k=0;k<4;++k)if(m->moves[k]&&m->pp[k]&&m->moves[k]!=C3_SHADOW_HIDDEN_MOVE&&m->moves[k]!=0x163&&move_row(p,m->moves[k]))ids[n++]=m->moves[k];return n;}
-static int ai_can_hit(const C3BattlePack *p,const uint8_t *ai,uint16_t id,const C3GeneralMon *x,const C3GeneralMon *y)
+/* fn_8023C530: the move in that slot is not refused against the target. Its
+ * worth (+0x13) and damage (+0xE) are not asked for, nor the draws they take. */
+static int ai_can_hit(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,unsigned slot)
 {
-    uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
-    if(ai[0x15]!=1)return 1;
-    if(!mv||!be16(mv+22))return 1;
-    return ai_type_against(p,ai,ai_move_type(ai,id,mv),y,(int16_t)be16(mv+22))!=0x43;
+    const uint8_t one=(uint8_t)slot;int32_t sc[4];unsigned no=0;uint8_t only[AI_ROW];
+    memcpy(only,ai,sizeof only);only[0x13]=only[0xE]=0;
+    return ai[0x15]!=1||(ai_scores(b,p,only,pos,target,0,&one,1,-1,sc,&no)&&!no);
+}
+/* The same for one of the reserve, as if it had just come out at pos: any of
+ * its moves against any foe out. */
+static int ai_reserve_hits(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned i)
+{
+    C3GeneralMon *m=&b->party[pos/2u][i];const uint8_t fresh=m->fresh,was=b->active[pos/2u][pos%2u];unsigned foes[2];int hit=0;
+    const unsigned nf=ai_foes(b,pos,foes);
+    b->active[pos/2u][pos%2u]=(uint8_t)i;m->fresh=1;
+    for(unsigned f=0;f<nf&&!hit;++f)for(unsigned k=0;k<4&&!hit;++k)
+        if(m->moves[k]&&m->pp[k]&&m->moves[k]!=C3_SHADOW_HIDDEN_MOVE&&m->moves[k]!=0x163&&move_row(p,m->moves[k]))hit=ai_can_hit(b,p,ai,pos,foes[f],k);
+    b->active[pos/2u][pos%2u]=was;m->fresh=fresh;
+    return hit;
 }
 /* pass: for Baton Pass the trainer takes one draw among the first of these
  * groups with anyone in it (key player kind, part; 255 any, 0x8027A434),
  * with no scoring (fight_trainer_ai_irekae_parent.c:237). */
-static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass)
+static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,const uint8_t reserved[C3_GB_PARTY],int pass)
 {
+    const unsigned s=pos/2u;   /* pos: the place to fill */
     uint8_t cand[C3_GB_PARTY];unsigned count=0,r;int32_t values[C3_GB_PARTY]={0};
     for(unsigned i=0;i<b->party_count[s];++i){int used=reserved&&reserved[i];
         for(unsigned a=0;a<b->active_count;++a)used|=b->active[s][a]==i;
@@ -4533,8 +4548,7 @@ static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t
     if(ai[2]==1)return cand[0];
     unsigned range=ai[0x19];
     for(unsigned i=0;i<count;++i){
-        const C3GeneralMon *m=&b->party[s][cand[i]];uint16_t mine[4],theirs[4];unsigned n=mon_moves(p,m,mine);int hit=0;
-        for(unsigned f=0;f<nf&&!hit;++f)for(unsigned k=0;k<n&&!hit;++k)if(mine[k]!=0x165&&ai_can_hit(p,ai,mine[k],m,foes[f]))hit=1;
+        const C3GeneralMon *m=&b->party[s][cand[i]];uint16_t mine[4],theirs[4];unsigned n=mon_moves(p,m,mine);const int hit=ai_reserve_hits(b,p,ai,pos,cand[i]);
         int32_t v=values[i];unsigned kind=ai[4]==1?m->key_player:0;
         if(kind>=1&&kind<=3)v=ai_add(v,ai_code(p,0x19+kind));
         for(unsigned k=0;k<2;++k){unsigned t=ai[0x20+2*k];if(t!=9&&ai_has_type(ai,m,t))v=ai_add_scaled(v,ai[0x21+2*k],ai_code(p,0x1D));}
@@ -4568,28 +4582,49 @@ static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t
     if(!ai_argmax(b,values,count,&best))return -2;
     return cand[best<0?0:best];
 }
-/* fightTrainerAiGetFightPokemonIrekaeModosuValue: code 6 when no usable
- * move can affect any foe, code 7 when a damaging one would knock a foe
- * out; then fightTrainerAiSelectIrekaeDasuFightPokemon picks the Pokemon to
+/* fightTrainerAiGetFightOutPokemonIrekaeJoutaiBadJoutaiAddsbuDataId: the
+ * code of the first of these it suffers from that the AI sees, 0 for none.
+ * A Perish Song counts only while its HP is not low. (0xD, Nightmare, is
+ * not in the port.) */
+static unsigned ai_leaving(const uint8_t *ai,const C3GeneralMon *m,int low)
+{
+    if(ai[5]!=1)return 0;
+    return m->confusion?0x9u:m->love?0xAu:m->perish&&!low?0xBu:m->bound_turns?0xCu:m->cursed?0xEu:m->identified?0xFu:
+           m->tormented?0x10u:m->seeded_by?0x11u:m->locked_by?0x12u:m->yawn?0x13u:m->imprison?0x14u:m->grudge?0x15u:
+           m->disable_turns?0x16u:m->encore_turns?0x17u:m->taunt?0x18u:0u;
+}
+/* fightTrainerAiGetFightPokemonIrekaeModosuValue: what speaks for taking it
+ * back. A key Pokemon (1), low HP (2, a key one 3), its stages raised (4)
+ * or lowered (5) enough; no usable move that is not refused by every foe
+ * (6; one out of reach counts as hit), one that would knock a foe out (7);
+ * what it suffers from. Code 8 (a foe out of a better species while its HP
+ * is low) is worth 0 in the original and left out. Above 0, fightTrainerAiSelectIrekaeDasuFightPokemon picks the Pokemon to
  * switch in (ai_select_dasu). Returns -1 on an RNG failure. */
 static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,
                      const uint8_t reserved[C3_GB_PARTY],C3GeneralCommand *c)
 {
     uint8_t slots[4];unsigned n=ai_moves(b,p,pos,slots),foes[2],nf=ai_foes(b,pos,foes);
-    C3GeneralMon *x=at(b,pos);int hittable=0,faster=0;int32_t value=0;
+    C3GeneralMon *x=at(b,pos);int hittable=0,faster=0,sum=0;int32_t value=0;
+    const int key=ai[4]==1&&x->key_player,low=x->max_hp&&(unsigned)x->hp*100u/x->max_hp<=ai[0xD];
     /* A Pokemon that can't leave stays: the real check (exact_80233DB0.c:477),
      * whether or not this trainer has seen the ability (#120). */
     if(kept_in(b,pos,NULL))return 0;
     for(unsigned i=0;i<nf;++i)for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
-        unsigned num,den;int hit=mv&&effectiveness(p,mv[2],at(b,foes[i]),&num,&den);
-        if(hit)hittable=1;
-        if(!mv||!be16(mv+22))continue;
-        if(at(b,foes[i])->hp>=ai_damage(b,p,pos,foes[i],id,ai[5]==1))continue;
-        if(hit)faster=1;}
+        if(id==C3_SHADOW_HIDDEN_MOVE)continue;
+        const int hit=ai_can_hit(b,p,ai,pos,foes[i],slots[k]);
+        if(hit||(ai[5]==1&&at(b,foes[i])->vanish))hittable=1;
+        if(!hit||!ai_attack(mv)||ai[0xE]!=1)continue;
+        if(at(b,foes[i])->hp<ai_damage(b,p,pos,foes[i],id,ai[5]==1))faster=1;}
+    for(unsigned k=0;k<7;++k)sum+=6+x->stages[k];
+    if(key)value=ai_add(value,ai_code(p,1));
+    if(!low)value=ai_add(value,ai_code(p,2));else if(key)value=ai_add(value,ai_code(p,3));
+    if(ai_risen(ai,x))value=ai_add(value,ai_code(p,4));
+    if(sum<=ai[0x10])value=ai_add(value,ai_code(p,5));
     if(!hittable)value=ai_add(value,ai_code(p,6));
     if(faster)value=ai_add(value,ai_code(p,7));
+    {const unsigned code=ai_leaving(ai,x,low);if(code)value=ai_add(value,ai_code(p,code));}
     if(value<=0)return 0;
-    int pick=ai_select_dasu(b,p,ai,pos/2,reserved,0);
+    int pick=ai_select_dasu(b,p,ai,pos,reserved,0);
     if(pick==-2)return -1;
     if(pick<0)return 0;
     c->kind=1;c->slot=(uint8_t)pick;c->target=0;return 1;
@@ -4952,7 +4987,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
          * battle is decided, the next one. The hero is asked again, once
          * everyone else is out. */
         for(;;){
-            int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s,NULL,0):next_healthy(b,s,a);
+            int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s*2u+a,NULL,0):next_healthy(b,s,a);
             if(n==-2)return 0;
             b->active[s][a]=n<0?NO_MON:(uint8_t)n;
             if(n<0)break;

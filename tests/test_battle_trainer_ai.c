@@ -63,6 +63,12 @@ static void load(unsigned ai_id, int singles, unsigned switch_pct)
     free(bytes);
 }
 
+/* As the story's trainers: refusals on, a stage sum of 44 raised, 39 lowered. */
+static void load_switch(unsigned pct)
+{
+    load(1, 1, pct); uint8_t *row = pack.bytes + pack.ai_at + 40; row[0x15] = 1; row[0xF] = 44; row[0x10] = 39;
+}
+
 /* Moves: 1 TACKLE (Normal, 40), 3 a Fire hit (40), 4 a Normal 200-power hit. */
 static void moves(void)
 {
@@ -293,7 +299,7 @@ static void set_two_fast(void) { rz->hp = 400; rate_speed(1, 51); }
 static void set_leaving(void)
 {   /* the partner's only move cannot touch either foe, so it is switched out */
     uint8_t *chart = pack.bytes + pack.types_at;
-    rrow[7] = 100; rate_code(6, 20); rate_row(5, 0, 0, 40); ro->moves[0] = 5; ry->types[0] = ry->types[1] = 7; p16(chart + 8 + 14, 0x43); p16(chart + 10 * 44 + 8 + 14, 0x3f);
+    rrow[7] = 100; rrow[0x15] = 1; rate_code(6, 20); rate_row(5, 0, 0, 40); ro->moves[0] = 5; ry->types[0] = ry->types[1] = 7; p16(chart + 8 + 14, 0x43); p16(chart + 10 * 44 + 8 + 14, 0x3f);
     pack.bytes[128 + IDLE * 56 + 2] = pack.bytes[128 + HELP * 56 + 2] = 10;
     CHECK(rb.party_count[1] >= 2); if (rb.party_count[1] < 3) { rb.party[1][2] = *ro; rb.party[1][2].status = 0; rb.party_count[1] = 3; }
     rb.party[1][2].hp = rb.party[1][2].max_hp;
@@ -551,7 +557,82 @@ static void check_statuses(void)
     }
     CHECK(!bad);
 }
-int main(void){
+/* #120, round 120: what makes a trainer take a Pokemon back (code 1..0x18),
+ * and whom the refusals keep in reserve (0x1F). The user, position 2, has
+ * one move, 5 (Normal, 40): hero 0 (900 HP) is the only foe out. */
+static uint8_t lv_key; static uint32_t lv_draws; static unsigned lv_code; static uint16_t lv_moves[2];   /* the one move of party[1][2] and of [3] */
+static int leaves(void (*set)(void), int reserve)
+{
+    unsigned gone = 0; uint8_t party[6][0x138]; enum { SEEDS = 12 };
+    static const struct { uint8_t code; int value; } v[] = {{1, -10}, {4, -10}, {5, 10}, {6, 20}, {7, -30}, {0xA, 10}, {0xB, 10}, {0xD, 10}, {0xE, 10}, {0x13, 10}, {0x17, 10}, {0x1F, -200}};
+    for (uint32_t seed = 0; seed < SEEDS; ++seed) {
+        load(1, 0, 100); rrow = pack.bytes + pack.ai_at + 40; rrow[4] = rrow[5] = rrow[0xB] = rrow[0xC] = rrow[0xE] = rrow[0x15] = 1; rrow[0xD] = 50; rrow[0xF] = 44; rrow[0x10] = 39;
+        for (unsigned k = 0; k < CODES; ++k) rate_code(k, 0);
+        for (unsigned k = 0; k < sizeof v / sizeof *v; ++k) rate_code(v[k].code, lv_code ? 0 : v[k].value);
+        if (lv_code) rate_code(lv_code, 50);
+        rate_row(IDLE, 83, 0, 0); rate_row(5, 0, 0, 40);
+        make_party(party, 1, 50, 3, 0); CHECK(c3_general_battle_begin(&rb, &pack, 0, party, seed, error));
+        rx = &rb.party[1][rb.active[1][0]]; ro = &rb.party[1][rb.active[1][1]]; ry = &rb.party[0][rb.active[0][0]]; rz = &rb.party[0][rb.active[0][1]];
+        CHECK(rb.active[1][0] < 2 && rb.active[1][1] < 2);
+        rb.party[1][2] = rb.party[1][3] = *ro; rb.party_count[1] = 4;
+        for (unsigned k = 0; k < 4; ++k) { C3GeneralMon *m = k < 2 ? k ? ro : rx : &rb.party[1][k]; memset(m->moves, 0, sizeof m->moves); m->types[0] = m->types[1] = 6; m->ability = 0; m->hp = m->max_hp = 400; m->key_player = 0; m->moves[0] = 5; m->pp[0] = 10; }
+        ry->types[0] = ry->types[1] = 6; ry->ability = 0; ry->hp = ry->max_hp = 900; rz->hp = 0;
+        if (reserve) { rx->encore_turns = 2; rx->encore_slot = 0; for (unsigned k = 0; k < 2; ++k) rb.party[1][2 + k].moves[0] = lv_moves[k]; }
+        if (set) set();
+        C3GeneralBattle before = rb; C3GeneralCommand c; CHECK(c3_general_battle_choose(&rb, &pack, 2, &c) == 1);
+        lv_draws += rb.rng.draws - before.rng.draws;
+        CHECK(!memcmp(before.party, rb.party, sizeof rb.party) && !memcmp(before.active, rb.active, sizeof rb.active));
+        if (reserve) { CHECK(c.kind == 1 && (c.slot == 2 || c.slot == 3)); gone += c.slot == 3; } else gone += c.kind == 1;
+    }
+    return !gone ? 0 : gone == SEEDS ? 1 : 2;
+}
+SET(lv_none, (void)0) SET(lv_low3, rx->stages[4] = -3) SET(lv_low2, rx->stages[4] = -2) SET(lv_low_sum, rx->stages[0] = -6; rx->stages[1] = 4) SET(lv_low_even, rx->stages[0] = -6; rx->stages[6] = 3)
+SET(lv_love, rx->love = 1) SET(lv_conf_love, rx->love = 1; rx->confusion = 2) SET(lv_perish, rx->perish = 3) SET(lv_perish_low, rx->perish = 3; rx->hp = 200) SET(lv_perish_201, rx->perish = 3; rx->hp = 204) SET(lv_perish_203, rx->perish = 3; rx->hp = 203) SET(lv_perish_curse, rx->perish = 3; rx->hp = 200; rx->cursed = 1)
+SET(lv_curse, rx->cursed = 1) SET(lv_yawn, rx->yawn = 1) SET(lv_encore, rx->encore_turns = 2) SET(lv_taunt, rx->taunt = 2) SET(lv_seed_yawn, rx->seeded_by = 1; rx->yawn = 1) SET(lv_lock_yawn, rx->locked_by = 1; rx->yawn = 1) SET(lv_torment_yawn, rx->tormented = 1; rx->yawn = 1) SET(lv_seen_curse, rx->identified = 1; rx->cursed = 1) SET(lv_seen_yawn, rx->identified = 1; rx->yawn = 1)
+SET(lv_imprison, rx->imprison = 1; rx->encore_turns = 2) SET(lv_grudge, rx->grudge = 1; rx->encore_turns = 2) SET(lv_disabled, rx->disable_turns = 2; rx->disabled_move = 1; rx->encore_turns = 2) SET(lv_encore_taunt, rx->encore_turns = 2; rx->taunt = 2)
+SET(lv_love_blind, rx->love = 1; rrow[5] = 0) SET(lv_love_key, rx->love = 1; rx->key_player = lv_key) SET(lv_love_key_blind, rx->love = 1; rx->key_player = lv_key; rrow[4] = 0) SET(lv_love_up, rx->love = 1; rx->stages[0] = 2) SET(lv_love_up1, rx->love = 1; rx->stages[0] = 1)
+SET(lv_love_ko, rx->love = 1; ry->hp = 1) SET(lv_love_ko_blind, rx->love = 1; ry->hp = 1; rrow[0xE] = 0) SET(lv_ghost, ry->types[1] = 7) SET(lv_ghost_free, ry->types[1] = 7; rrow[0x15] = 0) SET(lv_ghost_ko, ry->types[1] = 7; ry->hp = 1) SET(lv_ghost_up, ry->types[1] = 7; ry->vanish = 1) SET(lv_ghost_up_blind, ry->types[1] = 7; ry->vanish = 1; rrow[5] = 0)
+SET(lv_ghost_two, ry->types[1] = 7; rz->hp = 400; rz->types[0] = rz->types[1] = 6; rz->ability = 0) SET(lv_wave, rate_row(86, 67, 0, 0); rx->moves[0] = 86) SET(lv_wave_done, lv_wave(); ry->status = C3_GB_PARALYSIS) SET(lv_wave_other, lv_wave_done(); rx->moves[1] = 5; rx->pp[1] = 5) SET(lv_wave_nopp, lv_wave_done(); rx->moves[1] = 5; rx->pp[1] = 0)
+SET(lv_sleep, rate_row(214, 97, 0, 0); rx->moves[0] = 214) SET(lv_love_ohko, rate_row(90, 38, 0, 1); rx->moves[0] = 90; rx->love = 1; ry->hp = 1; ry->level = rx->level)
+/* 8 paralyses, 9 is Fake Out (its first turn out), 10 Sleep Talk, 11 Fire. */
+SET(lv_rows, rate_row(8, 67, 0, 0); rate_row(9, 158, 0, 40); rate_row(10, 97, 0, 0); ry->status = C3_GB_PARALYSIS) SET(lv_rows_free, lv_rows(); rrow[0x15] = 0; ry->status = C3_GB_PARALYSIS) SET(lv_rows_well, lv_rows(); ry->status = 0) SET(lv_rows_asleep, lv_rows(); rx->status = C3_GB_SLEEP; rx->status_turns = 3)
+SET(lv_rows_ghost, rate_row(11, 0, 0, 40); pack.bytes[128 + 11 * 56 + 2] = 10; ry->types[1] = 7) SET(lv_pp, rb.party[1][2].pp[0] = 0) SET(lv_dead, rb.party[1][2].hp = 0) SET(lv_rows_two, lv_rows(); rz->hp = 400; rz->status = 0; rz->ability = 0; rz->types[0] = rz->types[1] = 6)
+SET(lv_love_focus, rate_row(264, 170, 0, 150); rx->moves[0] = 264; rx->love = 1; ry->hp = 1) SET(lv_love_over, rx->love = 1; ry->hp = 1; ry->vanish = 1; rx->stats[5] = 900)
+SET(lv_hurt, rx->hp = 100) SET(lv_hurt_key, rx->hp = 100; rx->key_player = 1) SET(lv_is_key, rx->key_player = 1) SET(lv_bound_seen, rx->identified = 1) SET(lv_torment, rx->tormented = 1) SET(lv_seeded, rx->seeded_by = 1) SET(lv_locked, rx->locked_by = 1) SET(lv_jail, rx->imprison = 1) SET(lv_spite, rx->grudge = 1) SET(lv_off, rx->disable_turns = 2; rx->disabled_move = 1) SET(lv_conf, rx->confusion = 2)
+/* 12 is Conversion 2, 13 Mirror Move, with something to mirror. */
+SET(lv_drawn, rate_row(12, 93, 0, 0); rate_row(13, 9, 0, 0); for (unsigned k = 2; k < 4; ++k) rb.party[1][k].mirror_from[0] = 5)
+static void check_leaving(void)
+{
+    /* Every code by itself, also those that the original's table makes 0. */
+    static const struct { uint8_t code; void (*set)(void); int want; } codes[] = {
+        {1, lv_is_key, 1}, {1, lv_none, 0}, {2, lv_none, 1}, {2, lv_is_key, 1}, {2, lv_hurt, 0}, {3, lv_hurt_key, 1}, {3, lv_hurt, 0}, {3, lv_is_key, 0}, {4, lv_love_up, 1}, {4, lv_love_up1, 0}, {5, lv_low3, 1}, {5, lv_low2, 0}, {6, lv_ghost, 1}, {6, lv_none, 0},
+        {7, lv_love_ko, 1}, {7, lv_none, 0}, {9, lv_conf, 1}, {9, lv_conf_love, 1}, {0xA, lv_love, 1}, {0xA, lv_conf_love, 0}, {0xB, lv_perish, 1}, {0xE, lv_curse, 1}, {0xF, lv_bound_seen, 1}, {0xF, lv_seen_yawn, 1}, {0x10, lv_torment, 1}, {0x11, lv_seeded, 1}, {0x12, lv_locked, 1}, {0x13, lv_yawn, 1},
+        {0x14, lv_jail, 1}, {0x15, lv_spite, 1}, {0x16, lv_off, 1}, {0x17, lv_encore, 1}, {0x17, lv_none, 0}, {0x18, lv_taunt, 1}, {0x18, lv_encore_taunt, 0}, {8, lv_hurt, 0}};
+    for (unsigned i = 0; i < sizeof codes / sizeof *codes; ++i) { lv_code = codes[i].code; const int got = leaves(codes[i].set, 0); if (got != codes[i].want) fprintf(stderr, "case leaving code %x, %u: %d\n", lv_code, i, got); CHECK(got == codes[i].want); }
+    lv_code = 0;
+    static const struct { void (*set)(void); int want; } cases[] = {
+        {lv_none, 0}, {lv_low3, 1}, {lv_low2, 0}, {lv_low_sum, 0}, {lv_low_even, 1}, {lv_love, 1}, {lv_conf_love, 0}, {lv_perish, 1}, {lv_perish_low, 0}, {lv_perish_201, 1}, {lv_perish_203, 0}, {lv_love_focus, 1}, {lv_love_over, 1}, {lv_perish_curse, 1}, {lv_curse, 1}, {lv_yawn, 1}, {lv_encore, 1}, {lv_taunt, 0},
+        {lv_seed_yawn, 0}, {lv_lock_yawn, 0}, {lv_torment_yawn, 0}, {lv_seen_curse, 1}, {lv_seen_yawn, 0}, {lv_imprison, 0}, {lv_grudge, 0}, {lv_disabled, 0}, {lv_encore_taunt, 1}, {lv_love_blind, 0}, {lv_love_up, 0}, {lv_love_up1, 1}, {lv_love_ko, 0}, {lv_love_ko_blind, 1},
+        {lv_ghost, 1}, {lv_ghost_free, 0}, {lv_ghost_ko, 1}, {lv_ghost_up, 0}, {lv_ghost_up_blind, 1}, {lv_ghost_two, 0}, {lv_wave, 0}, {lv_wave_done, 1}, {lv_wave_other, 0}, {lv_wave_nopp, 1}, {lv_sleep, 1}, {lv_love_ohko, 1}};
+    unsigned bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) { const int got = leaves(cases[i].set, 0); if (got != cases[i].want) { fprintf(stderr, "case leaving %u: %d, not %d\n", i, got, cases[i].want); ++bad; } }
+    for (unsigned i = 0; i < 4; ++i) { lv_key = (uint8_t)i; const int got = leaves(lv_love_key, 0), blind = leaves(lv_love_key_blind, 0); if (got != !i || blind != 1) { fprintf(stderr, "case leaving key %u: %d %d\n", i, got, blind); ++bad; } }
+    /* Whether a move can do anything takes no draw, whatever its worth would
+     * (Metronome's own, Conversion 2's); Mirror Move's alone takes one. */
+    {
+        uint32_t took[4]; static const uint16_t ask[4] = {5, IDLE, 12, 13};
+        for (unsigned i = 0; i < 4; ++i) { lv_draws = 0; lv_moves[0] = lv_moves[1] = ask[i]; leaves(lv_drawn, 1); took[i] = lv_draws; }
+        if (took[1] != took[0] || took[2] != took[0] || took[3] == took[0]) { fprintf(stderr, "case draws %u %u %u %u\n", took[0], took[1], took[2], took[3]); ++bad; }
+    }
+    /* The reserve: 0x1F for one whose moves are all refused by every foe. */
+    static const struct { uint16_t m[2]; void (*set)(void); int want; } back[] = {
+        {{5, 5}, lv_none, 2}, {{8, 5}, lv_rows, 1}, {{5, 8}, lv_rows, 0}, {{8, 8}, lv_rows, 2}, {{8, 5}, lv_rows_free, 2}, {{8, 5}, lv_rows_well, 2},
+        {{9, 8}, lv_rows, 0}, {{10, 5}, lv_rows, 1}, {{10, 5}, lv_rows_asleep, 1}, {{5, 5}, lv_ghost, 2}, {{5, 11}, lv_rows_ghost, 1}, {{5, 5}, lv_pp, 1}, {{5, 5}, lv_dead, 1}, {{8, 5}, lv_rows_two, 2}, {{0x165, 5}, lv_none, 1}, {{5, 0x163}, lv_none, 0}};
+    for (unsigned i = 0; i < sizeof back / sizeof *back; ++i) { lv_moves[0] = back[i].m[0]; lv_moves[1] = back[i].m[1]; const int got = leaves(back[i].set, 1); if (got != back[i].want) { fprintf(stderr, "case reserve %u: %d, not %d\n", i, got, back[i].want); ++bad; } }
+    CHECK(!bad);
+}
+int main(void)
+{
     uint8_t party[6][0x138];
     static C3GeneralBattle b;
 
@@ -639,7 +720,7 @@ int main(void){
          * (code 6, +20), so the foe switches to the Pokemon in reserve that
          * has the Fire move; at +7 = 0 it never switches. */
         for (unsigned pct = 0; pct <= 100; pct += 100) {
-            load(1, 1, pct);
+            load_switch(pct);
             unsigned switched = 0;
             for (uint32_t seed = 0; seed < 20; ++seed) {
                 make_party(party, 1, 50, 1, 0);
@@ -656,7 +737,7 @@ int main(void){
             CHECK(pct ? switched == 20 : switched == 0);
         }
         /* #120: held by the hero's Mean Look (fn_80235BE4), it never switches. */
-        load(1, 1, 100);
+        load_switch(100);
         for (uint32_t seed = 0; seed < 20; ++seed) {
             make_party(party, 1, 50, 1, 0);
             CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
@@ -672,7 +753,7 @@ int main(void){
         /* #120 Pursuit: the hero's Pursuit (move 228) at the foe that the AI
          * switches out hits it first, x2; knocked out, it gives its
          * experience at once and the chosen Pokemon still comes in. */
-        load(1, 1, 100);
+        load_switch(100);
         unsigned kos = 0;
         for (uint32_t seed = 0; seed < 10; ++seed) {
             uint8_t *pm = pack.bytes + 128 + 228 * 56;
@@ -838,7 +919,7 @@ int main(void){
         }
         /* Nor does an AI trainer switch out a rooted Pokemon, or one that the
          * hero's ability keeps in: Shadow Tag, Arena Trap, not Magnet Pull. */
-        load(1, 1, 100);
+        load_switch(100);
         for (uint32_t seed = 0; seed < 20; ++seed) for (unsigned rooted = 0; rooted < 5; ++rooted) {
             make_party(party, 1, 50, 1, 0);
             CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
@@ -1763,7 +1844,7 @@ int main(void){
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more(); check_statuses();
+    check_ratings_more(); check_statuses(); check_leaving();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;
