@@ -666,6 +666,12 @@ int main(void)
             ++drains;
         }
         CHECK(drains);
+        /* A trainer's item: "used <item>!" stays up while its special plays;
+         * an empty message without one shows nothing. */
+        C3GeneralBattle one = b; one.event_count = 3; memset(one.events, 0, 3 * sizeof one.events[0]);
+        for (unsigned k = 0; k < 3; ++k) one.events[k].kind = C3_GB_EVENT_MESSAGE;
+        snprintf(one.events[0].text, sizeof one.events[0].text, "ADMIN used HYPER POTION!"); one.events[1].special = 7;
+        CHECK(!strcmp(c3_general_ui_event_text(&one, &one.events[1]), one.events[0].text) && !c3_general_ui_event_text(&one, &one.events[2])[0]);
         /* The command pages show the battle as it now stands. */
         ui.page = C3_GUI_ACTION;
         for (unsigned pos = 0; pos < 4; ++pos) {

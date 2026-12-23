@@ -805,6 +805,107 @@ static void check_aims(void)
     CHECK(aims(aid_two) == 3 && am_slots == (1u << 1 | 1u << 3)); CHECK(aims(aid_fire) == 3 && am_slots == 1u << 1);
 }
 
+/* A trainer's items: which one, if any, the Pokemon at 2 is given (0 none;
+ * -1 not always the same), and what it does. */
+static uint16_t it_row[8]; static uint32_t it_draws; static C3GeneralCommand it_c[2]; static unsigned it_other;
+static void it_know(C3GeneralBagItem *e)
+{
+    static const struct { uint8_t id, use, at, value; const char *name; } known[] = {
+        {19, C3_GB_USE_MEDICINE, 10, 255, "FULL RESTORE"}, {21, C3_GB_USE_MEDICINE, 10, 200, "HYPER POTION"}, {23, C3_GB_USE_MEDICINE, 3, 0x3F, "FULL HEAL"}, {14, C3_GB_USE_MEDICINE, 3, 0x10, "ANTIDOTE"}, {18, C3_GB_USE_MEDICINE, 3, 0x02, "PARLYZ HEAL"},
+        {74, C3_GB_USE_BATTLE, 0, 0x20, "DIRE HIT"}, {73, C3_GB_USE_BATTLE, 3, 0x80, "GUARD SPEC."}, {75, C3_GB_USE_BATTLE, 0, 0x02, "X ATTACK"}, {76, C3_GB_USE_BATTLE, 1, 0x10, "X DEFEND"}, {77, C3_GB_USE_BATTLE, 1, 0x01, "X SPEED"}, {78, C3_GB_USE_BATTLE, 2, 0x10, "X ACCURACY"}, {79, C3_GB_USE_BATTLE, 2, 0x01, "X SPECIAL"}, {80, C3_GB_USE_NONE, 10, 20, "NO USE"}, {81, C3_GB_USE_BATTLE, 5, 9, "ODD"}, {82, C3_GB_USE_BATTLE, 0, 0x04, "XX ATTACK"}};
+    for (unsigned k = 0; k < sizeof known / sizeof *known; ++k) if (e->item == known[k].id) {
+        e->use = known[k].use; e->param[known[k].at] = known[k].value; if (e->item == 19) e->param[3] = 0x3F; snprintf(e->name, sizeof e->name, "%s", known[k].name); }
+}
+static int given(void (*set)(void))
+{
+    int got = -2; uint8_t party[6][0x138]; it_other = 0;
+    for (uint32_t seed = 0; seed < 16; ++seed) {
+        load(1, 0, 0); rrow = pack.bytes + pack.ai_at + 40; rrow[8] = 100; rrow[5] = rrow[0x14] = rrow[0x15] = 1; rrow[0xD] = 50; rrow[0xF] = 44;
+        static const struct { uint8_t code; int8_t value; } v[] = {{0x2E, 15}, {0x2F, 20}, {0x30, 10}, {0x31, 10}, {0x32, 15}, {0x33, -50}};
+        for (unsigned k = 0; k < sizeof v / sizeof *v; ++k) rate_code(v[k].code, v[k].value);
+        for (unsigned k = 0; k < 8; ++k) p16(pack.bytes + pack.entries_at + 128 + 0x14 + 2 * k, it_row[k]);
+        rate_row(KIND, 0, 0, 40);
+        make_party(party, 1, 50, 3, 0); CHECK(c3_general_battle_begin(&rb, &pack, 0, party, seed, error)); rb.info.use_item = 1;
+        for (unsigned k = 0; k < 8; ++k) it_know(&rb.trainer_bag[1][k]);
+        rx = &rb.party[1][rb.active[1][0]]; ro = &rb.party[1][rb.active[1][1]]; ry = &rb.party[0][rb.active[0][0]]; rz = &rb.party[0][rb.active[0][1]];
+        C3GeneralMon *all[4] = {rx, ro, ry, rz};
+        for (unsigned k = 0; k < 4; ++k) { all[k]->hp = all[k]->max_hp = all[k]->stats[0] = 400; all[k]->fresh = 0; all[k]->ability = 0; all[k]->held_item = 0; all[k]->part = 0; all[k]->shadow = 0; all[k]->types[0] = all[k]->types[1] = 6; all[k]->stats[2] = 200; memset(all[k]->moves, 0, sizeof all[k]->moves); all[k]->moves[0] = KIND; all[k]->pp[0] = 10; }
+        ro->stages[0] = 2;   /* it wants no stage up */
+        if (set) set();
+        const C3GeneralBattle before = rb; const uint64_t from = rb.rng.draws;
+        CHECK(c3_general_battle_choose(&rb, &pack, 2, &it_c[0])); it_draws = (uint32_t)(rb.rng.draws - from);
+        CHECK(!memcmp(before.party, rb.party, sizeof rb.party) && !memcmp(before.trainer_bag, rb.trainer_bag, sizeof rb.trainer_bag));
+        C3GeneralBattle again = before; CHECK(c3_general_battle_choose(&again, &pack, 3, &it_c[1]));
+        rb = before;
+        const int item = it_c[0].kind == 4 ? rb.trainer_bag[1][it_c[0].slot].item : 0;
+        CHECK(it_c[0].kind != 4 || it_c[0].target == rb.active[1][0]);
+        if (it_c[1].kind == 4) it_other = rb.trainer_bag[1][it_c[1].slot].item;
+        got = got == -2 || got == item ? item : -1;
+    }
+    return got;
+}
+SET(it_low, rx->hp = 200) SET(it_over, rx->hp = 204) SET(it_low_shadow, rx->hp = 200; rx->shadow = 1) SET(it_ill, rx->status = C3_GB_PARALYSIS) SET(it_ill_shadow, rx->status = C3_GB_PARALYSIS; rx->shadow = 1) SET(it_ill_unseen, rx->status = C3_GB_PARALYSIS; rrow[5] = 0)
+SET(it_low_ill, rx->hp = 200; rx->status = C3_GB_PARALYSIS) SET(it_confused, rx->confusion = 3) SET(it_raised, rx->stages[4] = 2) SET(it_raised_one, rx->stages[4] = 1) SET(it_top, rx->stages[0] = 6; rx->stages[1] = -6; rx->stages[2] = -6) SET(it_shadow, rx->shadow = 1)
+SET(it_part2, rx->part = 2) SET(it_part2_unseen, rx->part = 2; rrow[0x14] = 0) SET(it_part2_done, rx->part = 2; rx->focus_energy = 1) SET(it_part3, rx->part = 3)
+SET(it_no_roll, rx->hp = 200; rrow[8] = 0) SET(it_not_now, rx->hp = 200; rb.info.use_item = 0) SET(it_charge, rx->hp = 200; rx->charge = 1) SET(it_bide, rx->hp = 200; rx->bide = 1) SET(it_rampage, rx->hp = 200; rx->rampage = 1) SET(it_recharge, rx->hp = 200; rx->recharge = 1)
+SET(it_both, rx->hp = ro->hp = 200) SET(it_unknown, rx->hp = 200; memset(rb.trainer_bag[1], 0, sizeof rb.trainer_bag[1]); rb.trainer_bag[1][0].item = 21; rb.trainer_bag[1][0].count = 1) SET(it_hero_low, ry->hp = rz->hp = 100) SET(it_other_low, ro->hp = 200) SET(it_nothing, (void)0)
+SET(it_over_ill, rx->hp = 204; rx->status = C3_GB_PARALYSIS) SET(it_seldom, rx->hp = 200; rrow[8] = 25)
+SET(it_leaves, rx->hp = 200; rx->stages[4] = -3; rrow[0x10] = 39; rb.party[1][2] = *ro; rb.party_count[1] = 3; rrow[7] = 100; rate_code(5, 50))
+SET(it_key, rx->key_player = 2; ro->key_player = 3)
+static void it_bag(unsigned a, unsigned b, unsigned c, unsigned d) { memset(it_row, 0, sizeof it_row); it_row[0] = (uint16_t)a; it_row[1] = (uint16_t)b; it_row[2] = (uint16_t)c; it_row[3] = (uint16_t)d; }
+/* The n-th line with text of the turn that was played, and the event's special. */
+static const C3GeneralEvent *it_line(const char *text)
+{ for (uint32_t i = 0; i < rb.event_count; ++i) if (!strcmp(rb.events[i].text, text)) return &rb.events[i]; fprintf(stderr, "case no line %s\n", text); return NULL; }
+static void it_play(void)
+{ C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}}; CHECK(c3_general_battle_turn(&rb, &pack, c, error)); }
+static void check_items(void)
+{
+    static const struct { const char *name; void (*set)(void); uint8_t bag[4]; int want; } cases[] = {
+        {"HP low", it_low, {21}, 21}, {"HP over", it_over, {21}, 0}, {"HP low, Shadow", it_low_shadow, {21}, 0}, {"HP full", it_nothing, {21}, 0}, {"cure", it_ill, {23}, 23}, {"cure, Shadow", it_ill_shadow, {23}, 0}, {"cure, unseen", it_ill_unseen, {23}, 0}, {"another's cure", it_ill, {14}, 0}, {"its cure", it_ill, {18}, 18},
+        {"confused alone", it_confused, {23}, 0}, {"restore, low", it_low, {19}, 19}, {"restore, ill", it_ill, {19}, 19}, {"restore, well", it_nothing, {19}, 0}, {"restore, over", it_over, {19}, 0}, {"potion for ill", it_ill, {21}, 0}, {"cure for low", it_low, {23}, 0}, {"potion, over and ill", it_over_ill, {21}, 0}, {"seldom", it_seldom, {21}, -1},
+        {"X Attack", it_nothing, {75}, 75}, {"X Defend", it_nothing, {76}, 76}, {"X Speed", it_nothing, {77}, 77}, {"X Accuracy", it_nothing, {78}, 78}, {"X Special", it_nothing, {79}, 79}, {"X, raised", it_raised, {75}, 0}, {"X, raised by one", it_raised_one, {75}, 75}, {"X at the top", it_top, {75}, 0}, {"X, Shadow", it_shadow, {75}, 75},
+        {"Dire Hit", it_part2, {74}, 74}, {"Dire Hit, other part", it_part3, {74}, 0}, {"Dire Hit, unseen", it_part2_unseen, {74}, 0}, {"Dire Hit twice", it_part2_done, {74}, 0}, {"Guard Spec", it_nothing, {73}, 0}, {"no use", it_low, {80}, 0}, {"odd", it_low, {81}, 0},
+        {"no roll", it_no_roll, {21}, 0}, {"not now", it_not_now, {21}, 0}, {"charging", it_charge, {21}, 0}, {"biding", it_bide, {21}, 0}, {"rampaging", it_rampage, {21}, 0}, {"recharging", it_recharge, {21}, 0}, {"unknown", it_unknown, {21}, 0}, {"empty", it_low, {0}, 0}, {"hero low", it_hero_low, {21}, 0}, {"partner low", it_other_low, {21}, 0}, {"key", it_key, {21}, 0},
+        /* The first worth something, not the best. */
+        {"first", it_low_ill, {21, 19}, 21}, {"first again", it_low_ill, {19, 21}, 19}, {"first of use", it_low_ill, {14, 73, 75, 19}, 75}, {"skips", it_ill, {21, 14, 19}, 19}};
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) { it_bag(cases[i].bag[0], cases[i].bag[1], cases[i].bag[2], cases[i].bag[3]);
+        const int got = given(cases[i].set); if (got != cases[i].want) { fprintf(stderr, "case item %s: %d, not %d\n", cases[i].name, got, cases[i].want); ++bad; } }
+    CHECK(!bad);
+    /* One that is taken back gets none. */
+    it_bag(21, 0, 0, 0); CHECK(given(it_leaves) == 0 && it_c[0].kind == 1);
+    /* The roll: under AI +8 of 100. */
+    { unsigned uses = 0; it_bag(21, 0, 0, 0); CHECK(given(it_seldom) == -1);
+      for (uint32_t seed = 0; seed < 4000; ++seed) { C3GeneralBattle one = rb; C3GeneralCommand c; c3_battle_rng_init(&one.rng, seed * 7919u); CHECK(c3_general_battle_choose(&one, &pack, 2, &c)); uses += c.kind == 4; }
+      if (uses < 920 || uses > 1080) fprintf(stderr, "case roll %u of 4000\n", uses);
+      CHECK(uses >= 920 && uses <= 1080); }
+    /* No draw but a tie's: 21 and 21 are one entry of two, 75 and 76 tie; worth nothing, none. */
+    it_bag(0, 0, 0, 0); CHECK(given(it_low) == 0); const uint32_t none = it_draws;
+    it_bag(21, 0, 0, 0); CHECK(given(it_nothing) == 0 && it_draws == none); const uint32_t move = none - 4u - 3u;   /* switch, item, combo and target rolls apart */
+    CHECK(given(it_low) == 21); const uint32_t one = it_draws; CHECK(one < none);
+    it_bag(75, 76, 0, 0); CHECK(given(it_nothing) == 75 && it_draws == one + 1u); it_bag(75, 14, 0, 0); CHECK(given(it_nothing) == 75 && it_draws == one); (void)move;
+    /* One potion is for the first alone; of two, each has one, in one entry. */
+    it_bag(21, 0, 0, 0); CHECK(given(it_both) == 21 && it_other == 0);
+    it_bag(21, 14, 21, 0); CHECK(given(it_both) == 21 && it_other == 21 && rb.trainer_bag[1][0].count == 2 && rb.trainer_bag[1][1].item == 14 && !rb.trainer_bag[1][2].item);
+    it_bag(21, 19, 0, 0); CHECK(given(it_both) == 21 && it_other == 19);
+    /* What they do: the lines, the gauge, the specials, before any move. */
+    const C3GeneralEvent *e, *f;
+    it_bag(21, 21, 0, 0); CHECK(given(it_low) == 21); snprintf(rb.info.title, sizeof rb.info.title, "ADMIN"); snprintf(rb.info.trainer, sizeof rb.info.trainer, "BOB"); snprintf(rx->name, sizeof rx->name, "EX");
+    it_play(); CHECK((e = it_line("ADMIN BOB\nused HYPER POTION!")) && (f = it_line("Foe EX's HYPER POTION\nrestored health!")));
+    CHECK(e->kind == C3_GB_EVENT_MESSAGE && e->actor == 255 && e->target == 255);
+    CHECK(e == &rb.events[0] && e[1].special == 7 && e[1].actor == 2 && !e[1].text[0] && f == e + 2 && f->kind == C3_GB_EVENT_HP && f->actor == 2 && f->hp[2] == 400 && e->hp[2] == 200 && !f->damage);
+    CHECK(rb.trainer_bag[1][0].count == 1 && rb.trainer_bag[1][0].used == 1);
+    for (uint32_t i = 0; i < rb.event_count; ++i) CHECK(rb.events[i].kind != C3_GB_EVENT_MOVE || rb.events[i].actor != 2);
+    it_bag(19, 0, 0, 0); CHECK(given(it_ill) == 19); snprintf(rx->name, sizeof rx->name, "EX"); it_play(); CHECK(it_line("Foe EX's FULL RESTORE\nrestored health!") && !rx->status && !rb.trainer_bag[1][0].count);
+    static const struct { uint8_t status; const char *line; } cures[] = {{C3_GB_SLEEP, "woke it from its sleep!"}, {C3_GB_POISON, "cured poison!"}, {C3_GB_TOXIC, "cured poison!"}, {C3_GB_BURN, "healed its burn!"}, {C3_GB_FREEZE, "defrosted it!"}, {C3_GB_PARALYSIS, "cured paralysis!"}};
+    for (unsigned i = 0; i < sizeof cures / sizeof *cures; ++i) { char line[80]; it_bag(23, 0, 0, 0); CHECK(given(it_ill) == 23); rx->status = cures[i].status; rx->confusion = 2; snprintf(rx->name, sizeof rx->name, "EX");
+        it_play(); snprintf(line, sizeof line, "Foe EX's FULL HEAL\n%s", cures[i].line); CHECK((e = it_line(line)) && e[-1].special == 7 && !rx->status); }
+    static const struct { uint8_t item, stat; int8_t by; const char *line; } rises[] = {{75, 0, 1, "Using X ATTACK, the ATTACK\nof Foe EX rose!"}, {76, 1, 1, "Using X DEFEND, the DEFENSE\nof Foe EX rose!"}, {77, 4, 1, "Using X SPEED, the SPEED\nof Foe EX rose!"}, {78, 5, 1, "Using X ACCURACY, the accuracy\nof Foe EX rose!"}, {79, 2, 1, "Using X SPECIAL, the SP. ATK\nof Foe EX rose!"}, {82, 0, 2, "Using XX ATTACK, the ATTACK\nof Foe EX sharply rose!"}};
+    for (unsigned i = 0; i < sizeof rises / sizeof *rises; ++i) { it_bag(rises[i].item, 0, 0, 0); CHECK(given(it_nothing) == rises[i].item); snprintf(rx->name, sizeof rx->name, "EX");
+        it_play(); CHECK((e = it_line(rises[i].line)) && e->special == 1 && e->actor == 2 && e->stat == rises[i].stat && e->stat_delta == rises[i].by && rx->stages[rises[i].stat] == rises[i].by); }
+    it_bag(74, 0, 0, 0); CHECK(given(it_part2) == 74); snprintf(rx->name, sizeof rx->name, "EX"); it_play(); CHECK((e = it_line("Foe EX used\nDIRE HIT to hustle!")) && e->special == 0x1D && rx->focus_energy);
+}
+
 int main(void)
 {
     uint8_t party[6][0x138];
@@ -2018,7 +2119,7 @@ int main(void)
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more(); check_statuses(); check_leaving(); check_kinds(); check_aims();
+    check_ratings_more(); check_statuses(); check_leaving(); check_kinds(); check_aims(); check_items();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;

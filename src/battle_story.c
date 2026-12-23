@@ -38,6 +38,21 @@ int c3_battle_story_prepare(const C3GameState *state, C3GeneralBattle *battle)
     return 1;
 }
 
+/* An item's name, battle use and effect parameters. */
+static void name_item(const C3PdaAssets *assets, const C3GameSummary *summary, C3GeneralBagItem *e)
+{
+    size_t n = 0, pn = 0; char name[64];
+    const uint8_t *row = assets ? c3_pda_entry(assets, 7, e->item, &n) : NULL;
+    snprintf(e->name, sizeof e->name, "ITEM %u", (unsigned)e->item);
+    if (!row || n != 40) return;
+    /* ItemDataBios: +4 itemEffectParam, +0x10 name, +0x20 battleUseFunc. */
+    e->use = c3_general_bag_use_class(rd32(row + 0x20));
+    const uint8_t *param = row[4] ? c3_pda_entry(assets, 14, row[4], &pn) : NULL;
+    if (param && pn == 16) memcpy(e->param, param, 16);
+    if (c3_pda_text(assets, rd32(row + 0x10), summary->name, summary->partner, name, sizeof name) && name[0])
+        snprintf(e->name, sizeof e->name, "%.15s", name);
+}
+
 int c3_battle_story_prepare_bag(const C3GameState *state, const C3PdaAssets *assets, C3GeneralBattle *battle)
 {
     static const unsigned pockets[2] = { 0, 4 }; /* Items, Berries */
@@ -56,24 +71,20 @@ int c3_battle_story_prepare_bag(const C3GameState *state, const C3PdaAssets *ass
             if (row && n == 40 && c3_pda_text(assets, rd32(row + 0x10), summary.name, summary.partner, name, sizeof name))
                 snprintf(m->item_name, sizeof m->item_name, "%.15s", name);
         }
+    /* What the trainers' items are and do. */
+    for (unsigned side = 0; side < 2; ++side)
+        for (unsigned i = 0; i < C3_GB_TRAINER_BAG; ++i) {
+            C3GeneralBagItem *e = &battle->trainer_bag[side][i];
+            if (e->item) name_item(assets, &summary, e);
+        }
     for (unsigned k = 0; k < 2; ++k)
         for (unsigned slot = 0; slot < c3_inventory_capacity(pockets[k]); ++slot) {
             C3GameItem item;
             if (!c3_game_state_item(state, pockets[k], slot, &item)) return 0;
             if (!item.id || !item.quantity || battle->bag_count >= C3_GB_BAG) continue;
             C3GeneralBagItem *e = &battle->bag[battle->bag_count++];
-            size_t n = 0, pn = 0;
-            const uint8_t *row = assets ? c3_pda_entry(assets, 7, item.id, &n) : NULL;
             e->item = item.id; e->count = item.quantity; e->pocket = (uint8_t)pockets[k];
-            snprintf(e->name, sizeof e->name, "ITEM %u", (unsigned)item.id);
-            if (!row || n != 40) continue;
-            /* ItemDataBios: +4 itemEffectParam, +0x10 name, +0x20 battleUseFunc. */
-            e->use = c3_general_bag_use_class(rd32(row + 0x20));
-            const uint8_t *param = row[4] ? c3_pda_entry(assets, 14, row[4], &pn) : NULL;
-            if (param && pn == 16) memcpy(e->param, param, 16);
-            char name[64];
-            if (c3_pda_text(assets, rd32(row + 0x10), summary.name, summary.partner, name, sizeof name) && name[0])
-                snprintf(e->name, sizeof e->name, "%.15s", name);
+            name_item(assets, &summary, e);
         }
     return 1;
 }

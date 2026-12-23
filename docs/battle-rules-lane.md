@@ -57,9 +57,18 @@ branches on it. The 3D and bottom-screen scenes run the battle without input.
 ## Trainer AI (`fn_802342CC`, `fn_8023A308`, `fn_8023A740`)
 
 Each trainer row (+6) names an AI row. The rolls run in this order: switch
-(+7), item (+8, drawn but trainer items are not modelled), combo (+6, a stub
+(+7), item (+8), combo (+6, a stub
 in the original). Then each Pokémon in speed order picks a target and a move.
 Each can be random (+0x11 for the target, +0x12 for the move) or scored.
+
+A trainer's items (row +0x14, up to eight) go to its Pokémon in place order,
+but not to one that switches or is bound to an earlier move
+(`fightTrainerAiSelectFightActionItem`). An item that would do something is
+worth 0x2E for HP at AI +0xD percent or under, 0x2F for a cure of an ailment,
+0x30 for a stage while it is not raised enough (+0xF) and 0x31 for a Dire Hit
+on part 2. Shadow Pokémon get no HP or cure. As in the original, the first
+item worth more than 0 is used, not the best, and a Guard Spec never is. The
+lines and specials are `fn_80211E18`'s.
 
 A scored target (`fn_8023B498`) is first a partner that one of the moves would
 help: fire on Flash Fire not yet lit, a status on Guts or Marvel Scale, Skill

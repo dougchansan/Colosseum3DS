@@ -140,6 +140,11 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
             } else if (g->special && e->actor < 4) {
                 /* fightOutPokemonDarkPokemonEffect: a battle special on the Pokemon. */
                 e->kind = C3_PREVIEW_EVENT_STATUS; e->target = e->actor; e->effect = g->special;
+                /* A trainer's X item raises a stage under its own special. */
+                if (g->stat >= 0 && g->stat < 7) {
+                    int next = v->stages[e->actor][g->stat] + g->stat_delta;
+                    v->stages[e->actor][g->stat] = (int8_t)(next > 6 ? 6 : next < -6 ? -6 : next);
+                }
             } else if (g->stat >= 0 && g->stat < 7 && e->actor < 4) {
                 int next = v->stages[e->actor][g->stat] + g->stat_delta;
                 v->stages[e->actor][g->stat] = (int8_t)(next > 6 ? 6 : next < -6 ? -6 : next);

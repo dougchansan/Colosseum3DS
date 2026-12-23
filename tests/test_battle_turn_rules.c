@@ -7466,6 +7466,17 @@ static void check_forecast(C3GeneralBattle *b)
             else CHECK(!c3_general_view_form(b, first, NULL, NULL));
         }
         CHECK(seen == 1 && !c3_general_view_form(b, b->event_count, NULL, NULL) && !c3_general_view_form(NULL, 0, NULL, NULL));
+        /* A trainer's X item: its own special, and the stage it raised; not
+         * past 6. A special without a stat raises none. */
+        for (unsigned k = 0; k < 3; ++k) {
+            memset(&v, 0, sizeof v); v.introduced = 1; c3_general_view_restart(&v, b); C3GeneralEvent *g = &b->events[1]; memset(g, 0, sizeof *g);
+            v.stages[2][4] = k == 1 ? 5 : 0; g->kind = C3_GB_EVENT_MESSAGE; g->actor = g->target = 2; g->special = 1; g->stat = k == 2 ? -1 : 4; g->stat_delta = 2; seen = 0;
+            memcpy(g->hp, b->events[0].hp, sizeof g->hp); memcpy(g->max_hp, b->events[0].max_hp, sizeof g->max_hp); snprintf(g->text, sizeof g->text, "Using X SPEED");
+            b->event_count = 2;
+            while ((n = c3_general_view_batch(&v, b, out, C3_PREVIEW_EVENT_LIMIT, &first))) for (uint32_t i = 0; i < n; ++i) if (first + i == 1) { ++seen;
+                CHECK(out[i].kind == C3_PREVIEW_EVENT_STATUS && out[i].effect == 1 && out[i].target == 2 && out[i].stages[2][4] == (k == 0 ? 2 : k == 1 ? 6 : 0)); }
+            CHECK(seen == 1 && v.stages[2][4] == (k == 0 ? 2 : k == 1 ? 6 : 0));
+        }
     }
 }
 static void check_truant(C3GeneralBattle *b)

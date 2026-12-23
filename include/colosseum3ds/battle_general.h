@@ -13,8 +13,8 @@
  * documented Gen-3 style approximation (src/battle_general.c lists the move
  * effects it models), not the original battle scripts, which are being
  * lowered separately (feat/original-battle-turns). The hero's bag (balls
- * at Shadow Pokemon, medicine, PP and battle items) is modelled; trainer
- * items and escape are not.
+ * at Shadow Pokemon, medicine, PP and battle items) and a trainer's own items
+ * are modelled; escape is not.
  * The result is fed back to the story (2 hero win, 3 hero loss) and the
  * party's HP, PP and experience and the prize money are written back. */
 
@@ -271,6 +271,7 @@ typedef struct C3GeneralTurnRun {
  * itemParamGet*), filled by c3_battle_story_prepare_bag. count drops and
  * used rises only when the item's action runs in the turn. */
 #define C3_GB_BAG 66u
+#define C3_GB_TRAINER_BAG 8u
 enum {
     C3_GB_USE_NONE,     /* 0: no battle use (the Items pocket offers only CANCEL) */
     C3_GB_USE_MEDICINE, /* fn_80023B9C: one party Pokemon (HP, status, Revive) */
@@ -422,6 +423,10 @@ typedef struct C3GeneralBattle {
     /* The bag's Items and Berries pockets (C3GeneralBagItem). */
     uint8_t bag_count;
     C3GeneralBagItem bag[C3_GB_BAG];
+    /* A computer-run trainer's items (its row +0x14, up to eight, the same
+     * ones together: heroItemAddItemDataId), filled in by
+     * c3_battle_story_prepare_bag; without that it never uses one. */
+    C3GeneralBagItem trainer_bag[2][C3_GB_TRAINER_BAG];
     /* Floor status 0x5B: the turn's shared Quick Claw roll, drawn at the
      * start of the battle and again at the end of every turn. */
     uint16_t quick_claw_roll;

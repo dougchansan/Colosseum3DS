@@ -638,6 +638,7 @@ static uint8_t *make_side0_pack(int version3, size_t *size)
         p16(s, 0); s[2] = 1;
         uint8_t *t = s + 68;                  /* one level-60 HERO, TACKLE */
         t[4] = 60; p16(t + 10, 1); p32(t + 0x34, 1);
+        p16(s + 4 + 0x14, 75); p16(s + 4 + 0x16, 21); p16(s + 4 + 0x22, 21); p16(r + 128 + 0x14, 14); /* items (trainer row +0x14) */
         strcpy((char *)s + 548, "EAGUN"); strcpy((char *)s + 564, "ELDER");
         p32(b + 4, 3);
     }
@@ -669,6 +670,9 @@ static void side0_cpu(void)
     CHECK(c3_general_battle_begin(&b, &pack, 0, party, 9, error));
     CHECK(b.party_count[0] == 1 && b.party[0][0].species == 1 && b.party[0][0].level == 60);
     CHECK(strstr(b.events[0].text, "EAGUN") && strstr(b.events[0].text, "are battling"));
+    /* Each trainer's own items, the same two in one entry. */
+    CHECK(b.trainer_bag[0][0].item == 75 && b.trainer_bag[0][0].count == 1 && b.trainer_bag[0][1].item == 21 && b.trainer_bag[0][1].count == 2 && !b.trainer_bag[0][2].item);
+    CHECK(b.trainer_bag[1][0].item == 14 && b.trainer_bag[1][0].count == 1 && !b.trainer_bag[1][1].item);
     again = b;
     /* The hero's commands are ignored: Struggle at an empty slot would be invalid. */
     unsigned turns = 0;

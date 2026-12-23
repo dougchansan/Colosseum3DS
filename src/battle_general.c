@@ -436,6 +436,12 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     for(unsigned i=0;i<info.party_count;++i)
         if(!mon_from_trainer(p,&b->party[1][b->party_count[1]],r+192+i*TRAINER_MON)){free(b);return fail(e,"Damaged opponent Pokemon record.");}
         else ++b->party_count[1];
+    /* fightTrainerCreateFightTrainerDataIdToHero: the trainers' items. */
+    for(unsigned s=0;s<2;++s){const uint8_t *t=s?r+128:info.cpu_side0?side0_row(p,id)+4:NULL;
+        for(unsigned i=0;t&&i<C3_GB_TRAINER_BAG;++i){const uint16_t item=be16(t+0x14+2*i);unsigned k=0;
+            if(!item)continue;
+            while(b->trainer_bag[s][k].item&&b->trainer_bag[s][k].item!=item)++k;
+            b->trainer_bag[s][k].item=item;++b->trainer_bag[s][k].count;}}
     memset(b->active,NO_MON,sizeof b->active);begin_log(b);
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){int n=next_healthy(b,s,a);if(n>=0)b->active[s][a]=(uint8_t)n;}
     if(b->active[0][0]==NO_MON){free(b);return fail(e,"The hero has no Pokemon able to battle.");}
@@ -4711,6 +4717,32 @@ static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     if(pick<0)return 0;
     c->kind=1;c->slot=(uint8_t)pick;c->target=0;return 1;
 }
+/* fightTrainerAiSelectFightActionItem (0x802502EC) for one Pokemon. Each
+ * item that would do something is worth: 0x2E HP (or a Full Restore) with
+ * its HP at AI +0xD percent or under, 0x2F a cure (or a Full Restore) when
+ * it is ill, neither for a Shadow Pokemon; 0x30 a stage up while it is not
+ * raised enough; 0x31 a Dire Hit for part 2. A Guard Spec's 0x32 and the
+ * key Pokemon's 0x33 can never be reached there. With one worth something
+ * the best is drawn for (ties: one draw), but the item taken is the first
+ * worth more than 0. What the partner uses this turn is not there. */
+static int item_helps(const C3GeneralMon *x,const C3GeneralBagItem *e);
+static unsigned item_type(const C3GeneralBagItem *e);
+static int ai_item(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,const C3GeneralCommand *mate,C3GeneralCommand *c)
+{
+    const C3GeneralMon *x=at(b,pos);const C3GeneralBagItem *bag=b->trainer_bag[pos/2u];
+    int32_t v[C3_GB_TRAINER_BAG]={0};unsigned slots[C3_GB_TRAINER_BAG],n=0,k=0;int best;
+    for(unsigned i=0;i<C3_GB_TRAINER_BAG;++i)if(bag[i].item&&bag[i].count>(unsigned)(mate&&mate->slot==i))slots[n++]=i;
+    for(unsigned i=0;i<n;++i){const C3GeneralBagItem *e=&bag[slots[i]];const unsigned type=item_type(e);
+        if(type==7||!item_helps(x,e))continue;
+        if(type<=2&&!x->shadow&&x->hp*100u/x->max_hp<=ai[0xD])v[i]=ai_add(v[i],ai_code(p,0x2E));
+        if((type==1||type==3)&&!x->shadow&&ai[5]==1&&x->status)v[i]=ai_add(v[i],ai_code(p,0x2F));
+        if(type==5&&!ai_risen(ai,x))v[i]=ai_add(v[i],ai_code(p,0x30));
+        if(type==4&&ai[0x14]==1&&x->part==2)v[i]=ai_add(v[i],ai_code(p,0x31));}
+    while(k<n&&v[k]<=0)++k;
+    if(k==n)return 0;
+    if(!ai_argmax(b,v,n,&best))return -1;
+    c->kind=4;c->slot=(uint8_t)slots[k];c->target=b->active[pos/2u][pos%2u];return 1;
+}
 /* fn_802342CC for side s: fills cmd[s*2 + a] for its live positions.
  * Returns 0 on an RNG failure, -1 when the side has no AI row. */
 static int order_actors(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralCommand *cmd,int use_pri,uint8_t ary[4]);
@@ -4725,13 +4757,18 @@ static int ai_side(C3GeneralBattle *b,const C3BattlePack *p,unsigned s,C3General
             if(!alive(b,pos))continue;
             if((sw=ai_switch(b,p,ai,pos,reserved,&cmd[pos]))<0)return 0;
             if(sw){done[pos]=1;reserved[cmd[pos].slot]=1;}}}
-    if(b->info.use_item&&!ai_draw(b,0,&r))return 0;   /* item roll: no trainer items modelled */
+    if(b->info.use_item){
+        if(!ai_draw(b,0,&r))return 0;
+        if(ai[8]>(r&0xFFFFu)%100u)for(unsigned a=0;a<b->active_count;++a){const unsigned pos=s*2+a;const C3GeneralMon *m=at(b,pos);int used;
+            if(!alive(b,pos)||done[pos]||m->charge||m->bide||m->rampage||m->recharge)continue;   /* it has its action already */
+            if((used=ai_item(b,p,ai,pos,done[pos^1u]==2?&cmd[pos^1u]:NULL,&cmd[pos]))<0)return 0;
+            if(used)done[pos]=2;}}
     if(!ai_draw(b,0,&r))return 0;                     /* combo roll: fn_8024E534 returns 0 */
     uint8_t ary[4];uint16_t mate=0;   /* what the faster of the two chose */
     if(!order_actors(b,p,NULL,0,ary))return 0;
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];
         if(pos>=4||pos/2!=s||done[pos])continue;
-        if(!ai_pick_move(b,p,ai,pos,done[pos^1u]?MATE_LEAVES:mate,&cmd[pos]))return 0;
+        if(!ai_pick_move(b,p,ai,pos,done[pos^1u]==1?MATE_LEAVES:mate,&cmd[pos]))return 0;
         /* One bound to an earlier move does not use what it chose here. */
         const C3GeneralMon *m=at(b,pos);
         mate=m->charge||m->bide||m->rampage||m->recharge?0u:cmd[pos].slot<4?m->moves[cmd[pos].slot]:STRUGGLE;}
@@ -4816,7 +4853,7 @@ uint8_t c3_general_bag_use_class(uint32_t f)
 int c3_general_bag_item_selects_move(const C3GeneralBagItem *e){return e&&(e->param[4]>>5&1u);}
 /* What fn_80144574 did to the Pokemon (its ItemUsePokemonLog types). */
 enum { IL_SLEEP=1u<<0, IL_POISON=1u<<1, IL_BURN=1u<<2, IL_FREEZE=1u<<3, IL_PARALYSIS=1u<<4,
-       IL_CONFUSION=1u<<5, IL_REVIVE=1u<<6, IL_HP=1u<<7, IL_PP=1u<<8, IL_STAGE=1u<<9 };
+       IL_CONFUSION=1u<<5, IL_REVIVE=1u<<6, IL_HP=1u<<7, IL_PP=1u<<8, IL_STAGE=1u<<9, IL_CRITICAL=1u<<10 };
 typedef struct { unsigned mask, hp; int8_t stage[7]; } ItemLog;
 /* fn_80144574 for the effects a battle item has (itemParamGet* layout):
  * +0 bits 1-4 Attack up, bit 5 Dire Hit, bit 7 infatuation; +1 Defense
@@ -4826,13 +4863,14 @@ typedef struct { unsigned mask, hp; int8_t stage[7]; } ItemLog;
  * half; Revive only on a fainted Pokemon, the rest only on a living one);
  * +11 PP for the chosen move or all four (not Struggle or Shadow Rush).
  * Stages rise only on a Pokemon that is out, to +6. Returns whether
- * anything changed. Dire Hit, Guard Spec and infatuation are not modelled
- * (item_unmodelled). */
+ * anything changed. Guard Spec and infatuation are not modelled, nor is a
+ * Dire Hit of the hero's (item_unmodelled). */
 static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigned move,ItemLog *log)
 {
     const uint8_t *q=e->param;
     memset(log,0,sizeof *log);
     if(out&&y->hp){
+        if((q[0]&0x20)&&!y->focus_energy){y->focus_energy=1;log->mask|=IL_CRITICAL;}   /* joutai 0x0F, Focus Energy's */
         static const uint8_t stage_of[5]={0,1,4,5,2};
         unsigned boost[5]={q[0]>>1&15u,q[1]>>4,q[1]&15u,q[2]>>4,q[2]&15u};
         for(unsigned k=0;k<5;++k){int s=y->stages[stage_of[k]];
@@ -4866,6 +4904,45 @@ static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigne
     return log->mask!=0;
 }
 static int item_unmodelled(const C3GeneralBagItem *e){return (e->param[0]&0xA0u)||(e->param[3]&0x80u);}
+/* fightSeqGetItemType: 1 a Full Restore, 2 HP, 3 a cure, 4 a Dire Hit, 5 a
+ * stage up, 6 a Guard Spec, 7 anything else. */
+static unsigned item_type(const C3GeneralBagItem *e)
+{
+    const uint8_t *q=e->param;
+    return e->item==19?1u:q[10]?2u:q[3]&0x3Fu?3u:q[0]&0x20u?4u:(q[0]&0x1Eu)||q[1]||q[2]?5u:q[3]&0x80u?6u:7u;
+}
+/* itemUse2PokemonSimulation: it would do something to a Pokemon that is out. */
+static int item_helps(const C3GeneralMon *x,const C3GeneralBagItem *e)
+{C3GeneralMon copy=*x;ItemLog log;return e->use!=C3_GB_USE_NONE&&item_effect(&copy,1,e,0,&log);}
+/* fn_80211E18 for a trainer's item (scripts lbl_80375E24 by its type): "<title>
+ * <name> used <item>!" (0x769C), its special on the Pokemon, then the HP
+ * and 0x76B7 (a Full Restore's too), a cure's line (table 0x80279E30: the
+ * ailment it had, for one that cures them all), 0x762C for a stage, 0x75F7
+ * for a Dire Hit. The item is gone whatever it did. */
+static int use_trainer_item(C3GeneralBattle *b,unsigned a,C3GeneralCommand c)
+{
+    static const char *const stat[7]={"ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED","accuracy","evasiveness"};
+    static const struct{unsigned bit;const char *text;}cure[6]={{IL_SLEEP,"woke it from its sleep!"},{IL_POISON,"cured poison!"},{IL_BURN,"healed its burn!"},
+        {IL_FREEZE,"defrosted it!"},{IL_PARALYSIS,"cured paralysis!"},{IL_CONFUSION,"snapped it out of its confusion!"}};
+    const unsigned s=a>1u;C3GeneralMon *y=at(b,a);C3GeneralBagItem *e=c.slot<C3_GB_TRAINER_BAG?&b->trainer_bag[s][c.slot]:NULL;ItemLog log;
+    if(!y||!e||!e->item||!e->count)return 1;
+    const unsigned type=item_type(e);const uint32_t used=b->event_count+1u;
+    if(!say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s\nused %s!",s?b->info.title:b->info.side0_title,s?b->info.trainer:b->info.side0_trainer,e->name))return 0;
+    --e->count;++e->used;
+    if(!item_effect(y,1,e,0,&log))return 1;
+    if(type==5){unsigned k=0;while(k<6&&!log.stage[k])++k;
+        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"Using %s, the %s\nof %s %srose!",e->name,stat[k],who(b,a),log.stage[k]>1?"sharply ":""))return 0;
+        if(used<b->event_count){b->events[used].special=1;b->events[used].stat=(int8_t)k;b->events[used].stat_delta=log.stage[k];}
+        return 1;}
+    if(type==4){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s used\n%s to hustle!",who(b,a),e->name))return 0;
+        if(used<b->event_count)b->events[used].special=0x1D;
+        return 1;}
+    if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s",""))return 0;
+    if(used<b->event_count)b->events[used].special=7;
+    if(type<=2)return say(b,C3_GB_EVENT_HP,a,a,0,"%s's %s\nrestored health!",who(b,a),e->name);
+    for(unsigned k=0;k<6;++k)if(log.mask&cure[k].bit)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's %s\n%s",who(b,a),e->name,cure[k].text);
+    return 1;
+}
 /* The battle position the hero's party member is out at, else 255. */
 static unsigned hero_position(const C3GeneralBattle *b,unsigned party)
 {for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]==party)return a;return NO_MON;}
@@ -4898,6 +4975,7 @@ C3GeneralItemCheck c3_general_battle_item_check(const C3GeneralBattle *cb,unsign
  * when it was chosen; a Pokemon that fainted first never runs it. */
 static int use_bag_item(C3GeneralBattle *b,unsigned a,C3GeneralCommand c)
 {
+    if(a/2u||b->info.cpu_side0)return use_trainer_item(b,a,c);
     if(c.slot>=b->bag_count)return 1;
     C3GeneralBagItem *e=&b->bag[c.slot];
     unsigned party=e->use==C3_GB_USE_BATTLE?b->active[0][a]:c.target&15u;
