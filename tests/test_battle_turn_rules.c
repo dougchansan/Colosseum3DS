@@ -7629,6 +7629,65 @@ static void check_trace(C3GeneralBattle *b)
     }
 }
 
+/* Protect, Detect and Endure (fn_8021D224): each that worked halves the
+ * chance of the next, whichever it is; a failure or another move starts
+ * over; the last to act always fails, for the one draw all the same. */
+static void sh_set(C3GeneralBattle *b, uint32_t seed, uint16_t move, unsigned row, uint16_t last)
+{ tr_set(b, seed, move); lead(b)->shielded = (uint8_t)row; lead(b)->last_move = lead(b)->carried = last; }
+static void check_shield(C3GeneralBattle *b)
+{
+    static const uint16_t kin[3] = {182, 197, 203}; static const char *const said[2] = {"HERO protected itself!", "HERO braced itself!"};
+    static C3GeneralBattle m; uint8_t *rows = pack.bytes + 128;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(33, 0, 10, 0, 0, 0); for (unsigned i = 0; i < 3; ++i) { typed_row(kin[i], i == 2 ? 116 : 111, 0, 0, 5, 0); rows[kin[i] * 56] = 3; rows[kin[i] * 56 + 1] = 10; } rows[33 * 56 + 7] = 1;
+    for (unsigned n = 0; n < 4; ++n) for (unsigned i = 0; i < 3; ++i) {   /* the odds */
+        unsigned ok = 0; const unsigned turns = 400, want = turns >> n;
+        for (uint32_t k = 0; k < turns; ++k) {
+            sh_set(b, spread(k + n * 1000 + i * 5000), kin[i], n, kin[(i + k) % 3]); tr_go(b);
+            const unsigned up = count_text(b, said[i == 2], 0), down = count_text(b, "But it failed!", 0), line = (unsigned)event_at(b, C3_GB_EVENT_MOVE, 0, 0);
+            CHECK(up + down == 1 && lead(b)->shielded == (up ? n < 3 ? n + 1 : 3 : 0) && lead(b)->pp[0] == 29 && lead(b)->last_move == kin[i]);
+            CHECK(b->events[line].play_by == up); ok += up;
+        }
+        CHECK(n ? ok > want * 2 / 3 && ok < want * 4 / 3 : ok >= turns - 1);
+    }
+    {   /* The roll itself: the same draw decides every count, 0xFFFF >> n. */
+        for (uint32_t k = 0; k < 60; ++k) { unsigned up[4]; uint64_t drew[4]; for (unsigned n = 0; n < 4; ++n) { sh_set(b, spread(k + 20000), 182, n, 182); tr_go(b); up[n] = lead(b)->shielded != 0; drew[n] = b->rng.draws; }
+            CHECK(up[0] >= up[1] && up[1] >= up[2] && up[2] >= up[3] && drew[0] == drew[1] && drew[1] == drew[2] && drew[2] == drew[3]); }
+    }
+    {   /* One draw, worked or not, and as the last to act too. */
+        sh_set(b, 10100, 150, 0, 0); tr_go(b); const uint64_t none = b->rng.draws;
+        sh_set(b, 10100, 182, 0, 0); tr_go(b); CHECK(b->rng.draws == none + 1 && lead(b)->shielded == 1);
+        for (unsigned way = 0; way < 4; ++way) { sh_set(b, 10101, 150, 0, 0); rows[182 * 56] = way ? 0 : 3; lead(b)->moves[0] = 182; lead(b)->stats[5] = 0;
+            if (way == 2) { mark(b)->hp = other_foe(b)->hp = 1; partner(b)->hp = 0; other_foe(b)->hp = 0; lead(b)->stats[5] = 90; }   /* someone is left */
+            if (way == 3) { mark(b)->moves[0] = 150; lead(b)->shielded = 2; lead(b)->last_move = lead(b)->carried = 182; }
+            tr_go(b); const int up = way == 0 || way == 2; CHECK(count_text(b, "HERO protected itself!", 0) == (unsigned)up && count_text(b, "But it failed!", 0) == (unsigned)!up && lead(b)->shielded == up); }
+        rows[182 * 56] = 3;
+    }
+    {   /* Another move between, a turn it could not move, an item turn. */
+        sh_set(b, 10110, 33, 3, 182); lead(b)->pp[0] = 30; tr_go(b); CHECK(lead(b)->shielded == 3 && lead(b)->last_move == 33);   /* left standing */
+        lead(b)->moves[0] = 182; tr_go(b); CHECK(lead(b)->shielded == 1 && count_text(b, "HERO protected itself!", 0) == 1);
+        unsigned fresh = 0; for (uint32_t k = 0; k < 30; ++k) { sh_set(b, spread(k + 30000), 182, 3, 0xFFFF); tr_go(b); fresh += lead(b)->shielded == 1; } CHECK(fresh >= 29);
+        sh_set(b, 10111, 182, 2, 182); lead(b)->flinch = 1; tr_go(b); CHECK(lead(b)->last_move == 0xFFFF && lead(b)->shielded == 2 && !count_text(b, "protected", 0));
+        const C3GeneralCommand away[2] = {{1, 2, 0}, {0, 1, 0}}; sh_set(b, 10112, 182, 2, 182); CHECK(c3_general_battle_turn(b, &pack, away, error)); CHECK(!b->party[0][0].shielded && !b->party[0][0].carried && !lead(b)->shielded);
+    }
+    {   /* What another move calls counts as itself (status 0xF1). */
+        typed_row(214, 97, 0, 0, 5, 0); rows[182 * 56 + 15] = 1; unsigned third = 0;
+        for (uint32_t k = 0; k < 60; ++k) { sh_set(b, spread(k + 50000), 214, 0, 0); lead(b)->moves[1] = 182; lead(b)->pp[1] = 10; lead(b)->moves[2] = lead(b)->moves[3] = 0; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 7; tr_go(b);
+            CHECK(lead(b)->last_move == 214 && lead(b)->carried == 182 && lead(b)->shielded == 1); tr_go(b); third += lead(b)->shielded == 2; CHECK(lead(b)->shielded == 2 || !lead(b)->shielded); }
+        CHECK(third > 15 && third < 45);
+        sh_set(b, 10130, 214, 0, 0); tr_go(b); CHECK(lead(b)->last_move == 214 && lead(b)->carried == 214 && count_text(b, "But it failed!", 0) == 1);   /* awake */
+        sh_set(b, 10131, 33, 0, 0); tr_go(b); CHECK(lead(b)->carried == 33); lead(b)->flinch = 1; tr_go(b); CHECK(lead(b)->carried == 0xFFFF);
+        n_row(14, 50, 5); typed_row(289, 195, 0, 0, 5, 0); rows[289 * 56] = 4; tr_set(b, 10132, 14); lead(b)->last_move = 77; lead(b)->carried = 78; foes_use(b, 289); tr_go(b);
+        CHECK(count_text(b, "SNATCHED", 0) == 2 && lead(b)->last_move == 77 && lead(b)->carried == 78 && (mark(b)->carried == 14 || other_foe(b)->carried == 14));
+        { const uint64_t h = c3_general_battle_hash(b); lead(b)->carried = 79; CHECK(c3_general_battle_hash(b) != h); }
+    }
+    {   /* A failed one guards nothing: the foe's hit lands. */
+        unsigned hit = 0, held = 0; for (uint32_t k = 0; k < 40; ++k) { sh_set(b, spread(k + 40000), 182, 1, 182); foes_use(b, 33); mark(b)->pp[0] = 30; tr_go(b); const int down = count_text(b, "But it failed!", 0) != 0;
+            if (down) CHECK(!lead(b)->protect); else CHECK(!hp_lost(b, 0)); hit += down && hp_lost(b, 0); held += !down; } CHECK(hit > 3 && held > 5);
+    }
+    {   /* The linked consoles compare it. */
+        sh_set(b, 10120, 182, 1, 182); c3_general_battle_mirror(b, &m); CHECK(c3_general_battle_hash(&m) == c3_general_battle_hash(&m)); const uint64_t h = c3_general_battle_hash(b); lead(b)->shielded = 2; CHECK(c3_general_battle_hash(b) != h); }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7805,7 +7864,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

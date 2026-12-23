@@ -541,6 +541,7 @@ enum {
 #define MOVE_ZAP_CANNON 192u
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
+static int shield_move(uint16_t id){return id==182||id==197||id==203;}   /* Protect, Detect, Endure */
 #define MOVE_FOCUS_PUNCH 264u
 #define MOVE_DOOM_DESIRE 353u
 #define MOVE_REVENGE 279u
@@ -1023,7 +1024,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
         m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;m->landed_move=0;m->landed_type=0;m->landed_by=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
-        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;m->entrance=0;
+        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;m->entrance=0;m->shielded=0;m->carried=0;
         m->recharge=0;m->flinch=0;   /* what it meets next time out is new (80206A04) */
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
         for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
@@ -2078,6 +2079,10 @@ static void missed_lock(C3GeneralMon *x,const C3GeneralMon *y,unsigned effect,un
 }
 static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side);
 static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass);
+/* Whether another Pokemon out has still to act this turn
+ * (fightFloorIsLastActionFightOutPokemon). */
+static int more_to_act(C3GeneralBattle *b,unsigned a,const uint8_t acted[4])
+{for(unsigned q=0;q<4;++q)if(q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u))return 1;return 0;}
 static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4],Landing *land)
 {
     C3GeneralMon *x=at(b,a);unsigned r;
@@ -2088,7 +2093,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     x->bond=0;x->grudge=0;
     /* A move stopped before it starts leaves no last move (#120). */
     const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
-    x->last_move=0xFFFFu;
+    const uint16_t before_carried=x->carried;
+    x->last_move=x->carried=0xFFFFu;
     /* A recharge (joutai 0x12) is told below sleep, ice and Truant, and is
      * over with this turn whatever stopped it (fn_80213558 counts it off). */
     const int tired=x->recharge!=0;x->recharge=0;
@@ -2191,7 +2197,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(++x->bide_count<2)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is storing energy!",who(b,a));
         energy=2u*x->bide_damage;if(x->bide_by)aim=x->bide_by-1u;
         x->bide=0;x->bide_count=0;x->bide_by=0;x->bide_damage=0;
-        x->last_move=lock_move(x,c.slot);
+        x->last_move=x->carried=lock_move(x,c.slot);
         if(energy&&!alive(b,aim)){unsigned all[3],foes[2],na=0,nf=0;
             for(unsigned q=0;q<4;++q)if(q!=a&&alive(b,q)){all[na++]=q;if(q/2!=a/2)foes[nf++]=q;}
             aim=NO_MON;
@@ -2246,7 +2252,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     if(under)keeps_hidden(b,told,a);
-    x->last_move=id;
+    x->last_move=x->carried=id;
     uint16_t chosen=id;int aimed=0;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
     if(id==STRUGGLE)effect=E_RECOIL;
@@ -2313,7 +2319,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* The called move's own PP test (0x7662); none is taken from it. */
         if(talk&&!x->pp[c.slot]&&cid!=SHADOW_RUSH)
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no PP left\nfor the move!");
-        id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
+        id=called=x->carried=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
     landing_undo(land);if(c.target!=a)landing_guess(b,land,range,c.target);   /* a called move's; a's own Curse has none */
     /* The rest of ppreduce. A move of range 3, and Counter, pay when their
@@ -2338,10 +2344,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
         if(thief!=NO_MON){
-            if(range==5)x->last_move=before_last;
+            if(range==5){x->last_move=before_last;x->carried=before_carried;}
             /* The same swap leaves the thief as the victim's target. */
             {C3GeneralMon *m=at(b,thief);m->landed_move=id;m->landed_type=mv[2];m->landed_by=(uint8_t)(a+1u);}
-            c.target=(uint8_t)(range==5?thief:a);a=thief;x=at(b,a);}}
+            c.target=(uint8_t)(range==5?thief:a);a=thief;x=at(b,a);x->carried=id;}}
     /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
      * effect at the row's chance, stopped silently by whatever stops it. */
     if(effect==E_SECRET_POWER)effect=terrain_table[terrain_of(b)].effect;
@@ -2379,20 +2385,17 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!y||!y->hp||x->helping||y->helping)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         plays(b,told,a,q,id);y->helping=1;return say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is ready to help %s!",who(b,a),who(b,q));}
     /* Magic Coat (fn_80214E50, 0x75ED): fails as Snatch does; no draw. */
-    if(effect==E_MAGIC_COAT){int later=0;char mn[C3_GB_NAME];
-        for(unsigned q=0;q<4;++q)later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);
-        if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+    if(effect==E_MAGIC_COAT){char mn[C3_GB_NAME];
+        if(!more_to_act(b,a,acted))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         plays(b,told,a,c.target,id);
         x->coat=1;c3_battle_pack_move_name(p,id,mn);
         {unsigned foe=(1u-a/2u)*2u;move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);}
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s shrouded itself\nin %s!",who(b,a),mn);}
     /* Snatch (fn_80214DB0): fails only when nobody who is out has still to
      * act; no draw. It counts as a hit on the first foe for Mirror Move. */
-    if(effect==E_SNATCH){int later=0;unsigned last=0,foe=(1u-a/2u)*2u;
-        for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
-            if(m&&m->snatch>last)last=m->snatch;
-            later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);}
-        if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+    if(effect==E_SNATCH){unsigned last=0,foe=(1u-a/2u)*2u;
+        for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);if(m&&m->snatch>last)last=m->snatch;}
+        if(!more_to_act(b,a,acted))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         plays(b,told,a,c.target,id);
         x->snatch=(uint8_t)(last+1u);
         move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);
@@ -2646,7 +2649,15 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(x->hp==x->max_hp)return fails(b,told,a);
             x->status=C3_GB_SLEEP;x->status_turns=3;heal(b,a,x->max_hp);
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s slept and became healthy!",who(b,a));
-        case E_PROTECT:case E_ENDURE:x->protect=effect==E_PROTECT?1:2;
+        /* fn_8021D224: one draw, always, under 0xFFFF, 0x7FFF, 0x3FFF or
+         * 0x1FFF after 0, 1, 2 or 3 that worked in a row, whichever of the
+         * three they were; never as the last to act. A failure starts over. */
+        case E_PROTECT:case E_ENDURE:{uint16_t v;
+            if(!shield_move(before_carried))x->shielded=0;
+            if(!c3_battle_rng_next16(&b->rng,&v))return 0;
+            if(v>=0xFFFFu>>x->shielded||!more_to_act(b,a,acted)){x->shielded=0;return fails(b,told,a);}
+            if(x->shielded<3)++x->shielded;
+            x->protect=effect==E_PROTECT?1:2;}
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s %s itself!",who(b,a),effect==E_PROTECT?"protected":"braced");
         case E_BULK_UP:if(!ROOM(0)&&!ROOM(1))plays_not(b,told);return change_stage(b,a,0,1)&&change_stage(b,a,1,1);
         case E_CALM_MIND:if(!ROOM(2)&&!ROOM(3))plays_not(b,told);return change_stage(b,a,2,1)&&change_stage(b,a,3,1);
@@ -2729,9 +2740,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(x->ability==AB_PRESSURE)spend_known(y,MOVE_MAGIC_COAT,1);
             told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
-            if(!passed)x->last_move=before_last;   /* as with Snatch */
+            if(!passed){x->last_move=before_last;x->carried=before_carried;}   /* as with Snatch */
             land->a=d;
-            a=d;x=y;x->last_move=chosen=id;
+            a=d;x=y;x->last_move=x->carried=chosen=id;
             back=followed(b,a,back);   /* fn_8021D40C case 1 */
             list[0]=(uint8_t)back;n=1;
             if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
@@ -2791,7 +2802,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * it has left. 0x766B. */
         if(effect==E_MIMIC){char ln[C3_GB_NAME];unsigned k=c.slot;const uint16_t lm=y->last_move;
             const int seen=!y->vanish||sure;
-            if(seen)x->last_move=0xFFFFu;
+            if(seen)x->last_move=x->carried=0xFFFFu;
             if(!seen||k>3||!can_mimic(p,x,y)){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
             plays(b,told,a,d,id);
             x->own_pp[k]=x->pp[k];
@@ -3518,7 +3529,11 @@ static unsigned ai_type_against(const C3BattlePack *p,const uint8_t *ai,unsigned
 /* fn_8023A740 without the final choice: scores[] per slot, each with its
  * jitter draw (2 x jit + 1 values) unless jit is negative. 0 when the RNG
  * fails. */
-static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,
+/* ValueJisin: Earthquake, Magnitude (1). ValueJibaku: Selfdestruct,
+ * Explosion (2). They strike the partner too. */
+static unsigned ai_quake(uint16_t id){return id==89||id==222?1u:id==120||id==153?2u:0u;}
+/* mate: the attack the partner has already chosen this turn, or 0. */
+static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
                       const uint8_t *slots,unsigned n,int jit,int32_t scores[4])
 {
     C3GeneralMon *x=at(b,pos),*y=at(b,target);
@@ -3592,7 +3607,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
          * Sp. Atk; a last move of that kind). None hits what its type cannot. */
         if(y&&(eff==E_DREAM_EATER||eff==E_SMELLING_SALT||eff==E_REVENGE||eff==E_OHKO||eff==E_COUNTER||eff==E_MIRROR_COAT||
                eff==E_BIDE||eff==E_FOCUS_PUNCH)){
-            uint16_t lm=y->last_move;uint8_t lrow[56];
+            uint16_t lm=y->carried;uint8_t lrow[56];
             const uint8_t *lv=lm&&lm!=0xFFFFu&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163?mon_row(p,y,lm,lrow):NULL;
             if(ai[0x13]==1){
                 if(eff==E_DREAM_EATER){int32_t by=ai_code(p,0x223);if(by&&x->hp)sc=ai_add(sc,dmg[k]/2*100/x->hp/by);}
@@ -3604,7 +3619,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
                 if(eff==E_FOCUS_PUNCH){int still=0,ice=0;
                     for(unsigned i=0;ai[5]==1&&i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
                         if(f&&f->hp){still|=f->status==C3_GB_SLEEP;ice|=f->status==C3_GB_FREEZE;}}
-                    if(x->last_move==MOVE_REVENGE)sc=ai_add(sc,ai_code(p,0x5B));
+                    if(x->carried==MOVE_REVENGE)sc=ai_add(sc,ai_code(p,0x5B));
                     if(still)sc=ai_add(sc,ai_code(p,0x5C));
                     if(ice)sc=ai_add(sc,ai_code(p,0x5D));
                     sc=ai_add(sc,ai_code(p,0x5E));}
@@ -3681,12 +3696,11 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0xC]==1&&y->ability==AB_STICKY_HOLD)sc=ai_add(sc,ai_code(p,0x127));}
         /* Spite (ValueUrami, Hit100): with a last move to take PP from and
          * a user whose species is the faster, 0x197 for a move of 5 PP or
-         * less, 0x198 up to 10. The original values the move last carried
-         * out, which for a called one is not the one chosen; the port keeps
-         * only the latter. One PP left still counts as a hit there. */
-        if(eff==E_SPITE&&y){uint16_t lm=y->last_move;int k=slot_of(y,lm);const uint8_t *lv=lm&&lm!=0xFFFFu?move_row(p,lm):NULL;
+         * less, 0x198 up to 10. The value is that of the move it carried out,
+         * the hit that of the one it chose. One PP left still counts. */
+        if(eff==E_SPITE&&y){uint16_t lm=y->last_move,did=y->carried;int k=slot_of(y,lm);const uint8_t *lv=did&&did!=0xFFFFu?move_row(p,did):NULL;
             const uint8_t *xs=species_row(p,x->species),*ys=species_row(p,y->species);
-            if(ai[0x13]==1&&lv&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163&&xs&&ys&&be16(xs+0x8E)>be16(ys+0x8E))
+            if(ai[0x13]==1&&lv&&did!=C3_SHADOW_HIDDEN_MOVE&&did!=0x163&&xs&&ys&&be16(xs+0x8E)>be16(ys+0x8E))
                 sc=ai_add(sc,lv[1]<=5?ai_code(p,0x197):lv[1]<=10?ai_code(p,0x198):0);
             if(ai[0x15]==1&&(lm==C3_SHADOW_HIDDEN_MOVE||k<0||!y->pp[k]||(ai[5]==1&&y->vanish)))can=0x3D;}
         /* Perish Song (ValueToriaezutukae, Hit114): a foe it would take. */
@@ -3697,11 +3711,11 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         /* Snatch (ValueYokodori): the target last used a move that raises
          * its own stages (class 4, row bytes 52..54); a foe out is NINJASK,
          * SCIZOR or GOREBYSS; the user's own last move was Snatch. */
-        if(eff==E_SNATCH&&ai[0x13]==1){uint16_t lm=y?y->last_move:0;const uint8_t *lv=lm&&lm!=0xFFFFu?move_row(p,lm):NULL;
+        if(eff==E_SNATCH&&ai[0x13]==1){uint16_t lm=y?y->carried:0;const uint8_t *lv=lm&&lm!=0xFFFFu?move_row(p,lm):NULL;
             if(lv&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163&&(lv[52]==4||lv[53]==4||lv[54]==4))sc=ai_add(sc,ai_code(p,0x1A9));
             for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *f=at(b,(1-pos/2)*2+i);
                 if(f&&f->hp&&(f->species==0x12E||f->species==0xD4||f->species==0x177)){sc=ai_add(sc,ai_code(p,0x1AA));break;}}
-            if(x->last_move==id)sc=ai_add(sc,ai_code(p,0x1AB));}
+            if(x->carried==id)sc=ai_add(sc,ai_code(p,0x1AB));}
         /* Follow Me (ValueKonoyubitomare): a type of a foe out strikes the
          * partner hard; the partner is a key Pokemon of kind 2; a foe out
          * is NINJASK, SCIZOR or GOREBYSS. Never refused. */
@@ -3712,6 +3726,39 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(weak)sc=ai_add(sc,ai_code(p,0x1A6));
             if(o&&o->hp&&ai[4]==1&&o->key_player==2)sc=ai_add(sc,ai_code(p,0x1A7));
             if(listed)sc=ai_add(sc,ai_code(p,0x1A8));}
+        /* Protect and Detect (ValueMamoru), Endure (ValueKoraeru): never
+         * refused. What the partner could use (bits 1, 2 of ai_quake) or
+         * has chosen, a stage its own Speed Boost follows, a shield up
+         * already. A Ghost need not fear Explosion, nor a Flying type,
+         * Levitate or Wonder Guard an Earthquake. A partner with Follow Me. */
+        if((eff==E_PROTECT||eff==E_ENDURE)&&ai[0x13]==1){
+            const uint16_t lm=x->carried;const uint8_t *lv=lm&&lm!=0xFFFFu&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163?move_row(p,lm):NULL;
+            unsigned could=0,picked=ai_quake(mate);int follow=0;uint8_t usable[4];
+            if(b->active_count>1&&alive(b,pos^1u)){const C3GeneralMon *o=at(b,pos^1u);unsigned m=ai_moves(b,p,pos^1u,usable);
+                for(unsigned j=0;j<m;++j){uint16_t o_id=o->moves[usable[j]];could|=ai_quake(o_id);follow|=o_id==MOVE_FOLLOW_ME;}}
+            if(eff==E_PROTECT){const unsigned ab=ai[0xC]==1?x->ability:0;const int typed=ai[0xB]==1;
+                if(could)sc=ai_add(sc,ai_code(p,0x1D7));
+                if(picked)sc=ai_add(sc,ai_code(p,0x1D8));
+                if(ab==AB_SPEED_BOOST&&lv&&(lv[52]==4||lv[53]==4||lv[54]==4))sc=ai_add(sc,ai_code(p,0x1D9));
+                if((lm==182||lm==197)&&x->shielded)sc=ai_add(sc,ai_code(p,0x1DA));
+                if(typed&&is_ghost(x)){
+                    if(could&2u)sc=ai_add(sc,ai_code(p,0x1DB));
+                    if(picked==2)sc=ai_add(sc,ai_code(p,0x1DC));}
+                if((typed&&(x->types[0]==2||x->types[1]==2))||ab==AB_LEVITATE||ab==AB_WONDER_GUARD){
+                    if(could&1u)sc=ai_add(sc,ai_code(p,0x1DD));
+                    if(picked==1)sc=ai_add(sc,ai_code(p,0x1DE));}
+                if(follow)sc=ai_add(sc,ai_code(p,0x1DF));}
+            else{unsigned w=weather_now(b,ai[0xC]==1);int weak=0;
+                for(unsigned j=0;y&&ai[0xB]==1&&j<2;++j)weak|=ai_type_against(p,ai,y->types[j],x,(int16_t)be16(mv+22))==0x41;
+                if(weak)sc=ai_add(sc,ai_code(p,0x16A));
+                if(x->hp<=x->max_hp/2u)sc=ai_add(sc,ai_code(p,0x16B));
+                if(could)sc=ai_add(sc,ai_code(p,0x16C));
+                if(picked)sc=ai_add(sc,ai_code(p,0x16D));
+                /* Poison, burn, paralysis, Curse and Leech Seed. */
+                if(ai[5]==1&&((x->status&&x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE)||x->cursed||x->seeded_by))sc=ai_add(sc,ai_code(p,0x16E));
+                if(lm==203&&x->shielded)sc=ai_add(sc,ai_code(p,0x16F));
+                if(x->hp==1)sc=ai_add(sc,ai_code(p,0x171));
+                if(w==W_SAND||w==W_HAIL)sc=ai_add(sc,ai_code(p,0x172));}}
         /* Belly Drum (ValueHaradaiko, Hit142): the stages' sum against AI
          * +0xF, a partner with Follow Me, the user at half its HP. */
         if(eff==E_BELLY_DRUM){int sum=0,low=x->hp<=x->max_hp/2u;for(unsigned j=0;j<7;++j)sum+=6+x->stages[j];
@@ -3828,7 +3875,7 @@ static int ai_argmax(C3GeneralBattle *b,const int32_t *v,unsigned n,int *out)
     *out=first;return 1;
 }
 /* fn_8023A308 for one Pokemon. */
-static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,C3GeneralCommand *c)
+static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,uint16_t mate,C3GeneralCommand *c)
 {
     uint8_t slots[4];unsigned n=ai_moves(b,p,pos,slots),foes[2],nf=ai_foes(b,pos,foes),r,target;
     c->kind=0;c->slot=4;c->target=nf?(uint8_t)foes[0]:(uint8_t)(2-2*(pos/2));
@@ -3836,13 +3883,13 @@ static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *
     if(ai[0x11]==1){if(!ai_draw(b,0,&r))return 0;target=foes[(r&0xFFFFu)%nf];}
     else{   /* fn_8023B498's main path: the foe whose best score is highest */
         int32_t best=-0x7fffffff;target=foes[0];
-        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],slots,n,-1,sc))return 0;
+        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],mate,slots,n,-1,sc))return 0;
             for(unsigned k=0;k<n;++k)if(sc[k]>best){best=sc[k];target=foes[i];}}
     }
     int k;
     if(ai[0x12]==1){if(!ai_draw(b,0,&r))return 0;k=(int)((r&0xFFFFu)%n);}
     else{
-        int32_t sc[4];if(!ai_scores(b,p,ai,pos,target,slots,n,ai[0x19],sc))return 0;
+        int32_t sc[4];if(!ai_scores(b,p,ai,pos,target,mate,slots,n,ai[0x19],sc))return 0;
         if(!ai_argmax(b,sc,n,&k))return 0;
         if(k<0)return 1;
     }
@@ -4027,11 +4074,14 @@ static int ai_side(C3GeneralBattle *b,const C3BattlePack *p,unsigned s,C3General
             if(sw){done[pos]=1;reserved[cmd[pos].slot]=1;}}}
     if(b->info.use_item&&!ai_draw(b,0,&r))return 0;   /* item roll: no trainer items modelled */
     if(!ai_draw(b,0,&r))return 0;                     /* combo roll: fn_8024E534 returns 0 */
-    uint8_t ary[4];
+    uint8_t ary[4];uint16_t mate=0;   /* what the faster of the two chose */
     if(!order_actors(b,p,NULL,0,ary))return 0;
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];
         if(pos>=4||pos/2!=s||done[pos])continue;
-        if(!ai_pick_move(b,p,ai,pos,&cmd[pos]))return 0;}
+        if(!ai_pick_move(b,p,ai,pos,mate,&cmd[pos]))return 0;
+        /* One bound to an earlier move does not use what it chose here. */
+        const C3GeneralMon *m=at(b,pos);
+        mate=cmd[pos].slot<4&&!m->charge&&!m->bide&&!m->rampage&&!m->recharge?m->moves[cmd[pos].slot]:0;}
     return 1;
 }
 
@@ -4915,7 +4965,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;n=62;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;buf[62]=m->shielded;n=63;MIX(n);put16(buf,m->carried);n=2;MIX(n);
     }
 #undef MIX
     return h;

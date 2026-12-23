@@ -492,7 +492,7 @@ int main(void)
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
                 f->species = 1; y->species = 2;
                 p16(pack.bytes + pack.species_at + 1 * 284 + 0x8E, cases[i].mine); p16(pack.bytes + pack.species_at + 2 * 284 + 0x8E, cases[i].theirs);
-                y->moves[1] = cases[i].last == UNREAD ? UNREAD : KNOWN; y->pp[1] = cases[i].left; y->last_move = cases[i].last;
+                y->moves[1] = cases[i].last == UNREAD ? UNREAD : KNOWN; y->pp[1] = cases[i].left; y->last_move = y->carried = cases[i].last;
                 y->perish = cases[i].count; y->ability = cases[i].deaf ? 0x2B : cases[i].wonder ? 0x19 : 0; y->vanish = cases[i].hidden;
                 if (cases[i].pair) b.party[0][b.active[0][1]].perish = cases[i].count2;
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
@@ -568,7 +568,7 @@ int main(void)
                 CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
                 C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = 289; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
-                y->last_move = cases[i].last; f->last_move = cases[i].own; if (cases[i].species) y->species = cases[i].species;
+                y->last_move = y->carried = cases[i].last; f->last_move = f->carried = cases[i].own; if (cases[i].species) y->species = cases[i].species;
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
                 picks += k.slot == 0;
             }
@@ -787,7 +787,7 @@ int main(void)
                 CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
                 C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
                 memset(f->moves, 0, sizeof f->moves); memset(y->moves, 0, sizeof y->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = cases[i].other ? cases[i].other : 6; f->pp[1] = 10; y->moves[0] = 7; y->species = 2;
-                y->hp = y->max_hp = 999; f->hp = f->max_hp = cases[i].own ? cases[i].own : 999; f->status = 0; f->ability = 0; y->status = cases[i].ys; y->status_turns = 3; y->ability = cases[i].ya; y->last_move = cases[i].last;
+                y->hp = y->max_hp = 999; f->hp = f->max_hp = cases[i].own ? cases[i].own : 999; f->status = 0; f->ability = 0; y->status = cases[i].ys; y->status_turns = 3; y->ability = cases[i].ya; y->last_move = y->carried = cases[i].last;
                 y->types[0] = y->types[1] = cases[i].type; if (how & W_LOW) f->level = y->level - 1; else f->level = y->level;
                 if (how & W_DOWN) { b.active_count = 2; b.active[0][1] = b.active[0][0] ? 0 : 1; b.active[1][1] = 255; C3GeneralMon *o = &b.party[0][b.active[0][1]]; *o = *y; o->hp = 0; o->species = 1; }
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
@@ -829,7 +829,7 @@ int main(void)
                 CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
                 const unsigned mine = b.active[1][0] ? 0 : 1, second = b.active[0][0] ? 0 : 1; C3GeneralCommand k;
                 C3GeneralMon *f = &b.party[1][b.active[1][0]], *o = &b.party[1][mine], *y = &b.party[0][b.active[0][0]], *z = &b.party[0][second];
-                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; f->last_move = cases[i].last;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; f->last_move = f->carried = cases[i].last;
                 f->hp = f->max_hp = o->hp = o->max_hp = y->hp = y->max_hp = z->hp = z->max_hp = 999;
                 y->status = cases[i].s1; z->status = cases[i].s2; y->status_turns = z->status_turns = 3; y->confusion = cases[i].c1; z->confusion = cases[i].c2; y->ability = cases[i].a1; z->ability = cases[i].a2;
                 y->types[0] = y->types[1] = z->types[0] = z->types[1] = 0; o->ability = cases[i].ap; o->held_item = cases[i].item; o->knocked_off = 0;
@@ -969,6 +969,50 @@ int main(void)
             }
             const int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
             if (!ok) fprintf(stderr, "round 103 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* Protect (ValueMamoru) and Endure (ValueKoraeru), each value code
+         * alone against a move worth 0: 20 is always picked, -10 never. */
+        enum { HAS = 1, PICKS = 2, FOLLOW = 4, GONE = 8, NOVALUE = 16, UNTYPED = 32, UNABLE = 64, BLIND = 128, EMPTY = 256, SLOW = 512, STUCK = 1024 };
+        static const struct { uint16_t only; uint8_t move, id; uint16_t how, last; uint8_t shield, type, ability, status, weather, hp, want; } cases[] = {
+            {0x1D7, 182, 89, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D7, 182, 222, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D7, 182, 120, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D7, 197, 153, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D7, 182, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D7, 182, 89, PICKS, 0, 0, 1, 0, 0, 0, 0, 1},
+            {0x1D7, 182, 89, HAS | GONE, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D7, 182, 89, HAS | EMPTY, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D7, 182, 89, HAS | NOVALUE, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D7, 203, 89, HAS, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x1D8, 182, 89, PICKS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D8, 182, 153, PICKS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1D8, 182, 89, HAS, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D8, 182, 89, PICKS | SLOW, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1D8, 182, 89, PICKS | STUCK, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x1D9, 182, 0, 0, 14, 0, 1, 3, 0, 0, 0, 1}, {0x1D9, 182, 0, 0, 6, 0, 1, 3, 0, 0, 0, 0}, {0x1D9, 182, 0, 0, 14, 0, 1, 0, 0, 0, 0, 0}, {0x1D9, 182, 0, UNABLE, 14, 0, 1, 3, 0, 0, 0, 0}, {0x1D9, 182, 0, 0, 0xFFFF, 0, 1, 3, 0, 0, 0, 0},
+            {0x1DA, 182, 0, 0, 182, 1, 1, 0, 0, 0, 0, 1}, {0x1DA, 182, 0, 0, 197, 3, 1, 0, 0, 0, 0, 1}, {0x1DA, 182, 0, 0, 203, 1, 1, 0, 0, 0, 0, 0}, {0x1DA, 182, 0, 0, 182, 0, 1, 0, 0, 0, 0, 0}, {0x1DA, 182, 0, 0, 14, 2, 1, 0, 0, 0, 0, 0},
+            {0x1DB, 182, 153, HAS, 0, 0, 7, 0, 0, 0, 0, 1}, {0x1DB, 182, 153, HAS, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1DB, 182, 89, HAS, 0, 0, 7, 0, 0, 0, 0, 0}, {0x1DB, 182, 153, HAS | UNTYPED, 0, 0, 7, 0, 0, 0, 0, 0},
+            {0x1DC, 182, 120, PICKS, 0, 0, 7, 0, 0, 0, 0, 1}, {0x1DC, 182, 89, PICKS, 0, 0, 7, 0, 0, 0, 0, 0}, {0x1DC, 182, 120, PICKS, 0, 0, 2, 0, 0, 0, 0, 0},
+            {0x1DD, 182, 89, HAS, 0, 0, 2, 0, 0, 0, 0, 1}, {0x1DD, 182, 89, HAS, 0, 0, 1, 0x1A, 0, 0, 0, 1}, {0x1DD, 182, 89, HAS, 0, 0, 1, 0x19, 0, 0, 0, 1}, {0x1DD, 182, 89, HAS | UNABLE, 0, 0, 1, 0x1A, 0, 0, 0, 0}, {0x1DD, 182, 89, HAS | UNTYPED, 0, 0, 2, 0, 0, 0, 0, 0}, {0x1DD, 182, 153, HAS, 0, 0, 2, 0, 0, 0, 0, 0}, {0x1DD, 182, 89, HAS, 0, 0, 7, 0, 0, 0, 0, 0},
+            {0x1DE, 182, 222, PICKS, 0, 0, 2, 0, 0, 0, 0, 1}, {0x1DE, 182, 153, PICKS, 0, 0, 2, 0, 0, 0, 0, 0}, {0x1DE, 182, 222, PICKS, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x1DF, 182, 0, FOLLOW, 0, 0, 1, 0, 0, 0, 0, 1}, {0x1DF, 182, 0, FOLLOW | GONE, 0, 0, 1, 0, 0, 0, 0, 0}, {0x1DF, 182, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x16A, 203, 0, 0, 0, 0, 5, 0, 0, 0, 0, 1}, {0x16A, 203, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}, {0x16A, 203, 0, UNTYPED, 0, 0, 5, 0, 0, 0, 0, 0}, {0x16A, 182, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0},
+            {0x16B, 203, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1}, {0x16B, 203, 0, 0, 0, 0, 1, 0, 0, 0, 51, 0}, {0x16C, 203, 89, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x16C, 203, 153, HAS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x16C, 203, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x16D, 203, 153, PICKS, 0, 0, 1, 0, 0, 0, 0, 1}, {0x16D, 203, 153, HAS, 0, 0, 1, 0, 0, 0, 0, 0},
+            {0x16E, 203, 0, 0, 0, 0, 1, 0, C3_GB_POISON, 0, 0, 1}, {0x16E, 203, 0, 0, 0, 0, 1, 0, C3_GB_BURN, 0, 0, 1}, {0x16E, 203, 0, 0, 0, 0, 1, 0, C3_GB_PARALYSIS, 0, 0, 1}, {0x16E, 203, 0, 0, 0, 0, 1, 0, 0xC, 0, 0, 1}, {0x16E, 203, 0, 0, 0, 0, 1, 0, 0xD, 0, 0, 1},
+            {0x16E, 203, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}, {0x16E, 203, 0, BLIND, 0, 0, 1, 0, C3_GB_BURN, 0, 0, 0}, {0x16E, 203, 0, 0, 0, 0, 1, 0, C3_GB_SLEEP, 0, 0, 0}, {0x16E, 203, 0, 0, 0, 0, 1, 0, C3_GB_FREEZE, 0, 0, 0},
+            {0x16F, 203, 0, 0, 203, 1, 1, 0, 0, 0, 0, 1}, {0x16F, 203, 0, 0, 182, 1, 1, 0, 0, 0, 0, 0}, {0x16F, 203, 0, 0, 203, 0, 1, 0, 0, 0, 0, 0}, {0x171, 203, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1}, {0x171, 203, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0},
+            {0x172, 203, 0, 0, 0, 0, 1, 0, 0, 3, 0, 1}, {0x172, 203, 0, 0, 0, 0, 1, 0, 0, 4, 0, 1}, {0x172, 203, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0}, {0x172, 203, 0, 0, 0, 0, 1, 0x4D, 0, 3, 0, 0}, {0x172, 203, 0, UNABLE, 0, 0, 1, 0x4D, 0, 3, 0, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (int good = 0; good < 2; ++good) {
+            const unsigned how = cases[i].how; load(1, 1, 0); for (unsigned k = 0; k < CODES; ++k) p32(pack.bytes + pack.ai_value_at + k * 4, k == cases[i].only ? good ? 20 : (uint32_t)-10 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40, *types = pack.bytes + pack.types_at;
+            row1[0x13] = !(how & NOVALUE); row1[0x15] = row1[0xE] = 1; row1[5] = !(how & BLIND); row1[0xC] = !(how & UNABLE); row1[0xB] = !(how & UNTYPED); row1[0x19] = 0;
+            for (unsigned d = 0; d < 18; ++d) p16(types + 14 * 44 + 8 + d * 2, d == 5 ? 0x41 : 0x3F);
+            static const struct { uint8_t id, effect; } made[] = {{182, 111}, {197, 111}, {203, 116}, {6, 85}, {14, 50}, {89, 85}, {222, 85}, {120, 85}, {153, 85}};
+            for (unsigned k = 0; k < sizeof made / sizeof *made; ++k) { uint8_t *m = pack.bytes + 128 + made[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = 5; m[4] = 100; p16(m + 26, made[k].effect); if (made[k].id == 14) m[53] = 4; }
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 30; ++seed) {
+                make_party(party, 1, 50, 2, 0); CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                b.active_count = 2; b.party_count[1] = 2; b.active[1][1] = b.active[1][0] ? 0 : 1; b.active[0][1] = 255; b.weather = cases[i].weather; b.weather_turns = 5;
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *o = &b.party[1][b.active[1][1]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k; f->ability = 0; *o = *f;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->moves[1] = 6; f->pp[0] = f->pp[1] = 10; f->max_hp = f->hp = 100; if (cases[i].hp) f->hp = cases[i].hp;
+                f->ability = cases[i].ability; f->types[0] = f->types[1] = cases[i].type; f->last_move = f->carried = cases[i].last; f->shielded = cases[i].shield; if (cases[i].status == 0xC) f->cursed = 1; else if (cases[i].status == 0xD) f->seeded_by = 1; else f->status = cases[i].status;
+                memset(o->moves, 0, sizeof o->moves); o->moves[0] = 6; o->pp[0] = 10; if (how & (HAS | PICKS)) { o->moves[1] = cases[i].id; o->pp[1] = how & EMPTY ? 0 : 10; } if (how & PICKS) o->pp[0] = 0;
+                if (how & HAS) { o->stats[5] = 1; f->stats[5] = 100; } if (how & PICKS) { o->stats[5] = how & SLOW ? 1 : 100; f->stats[5] = how & SLOW ? 100 : 1; } if (how & FOLLOW) { o->moves[1] = 266; o->pp[1] = 10; } if (how & STUCK) o->recharge = 1; if (how & GONE) o->hp = 0;
+                y->types[0] = 3; y->types[1] = 14; y->ability = 0; CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+            }
+            const int ok = cases[i].want ? picks == (good ? 30u : 0u) : picks && picks < 30;
+            if (!ok) fprintf(stderr, "case shield %u (good %d): %u\n", i, good, picks);
             CHECK(ok);
         }
     }

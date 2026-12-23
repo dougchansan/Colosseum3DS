@@ -180,6 +180,13 @@ typedef struct C3GeneralMon {
     /* entrance: what is still to come of its appearance, 1 Intimidate (joutai
      * 0x3B), 2 Trace (0x3C); a Trace without a foe waits. */
     uint8_t entrance;
+    /* shielded: Protect, Detect and Endure that worked in a row (status
+     * 0xFC), 3 at most. Other moves leave it for the next of them to clear. */
+    uint8_t shielded;
+    /* carried: as last_move (which is the move it chose, status 0xF0), but
+     * the one that move called where it called one (0xF1); a snatched or
+     * bounced one for whoever took it. */
+    uint16_t carried;
     /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
      * stands in `ability`; it comes back when the Pokemon leaves.
