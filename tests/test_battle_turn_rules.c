@@ -3274,12 +3274,12 @@ static void check_rage(C3GeneralBattle *b)
     }
 }
 
-/* #120, twelfth batch: Ingrain (181) and Mirror Move (9). Row byte 11 lets
- * Mirror Move copy a move. */
+/* #120, twelfth batch: Ingrain (181) and Mirror Move (9). Row byte 10 lets
+ * Mirror Move copy a move; byte 11 is King's Rock's and does not. */
 static void flagged_row(unsigned id, unsigned effect, unsigned power, unsigned type, unsigned range)
 {
     typed_row(id, effect, power, type, range, 100);
-    pack.bytes[128 + id * 56 + 11] = 1;
+    pack.bytes[128 + id * 56 + 10] = 1; pack.bytes[128 + id * 56 + 11] = 0;
 }
 static uint16_t m_last, m_from[2];
 static void m_alone(C3GeneralBattle *b) { p_alone(b); lead(b)->mirror_move = m_last; lead(b)->mirror_from[0] = m_from[0]; lead(b)->mirror_from[1] = m_from[1]; }
@@ -3335,6 +3335,96 @@ static void check_ingrain(C3GeneralBattle *b)
     own_turn(b, 5440, 150, 1, g_rooted_dying, idle);
     CHECK(!b->party[0][0].hp && !b->party[0][0].rooted && !b->party[0][0].mirror_move && !b->party[0][0].mirror_from[0]);
 }
+/* What a status move leaves for Mirror Move: kept when it counts as a hit,
+ * stopped by an ability or already so included; not when it failed. */
+static void k_floor(C3GeneralBattle *b) { mark(b)->stages[0] = -6; }
+static void k_floor_mist(C3GeneralBattle *b) { k_floor(b); b->mist[1] = 5; }
+static void k_floor_clear(C3GeneralBattle *b) { k_floor(b); mark(b)->ability = 0x1D; }
+static void k_floor_smoke(C3GeneralBattle *b) { k_floor(b); mark(b)->ability = 0x49; }
+static void k_floor_cutter(C3GeneralBattle *b) { k_floor(b); mark(b)->ability = 0x34; }
+static void k_floor_keen(C3GeneralBattle *b) { k_floor(b); mark(b)->ability = 0x33; }
+static void k_blind_keen(C3GeneralBattle *b) { mark(b)->stages[5] = -6; mark(b)->ability = 0x33; }
+static void k_blind_cutter(C3GeneralBattle *b) { mark(b)->stages[5] = -6; mark(b)->ability = 0x34; }
+static void k_near(C3GeneralBattle *b) { mark(b)->stages[0] = -5; }
+static void k_floor_defense(C3GeneralBattle *b) { mark(b)->stages[1] = -6; }
+static void k_poisoned(C3GeneralBattle *b) { mark(b)->status = C3_GB_POISON; }
+static void k_burnt(C3GeneralBattle *b) { mark(b)->status = C3_GB_BURN; }
+static void k_asleep(C3GeneralBattle *b) { mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 3; }
+static void k_paralyzed(C3GeneralBattle *b) { mark(b)->status = C3_GB_PARALYSIS; }
+static void k_limber(C3GeneralBattle *b) { mark(b)->ability = 7; }
+static void k_steel(C3GeneralBattle *b) { mark(b)->types[1] = 8; }
+static void k_fire(C3GeneralBattle *b) { mark(b)->types[1] = 10; }
+static void k_guard(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void k_confused(C3GeneralBattle *b) { mark(b)->confusion = 4; }
+static void k_tempo(C3GeneralBattle *b) { mark(b)->ability = 0x14; }
+static void k_trapped(C3GeneralBattle *b) { mark(b)->trapped_by = 1; }
+static void k_grass(C3GeneralBattle *b) { mark(b)->types[1] = 12; }
+static void k_seeded(C3GeneralBattle *b) { mark(b)->seeded_by = 1; }
+static void k_taunted(C3GeneralBattle *b) { mark(b)->taunt = 2; }
+static void k_tormented(C3GeneralBattle *b) { mark(b)->tormented = 1; }
+static void k_raged(C3GeneralBattle *b) { mark(b)->stages[0] = 6; }
+static void k_raged_tempo(C3GeneralBattle *b) { k_raged(b); k_tempo(b); }
+static void k_raged_confused(C3GeneralBattle *b) { k_raged(b); k_confused(b); }
+static void k_drowsy(C3GeneralBattle *b) { mark(b)->yawn = 2; }
+static void k_awake(C3GeneralBattle *b) { mark(b)->ability = 0x0F; }
+static void k_cups(C3GeneralBattle *b) { p_reserves(b); mark(b)->ability = 0x15; }
+static void k_roots(C3GeneralBattle *b) { p_reserves(b); mark(b)->rooted = 1; }
+static void k_love(C3GeneralBattle *b) { lead(b)->gender = 0; mark(b)->gender = 1; }
+static void k_same(C3GeneralBattle *b) { lead(b)->gender = mark(b)->gender = 0; }
+static void k_oblivious(C3GeneralBattle *b) { k_love(b); mark(b)->ability = 0x0C; }
+static void k_shield(C3GeneralBattle *b) { mark(b)->protect = 1; }
+static void k_moved(C3GeneralBattle *b) { mark(b)->last_move = 150; }
+static void k_unseen(C3GeneralBattle *b) { lead(b)->stages[5] = -6; mark(b)->stages[6] = 6; }
+static void check_mirror_kept(C3GeneralBattle *b)
+{
+    static const struct { uint16_t id, effect; uint8_t type; Prep prep; uint8_t kept; } t[] = {
+        {45, 18, 0, NULL, 1}, {45, 18, 0, k_near, 1}, {45, 18, 0, k_floor, 0}, {45, 18, 0, k_floor_mist, 1},
+        {45, 18, 0, k_floor_clear, 1}, {45, 18, 0, k_floor_smoke, 1}, {45, 18, 0, k_floor_cutter, 1},
+        {45, 18, 0, k_floor_keen, 0}, {45, 18, 0, k_floor_defense, 1},
+        {28, 23, 0, NULL, 1}, {28, 23, 0, k_blind_keen, 1}, {28, 23, 0, k_blind_cutter, 0},
+        {321, 205, 0, NULL, 1}, {321, 205, 0, k_floor, 0}, {321, 205, 0, k_floor_defense, 0}, {321, 205, 0, k_floor_mist, 1},
+        {47, 1, 0, NULL, 1}, {47, 1, 0, k_asleep, 1}, {47, 1, 0, k_awake, 1}, {47, 1, 0, k_burnt, 0}, {47, 1, 0, k_guard, 0},
+        {77, 66, 3, NULL, 1}, {77, 66, 3, k_poisoned, 1}, {77, 66, 3, k_steel, 0}, {77, 66, 3, k_burnt, 0},
+        {86, 67, 13, NULL, 1}, {86, 67, 13, k_paralyzed, 1}, {86, 67, 13, k_limber, 1}, {86, 67, 13, k_burnt, 0}, {86, 67, 13, k_guard, 0}, {137, 67, 0, NULL, 1}, {137, 67, 0, p_ghost, 0},   /* Glare */
+        {261, 167, 10, NULL, 1}, {261, 167, 10, k_burnt, 1}, {261, 167, 10, k_fire, 0},
+        {109, 49, 7, NULL, 1}, {109, 49, 7, k_confused, 1}, {109, 49, 7, k_tempo, 1}, {109, 49, 7, k_guard, 0},
+        {212, 106, 0, NULL, 1}, {212, 106, 0, k_trapped, 0},
+        {73, 84, 12, NULL, 1}, {73, 84, 12, k_grass, 0}, {73, 84, 12, k_seeded, 0},
+        {50, 86, 0, NULL, 0}, {227, 90, 0, NULL, 0},   /* nothing used yet */
+        {50, 86, 0, k_moved, 1}, {227, 90, 0, k_moved, 1},
+        {213, 120, 0, k_love, 1}, {213, 120, 0, k_same, 0}, {213, 120, 0, k_oblivious, 1},
+        {259, 165, 17, NULL, 1}, {259, 165, 17, k_tormented, 0}, {269, 175, 17, NULL, 1}, {269, 175, 17, k_taunted, 0},
+        {193, 113, 0, NULL, 1},
+        {207, 118, 0, NULL, 1}, {207, 118, 0, k_raged, 0}, {207, 118, 0, k_guard, 0}, {207, 118, 0, k_tempo, 1}, {207, 118, 0, k_raged_tempo, 0}, {207, 118, 0, k_raged_confused, 0},
+        {281, 187, 0, NULL, 1}, {281, 187, 0, k_drowsy, 0}, {281, 187, 0, k_awake, 1}, {281, 187, 0, k_guard, 0},
+        {46, 28, 0, p_reserves, 1}, {46, 28, 0, NULL, 0}, {46, 28, 0, k_cups, 1}, {46, 28, 0, k_roots, 1},
+        {45, 18, 0, k_shield, 0}, {86, 67, 13, k_shield, 0}, {77, 66, 3, k_shield, 0},
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof *t; ++i) {
+        flagged_row(t[i].id, t[i].effect, 0, t[i].type, 0);
+        pack.bytes[128 + t[i].id * 56 + 7] = 1;
+        own_turn(b, 5700 + i, t[i].id, 150, t[i].prep, idle);
+        unsigned want = t[i].kept ? t[i].id : 0;
+        if (mark(b)->mirror_move != want || mark(b)->mirror_from[0] != want)
+            printf("mirror kept row %u: move %u left %u\n", i, t[i].id, mark(b)->mirror_move);
+        CHECK(mark(b)->mirror_move == want && mark(b)->mirror_from[0] == want);
+        pack.bytes[128 + t[i].id * 56 + 10] = 0; pack.bytes[128 + t[i].id * 56 + 11] = 1;
+        own_turn(b, 5700 + i, t[i].id, 150, t[i].prep, idle);
+        CHECK(!mark(b)->mirror_move && !mark(b)->mirror_from[0]);
+    }
+    /* A miss is not kept; the one dragged out keeps Roar, not the one gone. */
+    flagged_row(45, 18, 0, 0, 0);
+    unsigned missed = 0;
+    for (uint32_t k = 0; k < 20; ++k) {
+        own_turn(b, spread(k) + 5780, 45, 150, k_unseen, idle);
+        unsigned miss = count_text(b, "attack missed!", -1) == 1; missed += miss;
+        CHECK(mark(b)->mirror_move == (miss ? 0u : 45u));
+    }
+    CHECK(missed > 3);
+    flagged_row(46, 28, 0, 0, 0);
+    own_turn(b, 5790, 46, 150, p_reserves, idle);
+    CHECK(b->active[1][0] != 0 && mark(b)->mirror_move == 46 && !b->party[1][0].mirror_move);
+}
 static void check_mirror_move(C3GeneralBattle *b)
 {
     typed_row(119, 9, 0, 2, 1, 0);
@@ -3346,10 +3436,11 @@ static void check_mirror_move(C3GeneralBattle *b)
     flagged_row(37, 27, 40, 0, 3);       /* Thrash */
     flagged_row(253, 159, 40, 0, 3);     /* Uproar */
     flagged_row(205, 117, 20, 5, 0);     /* Rollout */
-    flagged_row(117, 26, 1, 0, 5);       /* Bide */
+    typed_row(117, 26, 1, 0, 5, 100);    /* Bide: only a call from elsewhere */
     flagged_row(165, 254, 50, 0, 0);     /* Struggle */
     flagged_row(321, 205, 0, 0, 0);      /* Tickle */
-    typed_row(36, 0, 40, 0, 0, 100);     /* not copyable */
+    typed_row(36, 0, 40, 0, 0, 100);     /* not copyable: King's Rock's byte alone */
+    pack.bytes[128 + 36 * 56 + 11] = 1;
     m_from[0] = m_from[1] = 0; m_last = 0;
     {   /* The foe's last move comes back, with its own attack string, a
          * draw for the lone foe and one PP of Mirror Move. */
@@ -3791,6 +3882,7 @@ int main(void)
     check_rage(&b);
     check_ingrain(&b);
     check_mirror_move(&b);
+    check_mirror_kept(&b);
     check_baton_pass(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass ok");

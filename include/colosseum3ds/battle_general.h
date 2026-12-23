@@ -154,7 +154,7 @@ typedef struct C3GeneralMon {
      * acts. rage: Rage (0x13), while Rage stays the chosen move (#120). */
     uint8_t bide, bide_count, bide_by, bond, rage;
     uint16_t bide_damage;
-    /* Mirror Move: the last copyable move (row byte 11) that hit it, by
+    /* Mirror Move: the last copyable move (row byte 10) that hit it, by
      * anyone (status 0xF7), and by the foe at each position (0x122); the
      * move a lock holds when another move called it (0xF8), else 0.
      * rooted: Ingrain (joutai 0x25) (#120). */

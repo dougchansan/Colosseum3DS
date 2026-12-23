@@ -775,6 +775,14 @@ static int lower_stage(C3GeneralBattle *b,unsigned pos,unsigned stage,int delta,
     if(m->stages[stage]<=-6&&!loud)return 1;
     return change_stage(b,pos,stage,delta);
 }
+/* The drop finds the stage at its floor (fn_8021B910 then marks the move as
+ * missed, 0x40); one that Mist or an ability stops still counts as a hit. */
+static int at_floor(C3GeneralBattle *b,unsigned pos,unsigned stage)
+{
+    const C3GeneralMon *m=at(b,pos);
+    return m&&m->stages[stage]<=-6&&!b->mist[pos/2]&&m->ability!=AB_CLEAR_BODY&&m->ability!=AB_WHITE_SMOKE&&
+           !(m->ability==AB_KEEN_EYE&&stage==5)&&!(m->ability==AB_HYPER_CUTTER&&stage==0);
+}
 /* fn_802249B8: a status condition. Insomnia (0x0F) and Vital Spirit (0x48)
  * stop sleep, Immunity (0x11) poison, Water Veil (0x29) burns, Magma Armor
  * (0x28) and sunshine freezing, Limber (7) paralysis; then the types. `by`
@@ -899,11 +907,13 @@ static int held(const C3GeneralMon *m){return m->trapped_by||m->bound_by||m->roo
 /* The move a lock on this slot holds: a called one, else the slot's own. */
 static uint16_t lock_move(const C3GeneralMon *m,unsigned slot){return m->called_move?m->called_move:m->moves[slot&3u];}
 /* Moveend case 15 (fight_range_8021FAD4.c:353): the move as chosen, not one
- * it called, is kept for d's Mirror Move if row byte 11 allows it. */
+ * it called, is kept for d's Mirror Move if row byte 10 allows it (byte 11
+ * is King's Rock's). Only a move that counts as a hit is: a miss, "But it
+ * failed!", "It doesn't affect" and a stage already at its floor do not. */
 static void mirror_record(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id)
 {
     C3GeneralMon *y=at(b,d);const uint8_t *mv=move_row(p,id);
-    if(a==d||!y||!y->hp||!alive(b,a)||!mv||!mv[11])return;
+    if(a==d||!y||!y->hp||!alive(b,a)||!mv||!mv[10])return;
     y->mirror_move=id;if(a/2!=d/2)y->mirror_from[a%2]=id;
 }
 /* The foes' own records, asked when the last one is gone. */
@@ -1022,8 +1032,9 @@ static int steal_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsign
 }
 /* The checks the status moves' scripts make before the accuracy roll
  * (0x80375FF6 sleep, 0x803765E1 poison, 0x80376AB9 bad poison, 0x80376B1D
- * paralysis, 0x80377CA2 Will-O-Wisp, 0x803769CF confusion): 1 goes on, 2
- * the move has ended with its message, 0 on a failure. */
+ * paralysis, 0x80377CA2 Will-O-Wisp, 0x803769CF confusion): 1 goes on; the
+ * move has ended with its message, failed (2) or still counting as a hit
+ * (3: already so, or an ability stops it); 0 on an error. */
 static int status_move_checks(C3GeneralBattle *b,const C3BattlePack *p,unsigned d,uint16_t effect,unsigned type)
 {
     C3GeneralMon *y=at(b,d);const char *n=who(b,d),*f=NULL,*what=NULL;unsigned num,den,status;
@@ -1034,42 +1045,42 @@ static int status_move_checks(C3GeneralBattle *b,const C3BattlePack *p,unsigned 
     case E_PARALYZE:status=C3_GB_PARALYSIS;break;
     case E_WILL_O_WISP:status=C3_GB_BURN;break;
     case E_CONFUSE:
-        if(y->ability==AB_OWN_TEMPO)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents confusion!",n,ability_name(y->ability))?2:0;
-        return !y->confusion?1:say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is already confused!",n)?2:0;
+        if(y->ability==AB_OWN_TEMPO)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents confusion!",n,ability_name(y->ability))?3:0;
+        return !y->confusion?1:say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is already confused!",n)?3:0;
     /* Swagger (0x803774C3) and Flatter (0x80377C3E): fn_80217D34, a target
      * already confused with the stat at +6 fails before the accuracy roll. */
     /* Roar / Whirlwind: Suction Cups (0x15) holds on first, 0x760D. */
     case E_ROAR:
-        if(y->ability==AB_SUCTION_CUPS)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchors itself with %s!",n,ability_name(y->ability))?2:0;
+        if(y->ability==AB_SUCTION_CUPS)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchors itself with %s!",n,ability_name(y->ability))?3:0;
         /* then Ingrain's roots, 0x75E6. */
-        return y->rooted?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchored itself with\nits roots!",n)?2:0):1;
+        return y->rooted?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchored itself with\nits roots!",n)?3:0):1;
     case E_SWAGGER:case E_FLATTER:
         return y->confusion&&y->stages[effect==E_SWAGGER?0:2]>=6?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!")?2:0):1;
     /* Yawn (0x803780CF): Vital Spirit / Insomnia (0x7621), Safeguard
      * (0x757D), no accuracy roll, then a drowsy or statused target fails. */
     case E_YAWN:
         if(y->ability==AB_INSOMNIA||y->ability==AB_VITAL_SPIRIT)
-            return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made it ineffective!",n,ability_name(y->ability))?2:0;
+            return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made it ineffective!",n,ability_name(y->ability))?3:0;
         if(b->safeguard[d/2])return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",n)?2:0;
         return y->yawn||y->status||kept_awake(b,y)?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!")?2:0):1;
     default:return 1;
     }
     int has=y->status==status||((y->status==C3_GB_POISON||y->status==C3_GB_TOXIC)&&(status==C3_GB_POISON||status==C3_GB_TOXIC));
-    int guard=status_guard(y,status);
+    int guard=status_guard(y,status),failed=0;
     if(status==C3_GB_SLEEP){
         if(has)f="%s is already asleep!";
         else if(kept_awake(b,y))f=awake_text(y);
         else if(guard){f="%s stayed awake using its %s!";what=ability_name(y->ability);}
     }else if(status==C3_GB_BURN&&has)f="%s already has a burn.";
-    else if(status==C3_GB_BURN&&status_type_guard(y,status))f="It doesn't affect %s...";
-    else if(guard)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents %s!",n,ability_name(y->ability),status_prevented[status])?2:0;
-    else if(status==C3_GB_PARALYSIS&&!effectiveness(p,type,y,&num,&den))f="But it failed!";
+    else if(status==C3_GB_BURN&&status_type_guard(y,status)){f="It doesn't affect %s...";failed=1;}
+    else if(guard)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents %s!",n,ability_name(y->ability),status_prevented[status])?3:0;
+    else if(status==C3_GB_PARALYSIS&&!effectiveness(p,type,y,&num,&den)){f="But it failed!";failed=1;}
     else if(has)f=status==C3_GB_PARALYSIS?"%s is already paralyzed!":"%s is already poisoned.";
-    else if(status_type_guard(y,status))f="It doesn't affect %s...";
-    if(!f&&y->status)f="But it failed!";
+    else if(status_type_guard(y,status)){f="It doesn't affect %s...";failed=1;}
+    if(!f&&y->status){f="But it failed!";failed=1;}
     if(!f)return 1;
-    if(what)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,f,n,what)?2:0;
-    return say(b,C3_GB_EVENT_MESSAGE,d,d,0,f,n)?2:0;
+    if(what)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,f,n,what)?3:0;
+    return say(b,C3_GB_EVENT_MESSAGE,d,d,0,f,n)?(failed?2:3):0;
 }
 static void check_outcome(C3GeneralBattle *b)
 {
@@ -1821,7 +1832,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_FURY_CUTTER)x->fury=0;
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;
             continue;}
-        if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;if(go==2)continue;}
+        if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;
+            if(go==3)mirror_record(b,p,a,d,chosen);
+            if(go!=1)continue;}
         /* Sturdy (5) stops a one-hit KO move that could affect its holder
          * (script 0x803797A0), before any roll. */
         if(effect==E_OHKO&&y->ability==AB_STURDY){unsigned en,ed;
@@ -1863,7 +1876,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(effect==E_RAGE)x->rage=1;
         {int ab=absorbs(b,p,d,id,mv,power);if(ab<0)return 0;if(ab)continue;}
         if(!power){
-            if(is_stat&&!self){if(!lower_stage(b,d,effect_stage[s],delta,1))return 0;continue;}
+            if(is_stat&&!self){int kept=!at_floor(b,d,effect_stage[s]);
+                if(!lower_stage(b,d,effect_stage[s],delta,1))return 0;
+                if(kept)mirror_record(b,p,a,d,chosen);
+                continue;}
             /* Safeguard on the target's side: the status moves' scripts jump
              * to 0x80378B44, fight_common 0x757D (#120). */
             if(b->safeguard[d/2]&&(effect==E_SLEEP||effect==E_POISON||effect==E_TOXIC||effect==E_PARALYZE||
@@ -1871,7 +1887,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;
                 continue;
             }
-            met=d;mirror_record(b,p,a,d,chosen);
+            met=d;int kept=1;
             switch(effect){
             case E_SLEEP:if(!inflict(b,d,C3_GB_SLEEP))return 0;break;
             case E_POISON:if(!inflict(b,d,C3_GB_POISON))return 0;break;
@@ -1882,15 +1898,18 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;
                 break;
             /* Clear Body tells of itself once a move (status 0x113). */
-            case E_TICKLE:if(!lower_stage(b,d,0,-1,1)||!lower_stage(b,d,1,-1,y->ability!=AB_CLEAR_BODY&&y->ability!=AB_WHITE_SMOKE&&!b->mist[d/2]))return 0;break;
+            case E_TICKLE:kept=!at_floor(b,d,0)&&!at_floor(b,d,1);
+                if(!lower_stage(b,d,0,-1,1)||!lower_stage(b,d,1,-1,y->ability!=AB_CLEAR_BODY&&y->ability!=AB_WHITE_SMOKE&&!b->mist[d/2]))return 0;
+                break;
             /* #120. Mean Look, Block, Spider Web (fn_802249B8 case 32): joutai
              * 0x16 with the user stored; it fails on a Pokemon already held. */
             case E_MEAN_LOOK:
-                if(y->trapped_by){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(y->trapped_by){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->trapped_by=(uint8_t)(a+1u);
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s can't escape now!",who(b,d)))return 0;
                 break;
-            case E_ROAR:if(!force_out(b,p,a,d))return 0;break;
+            /* The one dragged out is the target by then, and keeps the move. */
+            case E_ROAR:{unsigned was=b->active[d/2][d%2];if(!force_out(b,p,a,d))return 0;kept=b->active[d/2][d%2]!=was;break;}
             /* Foresight, Odor Sleuth (WS_MIYABURU): joutai 0x19, no failure. */
             case E_FORESIGHT:
                 y->identified=1;
@@ -1906,9 +1925,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * Own Tempo (0x760B) or Safeguard (0x757D) stops and an existing
              * confusion makes silent (fn_802249B8 case 7). */
             case E_SWAGGER:case E_FLATTER:{unsigned k=effect==E_SWAGGER?0u:2u;
-                if(y->stages[k]<6&&!change_stage(b,d,k,effect==E_SWAGGER?2:1))return 0;
+                kept=y->stages[k]<6;
+                if(kept&&!change_stage(b,d,k,effect==E_SWAGGER?2:1))return 0;
                 if(y->ability==AB_OWN_TEMPO){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents confusion!",who(b,d),ability_name(y->ability)))return 0;break;}
-                if(b->safeguard[d/2]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;break;}
+                if(b->safeguard[d/2]){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;break;}
                 if(y->confusion)break;
                 if(!roll(b,4,&r))return 0;
                 y->confusion=(uint8_t)(2+r);
@@ -1917,15 +1937,15 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             /* Leech Seed (fight_range_8021CA00): seeded already 0x759A, a
              * Grass target 0x7543, else the planter's position, 0x7599. */
             case E_LEECH_SEED:
-                if(y->seeded_by){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)))return 0;break;}
-                if(y->types[0]==12||y->types[1]==12){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;break;}
+                if(y->seeded_by){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)))return 0;break;}
+                if(y->types[0]==12||y->types[1]==12){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;break;}
                 y->seeded_by=(uint8_t)(a+1u);
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was seeded!",who(b,d)))return 0;
                 break;
             /* Disable (fight_range_candidate_80219838): the target's last
              * move, still known and with PP, for 3..5 turns (0x75B5). */
             case E_DISABLE:{int k=slot_of(y,y->last_move);char mn[C3_GB_NAME];
-                if(y->disable_turns||k<0||!y->pp[k]){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(y->disable_turns||k<0||!y->pp[k]){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 if(!roll(b,3,&r))return 0;
                 y->disabled_move=y->last_move;y->disable_turns=(uint8_t)(3u+r);
                 c3_battle_pack_move_name(p,y->disabled_move,mn);
@@ -1935,7 +1955,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * Mirror Move or nothing; known with PP; 3..6 turns (0x75B7). */
             case E_ENCORE:{uint16_t lm=y->last_move;int k=slot_of(y,lm);
                 if(y->encore_turns||lm==STRUGGLE||lm==MOVE_ENCORE||lm==MOVE_MIRROR_MOVE||k<0||!y->pp[k]){
-                    if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
+                    kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
                     break;}
                 if(!roll(b,4,&r))return 0;
                 y->encore_move=lm;y->encore_slot=(uint8_t)k;y->encore_turns=(uint8_t)(3u+r);
@@ -1945,19 +1965,19 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * the same gender, in love already or no gender fails (0x7570). */
             case E_ATTRACT:
                 if(y->ability==AB_OBLIVIOUS){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents romance!",who(b,d),ability_name(y->ability)))return 0;break;}
-                if(x->gender==y->gender||y->love||x->gender==2||y->gender==2){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(x->gender==y->gender||y->love||x->gender==2||y->gender==2){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->love=(uint8_t)(a+1u);
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s fell in love!",who(b,d)))return 0;
                 break;
             /* Torment and Taunt (fight_range_80211A00_exact_80214450): once
              * (0x75D9); Taunt for 2 turns (0x75DB). */
             case E_TORMENT:
-                if(y->tormented){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(y->tormented){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->tormented=1;
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was subjected to TORMENT!",who(b,d)))return 0;
                 break;
             case E_TAUNT:
-                if(y->taunt){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(y->taunt){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->taunt=2;
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s fell for the TAUNT!",who(b,d)))return 0;
                 break;
@@ -1968,6 +1988,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 break;
             default:if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But nothing happened!"))return 0;
             }
+            if(kept)mirror_record(b,p,a,d,chosen);
             continue;
         }
         /* Brick Break (fn_80214450): after the accuracy check and before the
