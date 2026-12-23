@@ -144,6 +144,16 @@ int c3_world_map_choose(const C3WorldMap *map, int visible_index,
     return 1;
 }
 
+int c3_world_map_picture_key(uint32_t index, C3WorldMapFlag flag, void *context, uint32_t *key)
+{
+    C3WorldMapEntry entry;
+    uint32_t tower = 0;
+    if (!flag || !key || !c3_world_map_entry(index, &entry)) return 0;
+    if (entry.floor == 0x66u && !flag(context, 0x45Du, &tower)) return 0;
+    *key = tower ? C3_WORLD_MAP_TOWER_PICTURE_KEY : C3_WORLD_MAP_PICTURE_KEY + index;
+    return 1;
+}
+
 /* lbl_802E4F58 (DOL data_802E4DB0.c): the column of each table entry in a
  * row of lbl_3_data_90; titleSlotMessage reads entry 0's column past 9. */
 static const uint8_t info_column[10] = {0, 8, 6, 5, 2, 1, 3, 4, 7, 0};

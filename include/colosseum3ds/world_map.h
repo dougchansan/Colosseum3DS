@@ -63,6 +63,13 @@ uint32_t c3_world_map_info_message(uint32_t index, C3WorldMapFlag flag, void *co
  * at the largest whole scale that fits, centred. Returns the scale, or 0
  * (screen left black) for an image that does not fit. */
 #define C3_WORLD_MAP_PICTURE_KEY 3u
+/* The finished tower's picture (0C5F1200): fn_80024A2C/fn_80024BA4 show it
+ * for entry 0x66 instead of the construction lot once flag 0x45D is set. */
+#define C3_WORLD_MAP_TOWER_PICTURE_KEY (C3_WORLD_MAP_PICTURE_KEY + 16u)
+/* The pack key of the picture entry index shows: C3_WORLD_MAP_PICTURE_KEY +
+ * index, or the tower's key as above. Returns 0 for an index past the table
+ * or a failed flag read. */
+int c3_world_map_picture_key(uint32_t index, C3WorldMapFlag flag, void *context, uint32_t *key);
 unsigned c3_world_map_picture(uint8_t *top_bgr, const uint8_t *rgba, uint32_t width, uint32_t height);
 
 /* The journey (menu 0xC3, gs_title.c fn_80025F84). Two cycling indices
