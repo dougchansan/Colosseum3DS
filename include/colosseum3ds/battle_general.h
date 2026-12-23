@@ -338,6 +338,10 @@ typedef struct C3GeneralEvent {
      * closes only after the aura), it never times out. */
     uint16_t special, waza_effect;
     uint8_t cutin, hold;
+    /* trainer: `special` plays on a trainer instead (1 the hero, 2 the
+     * opponent), as when a Pokemon in Hyper Mode attacks one. recall: a
+     * SWITCH event that only takes the Pokemon back, whatever follows. */
+    uint8_t trainer, recall;
     /* The move's animation plays with this event (attackanimation, fn_80226FD4:
      * only a move that works): play_move, by position play_by - 1 (0: none)
      * at position play_at. A move that misses, fails or is blocked has only
@@ -461,8 +465,12 @@ typedef struct C3GeneralBattle {
      * stops at the move with its position in replace_pending, passing set
      * and the rest of the turn in run; c3_general_battle_replace makes the
      * pass and plays that rest. A faint stops it the same way, with passing
-     * 2 (round 116). Never in link battles; not in the hash. */
+     * 2 (round 116), and one in Hyper Mode that went back to its ball with
+     * passing 3. Never in link battles; not in the hash. */
     uint8_t passing;
+    /* The move the last action was made with (waza status 0x28): the one
+     * chosen, an Encore's or Hyper Mode's own. Not in the hash. */
+    uint16_t made;
     C3GeneralTurnRun run;
     /* The battle positions as they stood before this log's first event
      * (same shape as C3GeneralEvent hp/max_hp/mon): what the HUD keeps

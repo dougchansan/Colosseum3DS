@@ -550,6 +550,7 @@ enum {
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
+#define MOVE_AMNESIA 133u
 #define MOVE_ZAP_CANNON 192u
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
@@ -706,6 +707,7 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_RAWST_BERRY 136u
 #define ITEM_ASPEAR_BERRY 137u
 #define ITEM_LEPPA_BERRY 138u
+#define ITEM_BERRY_JUICE 44u
 #define ITEM_ORAN_BERRY 139u
 #define ITEM_SITRUS_BERRY 142u
 #define ITEM_FIGY_BERRY 143u   /* and WIKI, MAGO, AGUAV, IAPAPA */
@@ -1352,6 +1354,7 @@ static const char *item_label(const C3GeneralMon *m)
     const unsigned i=m->held_item;
     if(m->item_name[0])return m->item_name;
     if(i>=ITEM_CHERI_BERRY&&i<ITEM_CHERI_BERRY+15u)return berries[i-ITEM_CHERI_BERRY];
+    if(i==ITEM_BERRY_JUICE)return "BERRY JUICE";
     if(i>=ITEM_LIECHI_BERRY&&i<ITEM_LIECHI_BERRY+7u)return pinch[i-ITEM_LIECHI_BERRY];
     return i==ITEM_WHITE_HERB?"WHITE HERB":i==ITEM_MENTAL_HERB?"MENTAL HERB":i==ITEM_CHOICE_BAND?"CHOICE BAND":"item";
 }
@@ -1418,21 +1421,23 @@ static int item_raises(C3GeneralBattle *b,unsigned pos,unsigned stage,int by)
     m->held_item=0;m->item_name[0]=0;
     return 1;
 }
-/* fn_8022BE2C at the turn's end (mode 0, then mode 1). HP: Oran 10, Sitrus
- * 30, and the five of a taste max HP/8, at half HP or less; the last confuse
+/* fn_8022BE2C at the turn's end (mode 0, then mode 1). HP: Oran 10, Berry
+ * Juice 20, Sitrus 30, and the five of a taste max HP/8, at half HP or less; the last confuse
  * whoever dislikes the taste (tasteDataGetAisyou: the stat its nature
  * lowers), past Safeguard, not through Own Tempo. Leppa: 10 PP to the first
  * move without any. At a quarter: a stage, Lansat's focus, Starf's two
- * stages of one of the five stats that can still rise. */
-static int item_turn_end(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos)
+ * stages of one of the five stats that can still rise. own: mode 2, the
+ * holder's own idea in Hyper Mode: the HP items act at any HP but full, and
+ * Leftovers is not one it may use (fn_8022A504's list). */
+static int item_acts(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,int own)
 {
     static const char *const taste[]={"spicy","dry","sweet","bitter","sour"};
     static const uint8_t lowered[]={0,3,2,4,1},raised[]={0,1,4,2,3};
     C3GeneralMon *m=at(b,pos);const unsigned item=live_item(m);unsigned r;
-    const int half=m->hp<=m->max_hp/2u,quarter=m->hp<=m->max_hp/4u;
-    if(item==ITEM_LEFTOVERS)return m->hp>=m->max_hp||item_heals(b,pos,m->max_hp/16u,"LEFTOVERS");
-    if(item==ITEM_ORAN_BERRY||item==ITEM_SITRUS_BERRY)
-        return !half||(set_hp(b,pos,m->hp+(item==ITEM_ORAN_BERRY?10u:30u))&&item_spent(b,pos,"restored health!"));
+    const int half=own?m->hp<m->max_hp:m->hp<=m->max_hp/2u,quarter=m->hp<=m->max_hp/4u;
+    if(item==ITEM_LEFTOVERS)return own||m->hp>=m->max_hp||item_heals(b,pos,m->max_hp/16u,"LEFTOVERS");
+    if(item==ITEM_ORAN_BERRY||item==ITEM_BERRY_JUICE||item==ITEM_SITRUS_BERRY)
+        return !half||(set_hp(b,pos,m->hp+(item==ITEM_ORAN_BERRY?10u:item==ITEM_BERRY_JUICE?20u:30u))&&item_spent(b,pos,"restored health!"));
     if(item>=ITEM_FIGY_BERRY&&item<ITEM_FIGY_BERRY+5u){
         const unsigned t=item-ITEM_FIGY_BERRY,low=m->nature%5u;char name[C3_GB_NAME];
         if(!half)return 1;
@@ -2071,23 +2076,30 @@ static int targets_of(C3GeneralBattle *b,unsigned a,unsigned range,unsigned chos
  * (FightKindData darkpokemonHypermodeFlag; fight_floor status 0x31), as
  * fightOutPokemonIsGcHeroFightOutPokemon gates it. The nature row
  * (PokemonSeikakuData) gives the chances by dark level:
- *  - entry (fn_8022EDEC mode 0): a draw % 100 for every move such a Pokemon
- *    uses while it is not asleep and not in Hyper Mode; under +0x18[level]
- *    and the move is Shadow Rush: Hyper Mode (msg 0x771B);
+ *  - entry (fn_8022EDEC mode 0, the attack canceller's last case, 14): a draw
+ *    % 100 for every move of one awake and not in Hyper Mode, a locked one
+ *    too; under +0x18[level] and the move is Shadow Rush: Hyper Mode
+ *    (0x771B), and that is its action: the move is not used (0x80379212);
  *  - each action in Hyper Mode (mode 2): a draw % 256 == 0 ends it (0x771E);
- *  - a move other than Shadow Rush in Hyper Mode (fn_8022A504): one draw
- *    % 100 against the cumulative +0x0B (another move, 0x770C), +0x0C and
- *    +0x0D (it ignores the order, 0x770D/0x770E), +0x0E (a 40-power hit on
- *    itself, 0x770F), +0x0F (no action, 0x7710), +0x10 (item misuse: no held
- *    item is used here, 0x7712), +0x11 (it returns to the trainer, here no
- *    action); above them it obeys;
+ *  - a move other than Shadow Rush in Hyper Mode (fn_8022A6C8), chosen by the
+ *    player and with PP left (Struggle, an Encore's and a locked move carry
+ *    waza status 0x32 and obey): one draw % 100 against the cumulative +0x0B
+ *    (another move, 0x770C), +0x0C (it attacks the opposing trainer, 0x770D),
+ *    +0x0D (its own, 0x770E), +0x0E (a 40-power hit on itself, 0x770F), +0x0F
+ *    (no action, 0x7710), +0x10 (its held item, 0x7711 / 0x7712), +0x11 (back
+ *    to its ball, 0x7713 / 0x7714); above them it obeys;
  *  - Shadow Rush in Hyper Mode is a critical hit when the normal roll fails
  *    and a draw % 100 < 90 (fight_seq.c);
  *  - the end of turn reminds (mode 1, 0x771C);
- *  - Call (fn_80212D6C): in Hyper Mode a draw % 100 < +0x1F[level] snaps it
- *    out (0x7707: also wakes it, heart gauge filter 2); a failure (0x7708)
- *    wakes a sleeper on a second draw % 100 under half that chance; out of
- *    Hyper Mode Call wakes a sleeper (0x7706) or does nothing (0x771D/0x7709).
+ *  - Call (fn_80212D6C): 0x7704, 0x7705, then: in Hyper Mode a draw % 100 <
+ *    +0x1F[level] snaps it out (0x7707: also wakes it, heart gauge filter 2);
+ *    a failure (0x7708) wakes a sleeper on a second draw % 100 under half
+ *    that chance, without a word; out of Hyper Mode Call wakes a sleeper
+ *    (0x7706) or does nothing (0x771D, or 0x7709 for one that is no Shadow
+ *    Pokemon).
+ * The specials: 0x88 as it enters and before each act of its own, 0x57 with a
+ * plain line, 0xA3 waking, 0x9F coming to its senses, 0x3A the failed return,
+ * 0x74 on a trainer that is attacked.
  * Heart gauge (pokemonAddDpFormPokemonDpFilterId, colosseum3ds/heart_gauge.h):
  * filter 0 once per battle when the Pokemon is sent out, filter 2 on a
  * successful Call, each the filter's DP (pack) times the nature's
@@ -2146,16 +2158,35 @@ static void amulet_coin(C3GeneralBattle *b,unsigned pos)
  * 0x2C is the partner's name, 0x2B the hero's. A page of three lines is
  * shown as two message events (the port's box holds two). */
 #define ENCOUNTER_SNAG_TUTORIAL 0x11u
-static void say_page(C3GeneralBattle *b,unsigned pos,const char *page)
+/* A line of the original's (its third row, if any, as an event of its own:
+ * the port's box holds two) with a battle special or a move's attack
+ * sequence on the Pokemon at pos; "" plays it without a line. Returns the
+ * first event's index. */
+static uint32_t say_rows(C3GeneralBattle *b,unsigned pos,const char *page)
 {
+    const uint32_t first=b->event_count;
     const char *second=strchr(page,'\n');second=second?strchr(second+1,'\n'):NULL;
-    unsigned first=b->event_count;
     if(!second)say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s",page);
     else{say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%.*s",(int)(second-page),page);
          say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s",second+1);}
+    return first;
+}
+static uint32_t special_line(C3GeneralBattle *b,unsigned pos,uint16_t special,uint16_t waza,const char *f,...)
+{
+    char page[192];va_list ap;va_start(ap,f);vsnprintf(page,sizeof page,f,ap);va_end(ap);
+    const uint32_t first=say_rows(b,pos,page);
+    if(first<b->event_count){b->events[first].special=special;b->events[first].waza_effect=waza;}
+    return first;
+}
+/* That special is a trainer's (1 the hero, 2 the opponent), not the Pokemon's. */
+static void trainer_special(C3GeneralBattle *b,uint32_t i,unsigned who_)
+{if(i<b->event_count)b->events[i].trainer=(uint8_t)who_;}
+static const char *hero_name(const C3GeneralBattle *b){return b->side_name[0][0]?b->side_name[0]:"Player";}
+static void say_page(C3GeneralBattle *b,unsigned pos,const char *page)
+{
     /* Each page is a fight window (fightMenuOpenMsg) that stays open until
      * fightMenuCloseMsg, after the aura: the player reads it and goes on. */
-    for(unsigned i=first;i<b->event_count;++i)b->events[i].hold=1;
+    for(uint32_t i=say_rows(b,pos,page);i<b->event_count;++i)b->events[i].hold=1;
 }
 static void dark_check_appear(C3GeneralBattle *b,unsigned pos)
 {
@@ -2191,21 +2222,24 @@ int c3_general_battle_can_call(const C3GeneralBattle *b,unsigned pos)
 {return b&&b->magic==MAGIC&&!b->link&&!b->info.cpu_side0&&pos<2&&alive((C3GeneralBattle *)b,pos);}
 static int call_pokemon(C3GeneralBattle *b,const C3BattlePack *p,unsigned a)
 {
-    C3GeneralMon *x=at(b,a);unsigned r;
+    C3GeneralMon *x=at(b,a);unsigned r;int wakes=0,senses=0;const char *line;
     if(!x||!x->hp)return 1;
-    if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"You called out to %s!",x->name))return 0;
+    const int asleep=x->status==C3_GB_SLEEP;
     if(x->hyper){
         const uint8_t *n=nature_row(p,x);unsigned lv=c3_general_dark_level(x),chance=n&&lv<7?n[0x1F+lv]:0;
         if(!roll(b,100,&r))return 0;
-        if(r<chance){x->hyper=0;if(x->status==C3_GB_SLEEP)x->status=0;gauge_filter(p,x,2);
-            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s came to its senses!",x->name);}
-        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s didn't respond!",x->name))return 0;
-        if(x->status==C3_GB_SLEEP){if(!roll(b,100,&r))return 0;
-            if(r<chance/2){x->status=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",x->name);}}
-        return 1;
-    }
-    if(x->status==C3_GB_SLEEP){x->status=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",x->name);}
-    return say(b,C3_GB_EVENT_MESSAGE,a,a,0,x->shadow?"%s stared back coldly.":"%s turned to look at you.",x->name);
+        if(r<chance){senses=1;wakes=asleep;line="%s came to its senses\nfrom the trainer's call!";}
+        else{line="It's no good!\nIt's ignoring orders!";
+            if(asleep){if(!roll(b,100,&r))return 0;wakes=r<chance/2;}}
+    }else{wakes=asleep;
+        line=asleep?"%s eagerly responded to\nthe call!":x->shadow?"%s failed to hear!":"It's no good!\nIt's not listening!";}
+    say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s called %s!",hero_name(b),x->name);
+    trainer_special(b,special_line(b,a,0x57,0,"%s!",x->name),1);
+    if(wakes){x->status=0;x->status_turns=0;}
+    if(senses){x->hyper=0;gauge_filter(p,x,2);}
+    special_line(b,a,wakes?0xA3:senses?0x9F:0x57,0,line,x->name);
+    if(wakes&&senses)special_line(b,a,0x9F,0,"%s","");
+    return 1;
 }
 /* A confused Pokemon's blow at itself, and Hyper Mode's (0x8037934F): Pound
  * (move 1) at power 40 by the whole formula, its own side's Reflect too, the
@@ -2220,45 +2254,99 @@ static int hits_itself(C3GeneralBattle *b,const C3BattlePack *p,unsigned a)
     bide_store(x,v,a);   /* the turn is not counted */
     return strike(b,a,v)&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"It hurt itself in its confusion!")&&stands(b,a,a,how)&&(x->hp||faint_message(b,a));
 }
-/* Returns 1 to go on with *c (possibly another move), 2 when the action is
- * spent, 0 on an RNG failure. */
-static int hyper_before_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand *c)
+/* fn_8022EDEC modes 0 and 2, before the move's PP is asked. 1: go on; 2: it
+ * went into Hyper Mode and that was its action; 0: an RNG failure. */
+static int hyper_shift(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,uint16_t id)
 {
-    C3GeneralMon *x=at(b,a);unsigned r;
+    C3GeneralMon *x=at(b,a);unsigned r,lv=c3_general_dark_level(x);
     if(!hyper_capable(b,p,a,x))return 1;
-    const uint8_t *n=nature_row(p,x);unsigned lv=c3_general_dark_level(x);
-    uint16_t id=c->slot<4?x->moves[c->slot]:STRUGGLE;
-    if(!x->hyper){
-        if(x->status==C3_GB_SLEEP)return 1;
-        if(!roll(b,100,&r))return 0;
-        if(lv<7&&r<n[0x18+lv]&&id==SHADOW_RUSH){x->hyper=1;
-            unsigned before=b->event_count;
-            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s went into Hyper Mode!",x->name))return 0;
-            if(b->event_count>before)b->events[before].hyper=1;}
+    if(x->hyper){
+        if(!roll(b,256,&r))return 0;
+        if(r)return 1;
+        x->hyper=0;if(x->status==C3_GB_SLEEP){x->status=0;x->status_turns=0;}
+        special_line(b,a,0xA3,0,"%s came to its senses.",x->name);
+        special_line(b,a,0x9F,0,"%s","");
         return 1;
     }
-    if(!roll(b,256,&r))return 0;
-    if(!r){x->hyper=0;if(x->status==C3_GB_SLEEP)x->status=0;
-        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s came to its senses!",x->name))return 0;}
-    if(!x->hyper||id==SHADOW_RUSH)return 1;
+    if(x->status==C3_GB_SLEEP)return 1;
     if(!roll(b,100,&r))return 0;
-    unsigned cum=n[0x0B];
+    if(lv>=7||r>=nature_row(p,x)[0x18+lv]||id!=SHADOW_RUSH)return 1;
+    x->hyper=1;cancel_multi(x);
+    const uint32_t first=special_line(b,a,0x88,0,"%s's emotions rose to\na fever pitch!\nIt entered HYPER MODE!",x->name);
+    if(first<b->event_count)b->events[first].hyper=1;
+    return 2;
+}
+static int comes_in(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsigned index);
+/* fn_8022A6C8: what one in Hyper Mode does with an order. 1: it uses *c,
+ * *own set when that is a move of its own choice, whose line is told here in
+ * place of the attack string; 2: its action is over; 0: an RNG failure. */
+static int hyper_acts(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,uint16_t before_last,C3GeneralCommand *c,int *own)
+{
+    C3GeneralMon *x=at(b,a);unsigned r;const char *w=hero_name(b);
+    if(!x->hyper||!hyper_capable(b,p,a,x))return 1;
+    const uint8_t *n=nature_row(p,x);unsigned cum=n[0x0B];
+    if(!roll(b,100,&r))return 0;
     if(r<cum){
-        uint8_t slots[4];unsigned k=0;
-        for(unsigned i=0;i<4;++i){uint16_t mid=x->moves[i];if(mid&&x->pp[i]&&mid!=0x165&&mid!=0x163)slots[k++]=(uint8_t)i;}
-        if(k){uint16_t v;if(!c3_battle_rng_next16(&b->rng,&v))return 0;
-            c->slot=slots[v%k];
-            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s won't listen! It acted on its own!",x->name)?1:0;}
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is lost in thought...",x->name)?2:0;
+        uint8_t slots[4];unsigned k=0;C3GeneralMon m=*x;char name[C3_GB_NAME];
+        m.last_move=before_last;   /* Torment asks for the move before */
+        for(unsigned i=0;i<4;++i)if(!move_block(b,p,a,&m,i))slots[k++]=(uint8_t)i;
+        if(!k)goto confused;
+        if(!roll(b,k,&r))return 0;
+        c->slot=slots[r];
+        const uint16_t id=x->moves[c->slot];const uint8_t *mv=move_row(p,id);
+        /* fn_8022B2CC with fn_8022B29C to pick: anyone else out at range 0,
+         * its partner too (one draw), then Follow Me and Lightning Rod. */
+        unsigned list[3],q,k2=0;const unsigned range=be16(mv+26)==E_CURSE&&!is_ghost(x)?5u:mv[3];
+        for(q=0;q<4;++q)if(q!=a&&alive(b,q)&&(range==0||q/2u!=a/2u))list[k2++]=q;
+        if(range==2||range==5)c->target=(uint8_t)a;
+        else if(k2){r=0;
+            if((range==0||range==3)&&!roll(b,k2,&r))return 0;
+            c->target=(uint8_t)list[r];
+            if(range==0){c->target=followed(b,a,c->target);q=rod_for(b,a,mv,c->target);if(q!=NO_MON)c->target=(uint8_t)q;}}
+        c3_battle_pack_move_name(p,id,name);
+        special_line(b,a,0x88,0,"%s","");
+        special_line(b,a,0x57,0,"%s selfishly used\n%s without orders!",x->name,name);
+        *own=1;return 1;
     }
-    if(r<(cum+=n[0x0C])||r<(cum+=n[0x0D]))
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is ignoring your orders!",x->name)?2:0;
+    if(r<(cum+=n[0x0C])){
+        special_line(b,a,0x88,0,"%s","");
+        special_line(b,a,0,1,"%s ignored orders and\nattacked the opposing trainer!",x->name);
+        trainer_special(b,special_line(b,a,0x74,0,"%s",""),2);
+        return 2;}
+    if(r<(cum+=n[0x0D])){
+        special_line(b,a,0x88,0,"%s","");
+        special_line(b,a,0,1,"Unbelievable!\n%s ignored orders and\nattacked %s!",x->name,w);
+        trainer_special(b,special_line(b,a,0x74,0,"%s",""),1);
+        return 2;}
     if(r<(cum+=n[0x0E])){
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is in HYPER MODE!\nIt attacked itself!",x->name)&&hits_itself(b,p,a)?2:0;
-    }
-    if(r<(cum+=n[0x0F]))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is lost in thought...",x->name)?2:0;
-    if(r<(cum+=n[0x10]))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s tried to use its item, but couldn't!",x->name)?2:0;
-    if(r<(cum+=n[0x11]))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s wants to return to you!",x->name)?2:0;
+        special_line(b,a,0x88,0,"%s","");
+        special_line(b,a,0x57,0,"%s is in HYPER MODE!\nIt attacked itself!",x->name);
+        return hits_itself(b,p,a)?2:0;}
+    if(r<(cum+=n[0x0F])){
+confused:
+        special_line(b,a,0x88,0,"%s","");
+        special_line(b,a,0,MOVE_AMNESIA,"%s is in HYPER MODE!\nIt's too confused to do anything!",x->name);
+        return 2;}
+    if(r<(cum+=n[0x10])){
+        /* Its item (fn_8022BE2C mode 2): one that acts of itself does so now,
+         * an HP item whenever HP is missing. */
+        const unsigned item=live_item(x);
+        special_line(b,a,0x88,0,"%s","");
+        const uint32_t before=b->event_count;
+        if(!item)special_line(b,a,0,MOVE_AMNESIA,"%s tried to use its item\nwithout permission!\nBut it's not holding anything!",x->name);
+        else if(!item_acts(b,p,a,1))return 0;
+        else if(b->event_count==before)special_line(b,a,0,MOVE_AMNESIA,"%s tried to use its item\nwithout permission!\nBut it didn't know how!",x->name);
+        return 2;}
+    if(r<(cum+=n[0x11])){
+        /* Back to its ball while a reserve is left (fn_801F8A18), whatever
+         * holds it; the script (0x803799FE) then has the player choose. */
+        const int next=next_healthy(b,a/2u,a%2u);const uint32_t first=b->event_count+1u;
+        special_line(b,a,0x88,0,"%s","");
+        if(next<0){special_line(b,a,0x3A,0,"%s tried to return to its\nBALL without permission!\nBut it doesn't know how!",x->name);return 2;}
+        say(b,C3_GB_EVENT_SWITCH,a,255,0,"%s ignored orders and\nreturned to its BALL!",x->name);
+        if(first<b->event_count)b->events[first].recall=1;
+        if(b->choose_replace){b->passing=3;b->replace_pending=(uint8_t)(1u<<a);return 2;}
+        return comes_in(b,p,a,(unsigned)next)?2:0;}
     return 1;
 }
 /* A Pokemon leaving by a switch or Roar: leave_field, then Natural Cure
@@ -2313,6 +2401,16 @@ static int baton_pass(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsi
     m->locked_by=old.locked_by;m->locked_turns=old.locked_turns;
     b->active[s][pos%2]=(uint8_t)index;b->dragged|=(uint8_t)(1u<<pos);m->fresh=2;
     mark_faced(b);sent_out(b,p,s,index);announce_send(b,s,pos%2,m);
+    return enter_field(b,pos);
+}
+/* Whoever takes the place of one that went back to its ball in Hyper Mode
+ * (script 0x803799FE): as Baton Pass's, but nothing is handed on. */
+static int comes_in(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsigned index)
+{
+    const unsigned s=pos/2u;C3GeneralMon *m=&b->party[s][index];
+    switch_out(b,pos);
+    b->active[s][pos%2u]=(uint8_t)index;b->dragged|=(uint8_t)(1u<<pos);m->fresh=2;
+    mark_faced(b);sent_out(b,p,s,index);announce_send(b,s,pos%2u,m);
     return enter_field(b,pos);
 }
 /* Roar / Whirlwind after the hit check (#120; script 0x80376433, command
@@ -2465,7 +2563,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * draw) while two or more others are out, else the first one up. Follow
      * Me is asked at once, a charge turn too, and a lock keeps what it says.
      * Range 3 draws as it strikes. */
-    if(!tired&&x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move){
+    const int encored=!tired&&x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move;
+    if(encored){
         if(!charged)c.slot=(uint8_t)(x->encore_slot&3u);
         const uint8_t *em=move_row(p,x->encore_move);unsigned foes[2],nf=0,foe=(1u-a/2u)*2u;
         for(unsigned i=0;i<2;++i)if(alive(b,foe+i))foes[nf++]=foe+i;
@@ -2550,7 +2649,11 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* Case 13: still frozen, so the move is Flame Wheel or Sacred Fire (0x7561). */
     if(x->status==C3_GB_FREEZE){char fn[C3_GB_NAME];c3_battle_pack_move_name(p,called?called:x->moves[c.slot&3u],fn);
         x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s was defrosted by\n%s!",who(b,a),fn))return 0;}
-    if(!charged){int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
+    int own=0;
+    if(!biding){const uint16_t due=called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;
+        int h=hyper_shift(b,p,a,due);
+        if(h==1&&!charged&&!encored&&c.slot<4&&x->pp[c.slot]&&due!=SHADOW_RUSH)h=hyper_acts(b,p,a,before_last,&c,&own);
+        if(h!=1)return h!=0;}
     uint16_t id=called?called:c.slot==4?STRUGGLE:x->moves[c.slot];
     const uint8_t *mv=move_row(p,id);
     if(!mv)return 0;
@@ -2592,10 +2695,12 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(be16(mv+26)==E_SLEEP_TALK&&x->status==C3_GB_SLEEP&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;
     uint32_t told=b->event_count;
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
+    else if(own){if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s",""))return 0;}   /* told already */
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     if(under)keeps_hidden(b,told,a);
     x->last_move=x->carried=id;
-    uint16_t chosen=id;int aimed=0;
+    if(!charged)b->made=id;
+    uint16_t chosen=id;int aimed=own;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
     if(id==STRUGGLE)effect=E_RECOIL;
     /* Nature Power (script 0x80377E9E, callterrainattack fn_80216410): no
@@ -5512,9 +5617,9 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
     *b=*out;begin_log(b);
     /* The rest of the turn that stopped here: b->dragged skips the newcomer. */
     C3GeneralTurnRun r=b->run;const unsigned a=b->replace_pending&1u?0:1;
-    const int passes=b->passing==1;int ok=1;
+    const int back=b->passing==3,passes=back||b->passing==1;int ok=1;
     b->passing=0;memset(&b->run,0,sizeof b->run);
-    if(passes){b->replace_pending=0;ok=baton_pass(b,p,a,choice[a]);}
+    if(passes){b->replace_pending=0;ok=back?comes_in(b,p,a,choice[a]):baton_pass(b,p,a,choice[a]);}
     if(ok)ok=faint_check(b,p,&r,passes?NULL:choice);
     if(ok==1)ok=turn_rest(b,p,&r);
     if(ok){*out=*b;if(e)e[0]=0;}
@@ -5637,7 +5742,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(b->event_count>before){b->events[before].stat=4;b->events[before].stat_delta=1;}}
         /* Truant (fn_8022DCB8 case 0x36), asleep or not, with no line. */
         if(m->ability==AB_TRUANT)m->loafing=!m->loafing;
-        if(!item_turn_end(b,p,pos))return 0;
+        if(!item_acts(b,p,pos,0))return 0;
         /* Leech Seed (80211A00 ~7189, after the abilities and items, before
          * poison): max HP/8 (at least 1) to whoever stands at the planter's
          * position, if it is out; Liquid Ooze (0x40) hurts it instead. */
@@ -5706,7 +5811,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         if(m->yawn&&!--m->yawn&&!m->status&&!status_guard(m,C3_GB_SLEEP)&&!kept_awake(b,m)){
             m->charge=0;m->vanish=0;
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
-        if(m->hyper&&!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is in Hyper Mode!",m->name))return 0;
+        if(m->hyper)special_line(b,pos,0x57,0,"%s is in HYPER MODE!",m->name);
     }
     return 1;
 }
@@ -5865,13 +5970,14 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
         }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
         else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!call_pokemon(b,p,pos))return 0;}
         else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if((pos/2u||b->info.cpu_side0)&&!use_trainer_item(b,pos,cmd[pos]))return 0;}
-        else{const C3GeneralMon *u=at(b,pos);const uint16_t chose=cmd[pos].slot<4?u->moves[cmd[pos].slot]:STRUGGLE;
+        else{const C3GeneralMon *u=at(b,pos);b->made=cmd[pos].slot<4?u->moves[cmd[pos].slot]:STRUGGLE;
             const int band=live_item(u)==ITEM_CHOICE_BAND;
             if(!use_move(b,p,pos,cmd[pos],acted))return 0;
             if(b->passing){b->run=*r;return 1;}
             /* moveend case 6: a Choice Band holds whoever made its move to
-             * the one it chose, for as long as it knows it. */
-            {C3GeneralMon *now=at(b,pos);
+             * the one it made (an Encore's, or its own choice in Hyper Mode),
+             * for as long as it knows it. */
+            {C3GeneralMon *now=at(b,pos);const uint16_t chose=b->made;
              if(now==u&&band&&live_item(now)==ITEM_CHOICE_BAND&&!now->choice_move&&chose!=STRUGGLE&&chose!=SHADOW_RUSH&&now->last_move!=0xFFFFu)now->choice_move=chose;
              if(now&&now->choice_move&&slot_of(now,now->choice_move)<0)now->choice_move=0;}
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before

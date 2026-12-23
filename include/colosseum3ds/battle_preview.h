@@ -55,6 +55,7 @@ typedef struct {
      * event; charge: a MOVE event plays the move's charge form. */
     uint8_t part_from, part_at, charge;
     uint8_t hidden, beside; /* as C3GeneralEvent's */
+    uint8_t trainer; /* a STATUS event's special is this trainer's: 1 the hero, 2 the opponent */
     uint16_t part_move;
     C3BattlePreviewOutcome outcome;
     char text[128];

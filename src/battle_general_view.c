@@ -32,8 +32,8 @@ static int is_recall(const C3GeneralBattle *b, uint32_t i)
 {
     /* The engine logs a voluntary switch as "come back" then "Go" for the
      * same position; only the second brings a Pokemon in. */
-    return b->events[i].kind == C3_GB_EVENT_SWITCH && i + 1 < b->event_count &&
-           b->events[i + 1].kind == C3_GB_EVENT_SWITCH && b->events[i + 1].actor == b->events[i].actor;
+    return b->events[i].kind == C3_GB_EVENT_SWITCH && (b->events[i].recall || (i + 1 < b->event_count &&
+           b->events[i + 1].kind == C3_GB_EVENT_SWITCH && b->events[i + 1].actor == b->events[i].actor));
 }
 static int is_send_out(const C3GeneralBattle *b, uint32_t i)
 {
@@ -139,7 +139,7 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
                 v->group = v->sequence; v->last_move = g->waza_effect; v->last_actor = e->actor; v->last_move_group = v->group;
             } else if (g->special && e->actor < 4) {
                 /* fightOutPokemonDarkPokemonEffect: a battle special on the Pokemon. */
-                e->kind = C3_PREVIEW_EVENT_STATUS; e->target = e->actor; e->effect = g->special;
+                e->kind = C3_PREVIEW_EVENT_STATUS; e->target = e->actor; e->effect = g->special; e->trainer = g->trainer;
                 /* A trainer's X item raises a stage under its own special. */
                 if (g->stat >= 0 && g->stat < 7) {
                     int next = v->stages[e->actor][g->stat] + g->stat_delta;

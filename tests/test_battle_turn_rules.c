@@ -8208,9 +8208,9 @@ static void check_berries(C3GeneralBattle *b)
     { static const int8_t w[7] = {0, 2, 0, 0, 3, 0, 1}; CHECK(!memcmp(lead(b)->stages, w, 7) && !lead(b)->held_item && count_text(b, "HERO's WHITE HERB\nrestored its status!", -1) == 1); }
     by_clear(); by_stage[1] = 2; by_turn(b, 5, 180, 150, by_set); CHECK(lead(b)->held_item == 180 && lead(b)->stages[1] == 2);
     /* HP: at half or less, at the turn's end only, capped. */
-    static const struct { uint16_t item, hp, to; } eats[] = {{139, 499, 509}, {139, 500, 0}, {142, 499, 529}, {142, 1, 31}, {143, 499, 623}, {147, 499, 623}, {145, 500, 0}};
-    for (unsigned i = 0; i < 7; ++i) {
-        by_clear(); by_hp = eats[i].hp; by_turn(b, 5, eats[i].item, 150, by_set); const int at = text_at(b, "BERRY\nrestored health!");
+    static const struct { uint16_t item, hp, to; } eats[] = {{139, 499, 509}, {44, 499, 519}, {44, 500, 0}, {139, 500, 0}, {142, 499, 529}, {142, 1, 31}, {143, 499, 623}, {147, 499, 623}, {145, 500, 0}};
+    for (unsigned i = 0; i < sizeof eats / sizeof *eats; ++i) {
+        by_clear(); by_hp = eats[i].hp; by_turn(b, 5, eats[i].item, 150, by_set); const int at = text_at(b, eats[i].item == 44 ? "HERO's BERRY JUICE\nrestored health!" : "BERRY\nrestored health!");
         CHECK(lead(b)->hp == (eats[i].to ? eats[i].to : eats[i].hp) && (at > 0) == (eats[i].to > 0) && lead(b)->held_item == (at > 0 ? 0 : eats[i].item));
         if (at > 0) CHECK(b->events[at - 1].kind == C3_GB_EVENT_HP && b->events[at - 1].hp[0] == eats[i].to && !lead(b)->confusion);
     }

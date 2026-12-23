@@ -69,7 +69,7 @@ branches on it. The 3D and bottom-screen scenes run the battle without input.
   act. The five berries of a taste confuse whoever's nature lowers its stat.
 - **Choice Band:** Attack x1.5; it holds its holder to the move it chose first
   (refusal 5) until the band or the move is gone or the holder leaves.
-- **Not ported:** Enigma Berry, Recycle, Hyper Mode's own use of an item.
+- **Not ported:** Enigma Berry, Recycle.
 
 ## Trainer AI (`fn_802342CC`, `fn_8023A308`, `fn_8023A740`)
 
@@ -141,13 +141,18 @@ Hyper Mode applies to the hero's Shadow Pokémon in fight kinds that allow it.
 The chances come from the nature row for the dark level
 (`pokemonGetDarkPokemonLevel`).
 
-- **Entry:** Shadow Rush can trigger it (`fn_8022EDEC`).
+- **Entry:** Shadow Rush can trigger it (`fn_8022EDEC`), and that is the
+  action: Shadow Rush itself is not used that turn.
 - **Snapping out:** each action has a 1/256 chance to end it.
-- **Misbehaviour:** another move, refusals, a self-hit, no action, item misuse
-  or wanting to return (`fn_8022A504`).
+- **Misbehaviour** (`fn_8022A504`), for a move the player chose that has PP and
+  is not Shadow Rush: another move of its own at a target of its own (its
+  partner too), an attack on either trainer, a self-hit, no action, its held
+  item (an HP item at any HP but full; not Leftovers), or back to its ball,
+  whereupon the player picks who comes out. That one takes no turn.
 - **Shadow Rush:** a critical hit 90% of the time in Hyper Mode.
 - **End of turn:** a reminder line.
-- **Call:** CALL on the action menu (`fn_80212D6C`).
+- **Call:** CALL on the action menu (`fn_80212D6C`). It snaps one out of Hyper
+  Mode by chance, and wakes a sleeper.
 
 The heart gauge drops once per battle when the Pokémon is sent out (filter 0)
 and again on a successful Call (filter 2). The gauge is written back to
@@ -158,9 +163,6 @@ and again on a successful Call (filter 2). The gauge is written back to
 - The nature rate (kake/waru) for the gauge drops; the table isn't located,
   so drops use 1/1.
 - Writing Hyper Mode back to the record.
-- Returning to the trainer as a real switch.
-- The battle text, which is the engine's own English. The original IDs are
-  in the source comments.
 
 ## Checks
 

@@ -1,5 +1,6 @@
 #define C3_FIXTURE_MOVES 360
 #include "colosseum3ds/battle_general.h"
+#include "colosseum3ds/battle_general_view.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,8 @@ static char error[256];
 enum { SHADOW_RUSH = 0x164, NATURES = 25 };
 /* Natures: 0 enters at every level and obeys; 1 uses another move; 2 ignores
  * the order; 3 hits itself; 4 never enters; 5 Call always fails. Call works
- * for 0..4. */
+ * for 0..4. 6 to 9: it attacks its own trainer, does nothing, uses its item,
+ * goes back to its ball. 10: half another move, half its own trainer. */
 static uint8_t *make_hyper_pack(size_t *size)
 {
     size_t n; uint8_t *base = make_pack(2, 5, &n);
@@ -27,6 +29,11 @@ static uint8_t *make_hyper_pack(size_t *size)
     memcpy(b, base, n); free(base);
     uint8_t *m = b + 128 + SHADOW_RUSH * 56;   /* Shadow Rush: typeless 9, 90 power */
     m[1] = 5; m[2] = 9; m[3] = 0; m[4] = 100; p16(m + 22, 90);
+    m = b + 128 + 4 * 56; m[1] = 15; m[4] = 100; p16(m + 26, 165);   /* move 4: Torment */
+    /* 5 Electric, one target; 6 a random foe; 7 Curse; 8 its user (Focus
+     * Energy); 9 Spite. */
+    static const uint8_t aims[5][4] = {{13, 0, 40, 0}, {0, 3, 40, 0}, {17, 0, 0, 109}, {0, 2, 0, 47}, {7, 0, 0, 100}};
+    for (unsigned k = 0; k < 5; ++k) { m = b + 128 + (5 + k) * 56; m[1] = 20; m[2] = aims[k][0]; m[3] = aims[k][1]; m[4] = 100; p16(m + 22, aims[k][2]); p16(m + 26, aims[k][3]); }
     uint8_t *s = b + n;
     p32(s, 0); s += 4; p32(s, 0); s += 4; p32(s, 0); s += 4;   /* no side-0, AI rows or codes */
     p32(s, NATURES); s += 4;
@@ -36,6 +43,8 @@ static uint8_t *make_hyper_pack(size_t *size)
         if (k == 1) row[0x0B] = 100;
         if (k == 2) row[0x0C] = 100;
         if (k == 3) row[0x0E] = 100;
+        if (k >= 6 && k <= 9) row[(const uint8_t[]){0x0D, 0x0F, 0x10, 0x11}[k - 6]] = 100;
+        if (k == 10) row[0x0B] = row[0x0D] = 50;
     }
     s += NATURES * 40;
     p32(s, 6); s += 4;
@@ -67,6 +76,241 @@ static void turn(C3GeneralBattle *b, unsigned kind, unsigned slot)
 {
     C3GeneralCommand c[2] = {{(uint8_t)kind, (uint8_t)slot, kind == 3 ? 0 : 2}, {0}};
     CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+
+/* Event i's line, special and attack sequence. */
+static int says(const C3GeneralBattle *b, uint32_t i, const char *text, unsigned special, unsigned waza)
+{ return i < b->event_count && !strcmp(b->events[i].text, text) && b->events[i].special == special && b->events[i].waza_effect == waza; }
+/* A battle of `count` heroes, the first in Hyper Mode, faster than anyone,
+ * against foes that neither fall nor hurt. */
+static C3GeneralBattle hb;
+/* TACKLE of its own in a further slot, shown. */
+static void knows(C3GeneralMon *m, unsigned slot, unsigned pp)
+{ m->moves[slot] = m->own_moves[slot] = 1; m->pp[slot] = m->own_pp[slot] = (uint8_t)pp; m->pp_max[slot] = m->own_pp_max[slot] = 5; m->hidden &= (uint8_t)~(1u << slot); }
+static void acts_begin(unsigned nature, unsigned count, uint32_t seed)
+{
+    hero(nature, OPEN);
+    for (unsigned i = 1; i < count; ++i) { memcpy(party[i], party[0], 0x138); p16(party[i] + 0xd8, 0); }
+    CHECK(c3_general_battle_begin(&hb, &pack, 0, party, seed, error));
+    snprintf(hb.side_name[0], sizeof hb.side_name[0], "WES");
+    for (unsigned i = 0; i < hb.party_count[1]; ++i) { hb.party[1][i].hp = hb.party[1][i].max_hp = 999; hb.party[1][i].stats[1] = 1; }
+    hb.party[0][0].hyper = 1; hb.party[0][0].stats[5] = 999;
+}
+/* The turn with the hero's own chosen move; the 1 in 256 that calms it down
+ * is not what is asked. */
+#define ACTS(nature, count, seed, setup, slot) do { acts_begin(nature, count, seed); { C3GeneralMon *x = &hb.party[0][0]; (void)x; setup; } turn(&hb, 0, slot); \
+    CHECK(!has(&hb, "came to its senses.")); } while (0)
+static void check_acts(void)
+{
+    static const char gone[] = "";
+    C3GeneralMon *x = &hb.party[0][0];
+    /* Another move (nature 1): 0x770C stands in for the attack string, one PP
+     * from the slot it picks, among all it could choose. */
+    unsigned picked[4] = {0}, before;
+    for (uint32_t seed = 0; seed < 40; ++seed) {
+        ACTS(1, 1, seed, knows(x, 2, 5); knows(x, 3, 0), 1);
+        CHECK(says(&hb, 0, gone, 0x88, 0) && hb.events[1].special == 0x57 && moves_by(&hb, 0) == 1);
+        CHECK(hb.events[2].kind == C3_GB_EVENT_MOVE && !hb.events[2].text[0] && (hb.events[2].target == 2 || hb.events[2].target == 3) && !has(&hb, "HERO used"));
+        unsigned s = x->pp[1] == 24 ? 1 : x->pp[2] == 4 ? 2 : 0; ++picked[s];
+        CHECK(!strcmp(hb.events[1].text, s == 2 ? "HERO selfishly used\nTACKLE without orders!" : hb.events[1].text) && x->last_move == x->moves[s] && hb.events[2].move == x->moves[s]);
+        CHECK(hb.events[2].play_by == 1 && hb.events[2].play_move == x->moves[s] && x->pp[1] + x->pp[2] == (s ? 29 : 30));
+    }
+    CHECK(picked[0] && picked[1] && picked[2] && picked[0] + picked[1] + picked[2] == 40);   /* the last slot has no PP */
+    /* Disable, Torment (the move before this one) and an empty slot narrow
+     * it; with nothing left it is confused. */
+    for (uint32_t seed = 0; seed < 12; ++seed) {
+        ACTS(1, 1, seed, x->pp[0] = 0; knows(x, 2, 5); x->tormented = 1; x->last_move = 1, 1);
+        CHECK(x->pp[1] == 24 && x->pp[2] == 5);
+        ACTS(1, 1, seed, x->pp[0] = 0; knows(x, 2, 5); x->disabled_move = 1; x->disable_turns = 3, 1);
+        CHECK(x->pp[1] == 24 && x->pp[2] == 5);
+    }
+    /* A faster foe's Torment: what it was told to use is not stopped, but
+     * it may not choose the same itself. */
+    ACTS(1, 1, 1, x->pp[0] = 0; x->last_move = 3; for (unsigned i = 0; i < 2; ++i) { C3GeneralMon *y = &hb.party[1][i]; memset(y->moves, 0, sizeof y->moves); y->moves[0] = 4; y->pp[0] = y->pp_max[0] = 15; y->stats[5] = 2000 + i; }, 1);
+    CHECK(x->tormented && !moves_by(&hb, 0) && x->pp[1] == 25 && has(&hb, "It's too confused to do anything!") && !has(&hb, "selfishly"));
+    /* It picks its target anew, a partner too. */
+    {   unsigned at[4] = {0};
+        for (uint32_t seed = 0; seed < 60; ++seed) {
+            acts_begin(1, 3, seed); x->pp[0] = 0;
+            C3GeneralCommand c[2] = {{0, 1, 2}, {0, 0, 2}};
+            CHECK(c3_general_battle_turn(&hb, &pack, c, error));
+            if (has(&hb, "came to its senses.")) continue;
+            for (uint32_t i = 0; i < hb.event_count; ++i) if (hb.events[i].kind == C3_GB_EVENT_MOVE && hb.events[i].actor == 0) { ++at[hb.events[i].target & 3u]; break; }
+        }
+        CHECK(!at[0] && at[1] > 8 && at[2] > 8 && at[3] > 8);
+    }
+    /* What it does carry out: Shadow Rush, Struggle, an Encore's move, and a
+     * move without PP, which comes to nothing. */
+    ACTS(2, 1, 3, (void)0, 0); CHECK(moves_by(&hb, 0) == 1 && has(&hb, "HERO used"));
+    ACTS(2, 1, 3, memset(x->pp, 0, 4), 4); CHECK(moves_by(&hb, 0) == 1 && !has(&hb, "ignored orders"));
+    ACTS(2, 1, 3, x->encore_move = 3; x->encore_slot = 1; x->encore_turns = 3, 1); CHECK(moves_by(&hb, 0) == 1 && x->pp[1] == 24);
+    /* The trainers (natures 2 and 6): POUND's sequence, then special 0x74 on
+     * whoever was attacked. */
+    ACTS(2, 1, 4, (void)0, 1);
+    CHECK(says(&hb, 0, gone, 0x88, 0) && says(&hb, 1, "HERO ignored orders and\nattacked the opposing trainer!", 0, 1) && says(&hb, 2, gone, 0x74, 0) &&
+          hb.events[2].trainer == 2 && !hb.events[0].trainer && !moves_by(&hb, 0) && x->pp[1] == 25);
+    ACTS(6, 1, 4, (void)0, 1);
+    CHECK(says(&hb, 1, "Unbelievable!\nHERO ignored orders and", 0, 1) && says(&hb, 2, "attacked WES!", 0, 0) && says(&hb, 3, gone, 0x74, 0) && hb.events[3].trainer == 1 && !moves_by(&hb, 0));
+    /* On the stage: the attack on the Pokemon, the special on the trainer. */
+    {   C3GeneralView v; C3BattlePreviewEvent ev[8]; uint32_t first; memset(&v, 0, sizeof v); v.introduced = 1;
+        CHECK(c3_general_view_batch(&v, &hb, ev, 8, &first) >= 4 && ev[0].kind == C3_PREVIEW_EVENT_STATUS && ev[0].effect == 0x88 && !ev[0].trainer);
+        CHECK(ev[1].kind == C3_PREVIEW_EVENT_MOVE && ev[1].move == 1 && ev[1].actor == 0 && ev[3].kind == C3_PREVIEW_EVENT_STATUS && ev[3].effect == 0x74 && ev[3].trainer == 1);
+    }
+    /* Nothing at all (nature 7). */
+    ACTS(7, 1, 5, (void)0, 1); CHECK(says(&hb, 1, "HERO is in HYPER MODE!\nIt's too confused to do anything!", 0, 133) && !moves_by(&hb, 0));
+    /* Its item (nature 8): none, one that does nothing of itself, one with
+     * nothing to do; an HP item at any HP but full, a pinch berry only when
+     * pinched, a cure, a Leppa Berry. */
+    ACTS(8, 1, 6, x->held_item = 0, 1); CHECK(says(&hb, 1, "HERO tried to use its item\nwithout permission!", 0, 133) && says(&hb, 2, "But it's not holding anything!", 0, 0));
+    ACTS(8, 1, 6, x->held_item = 142; x->knocked_off = 1, 1); CHECK(says(&hb, 2, "But it's not holding anything!", 0, 0));
+    static const uint16_t idle[] = {186, 200, 142, 139, 143, 44, 168, 133, 138, 180};
+    for (unsigned i = 0; i < sizeof idle / sizeof *idle; ++i) {
+        ACTS(8, 1, 6, x->held_item = idle[i], 1);
+        CHECK(says(&hb, 1, "HERO tried to use its item\nwithout permission!", 0, 133) && says(&hb, 2, "But it didn't know how!", 0, 0) && x->held_item == idle[i] && !moves_by(&hb, 0));
+    }
+    ACTS(8, 1, 6, x->held_item = 142; x->hp = x->max_hp - 40; before = x->hp, 1);
+    CHECK(says(&hb, 0, gone, 0x88, 0) && hb.events[1].kind == C3_GB_EVENT_HP && hb.events[1].hp[0] == before + 30 && says(&hb, 2, "HERO's SITRUS BERRY\nrestored health!", 0, 0) && !x->held_item && !has(&hb, "permission"));
+    ACTS(8, 1, 6, x->held_item = 44; x->hp = x->max_hp - 1, 1); CHECK(hb.events[1].kind == C3_GB_EVENT_HP && hb.events[1].hp[0] == x->max_hp && says(&hb, 2, "HERO's BERRY JUICE\nrestored health!", 0, 0) && !x->held_item);
+    ACTS(8, 1, 6, x->held_item = 44; x->hp = x->max_hp - 30; before = x->hp, 1); CHECK(hb.events[1].hp[0] == before + 20 && !x->held_item);
+    /* Leftovers is not among what it may use; the turn's end still brings it. */
+    ACTS(8, 1, 6, x->held_item = 200; x->hp = x->max_hp - 40, 1); CHECK(says(&hb, 2, "But it didn't know how!", 0, 0) && has(&hb, "LEFTOVERS") && x->held_item == 200);
+    ACTS(8, 1, 6, x->held_item = 169; x->hp = x->max_hp / 4u, 1); CHECK(x->stages[1] == 1 && !x->held_item && !has(&hb, "permission"));
+    ACTS(8, 1, 6, x->held_item = 169; x->hp = x->max_hp / 2u, 1); CHECK(!x->stages[1] && has(&hb, "didn't know how"));
+    ACTS(8, 1, 6, x->held_item = 134; x->status = C3_GB_POISON, 1); CHECK(has(&hb, "didn't know how") && x->status == C3_GB_POISON);
+    ACTS(8, 1, 6, x->held_item = 135; x->status = C3_GB_POISON, 1); CHECK(!has(&hb, "didn't know how") && !x->status && !x->held_item);
+    ACTS(8, 1, 6, x->held_item = 138; knows(x, 2, 0), 1); CHECK(x->pp[2] == 5 && !x->held_item && !has(&hb, "permission"));
+    /* Back to its ball (nature 9): the last one can't; else the first in
+     * reserve, or whoever the player picks, whatever holds it, with nothing
+     * handed on. */
+    ACTS(9, 1, 7, (void)0, 1); CHECK(says(&hb, 1, "HERO tried to return to its\nBALL without permission!", 0x3A, 0) && says(&hb, 2, "But it doesn't know how!", 0, 0) && hb.active[0][0] == 0);
+    for (int asks = 0; asks < 2; ++asks) {
+        acts_begin(9, 3, 8); hb.choose_replace = (uint8_t)asks; x->stages[0] = 3; x->trapped_by = 3; x->rooted = 1; x->confusion = 0; x->focus_energy = 1;
+        C3GeneralCommand c[2] = {{0, 1, 2}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(&hb, &pack, c, error) && !has(&hb, "came to its senses."));
+        CHECK(says(&hb, 0, gone, 0x88, 0) && says(&hb, 1, "HERO ignored orders and\nreturned to its BALL!", 0, 0) && hb.events[1].kind == C3_GB_EVENT_SWITCH && hb.events[1].recall);
+        {   C3GeneralView v; C3BattlePreviewEvent ev[8]; uint32_t first; memset(&v, 0, sizeof v); v.introduced = 1;   /* back into its ball */
+            CHECK(c3_general_view_batch(&v, &hb, ev, 8, &first) == 2 && ev[1].kind == C3_PREVIEW_EVENT_MESSAGE && (ev[1].effect & 0x100)); }
+        unsigned foe = 0;
+        if (asks) {
+            CHECK(hb.event_count == 2 && hb.replace_pending == 1 && !moves_by(&hb, 2));
+            CHECK(!c3_general_battle_can_replace(&hb, 0, 0, 255) && c3_general_battle_can_replace(&hb, 0, 2, 255));
+            { unsigned pos; uint16_t species; CHECK(!c3_general_view_send_out(&hb, 1, &pos, &species)); }
+            const uint8_t pick[2] = {2, 255}; CHECK(c3_general_battle_replace(&hb, &pack, pick, error));
+            CHECK(!strcmp(hb.events[0].text, "Go, HERO!") && hb.active[0][0] == 2);
+            { unsigned pos = 9; uint16_t species; CHECK(c3_general_view_send_out(&hb, 0, &pos, &species) && pos == 0); }
+        } else CHECK(!strcmp(hb.events[2].text, "Go, HERO!") && hb.active[0][0] == 2);
+        foe = moves_by(&hb, 2);
+        CHECK(foe == 1 && !moves_by(&hb, 0) && !hb.passing && !hb.replace_pending && !x->stages[0] && !x->trapped_by && !x->rooted);
+        const C3GeneralMon *m = &hb.party[0][hb.active[0][0]];
+        CHECK(!m->stages[0] && !m->trapped_by && !m->rooted && !m->focus_energy && !m->hyper && x->hyper);
+        CHECK(c3_general_battle_turn(&hb, &pack, c, error) && moves_by(&hb, 0) == 1);
+    }
+    /* A Choice Band holds it to the move it made, not the one it was given. */
+    for (uint32_t seed = 0; seed < 12; ++seed) {
+        ACTS(1, 1, seed, x->held_item = 186; x->pp[0] = 0; knows(x, 2, 5), 1);
+        CHECK(x->choice_move == x->last_move && x->choice_move == (x->pp[2] == 4 ? 1 : 3));
+    }
+    ACTS(2, 1, 9, x->held_item = 186, 1); CHECK(!x->choice_move);
+    ACTS(2, 1, 9, x->held_item = 186; knows(x, 2, 5); x->encore_move = 1; x->encore_slot = 2; x->encore_turns = 3, 2); CHECK(x->choice_move == 1);
+    /* It comes to its senses by itself before a locked move too, but its
+     * order is not asked then. */
+    {   unsigned calm = 0;
+        for (uint32_t seed = 0; seed < 1200; ++seed) {
+            acts_begin(2, 1, seed); x->bide = 0; x->charge = 2; x->charge_target = 2; x->status = C3_GB_POISON; turn(&hb, 0, 1);
+            CHECK(moves_by(&hb, 0) == 1 && !has(&hb, "ignored orders") && x->status == C3_GB_POISON);
+            if (x->hyper) continue;
+            ++calm; CHECK(says(&hb, 0, "HERO came to its senses.", 0xA3, 0) && says(&hb, 1, gone, 0x9F, 0));
+        }
+        CHECK(calm >= 1 && calm <= 16);
+    }
+}
+/* Whom its own choice of move is aimed at: how often each position over 60
+ * seeds, three others out. */
+static unsigned aimed_at[4];
+static void aims_of(uint16_t id, uint8_t rod)
+{
+    memset(aimed_at, 0, sizeof aimed_at);
+    for (uint32_t seed = 0; seed < 60; ++seed) {
+        acts_begin(1, 3, seed); C3GeneralMon *x = &hb.party[0][0];
+        x->pp[0] = 0; x->moves[1] = x->own_moves[1] = id; if (rod) hb.party[1][1].ability = 0x1F;
+        C3GeneralCommand c[2] = {{0, 1, 2}, {0, 0, 2}};
+        CHECK(c3_general_battle_turn(&hb, &pack, c, error));
+        if (has(&hb, "came to its senses.")) continue;
+        CHECK(hb.events[2].kind == C3_GB_EVENT_MOVE && hb.events[2].actor == 0 && hb.events[2].move == id && x->last_move == id); ++aimed_at[hb.events[2].target & 3u];
+        /* Whoever it hits is whoever it named. */
+        for (uint32_t i = 3; i < hb.event_count && hb.events[i].kind != C3_GB_EVENT_MOVE; ++i) if (hb.events[i].kind == C3_GB_EVENT_HP && (id == 5 || id == 6)) { CHECK(id == 6 || hb.events[i].actor == hb.events[2].target); break; }
+    }
+}
+static void check_rates(void)
+{
+    C3GeneralMon *x = &hb.party[0][0]; unsigned own = 0, trainer = 0;
+    aims_of(3, 0); CHECK(!aimed_at[0] && aimed_at[1] > 8 && aimed_at[2] > 8 && aimed_at[3] > 8);
+    aims_of(5, 0); CHECK(!aimed_at[0] && aimed_at[1] > 8 && aimed_at[2] > 8 && aimed_at[3] > 8);
+    aims_of(5, 1); CHECK(aimed_at[3] >= 58);                     /* Lightning Rod */
+    aims_of(6, 0); CHECK(!aimed_at[0] && !aimed_at[1] && aimed_at[2] > 12 && aimed_at[3] > 12);
+    aims_of(2, 0); CHECK(aimed_at[2] >= 58);                     /* both foes: the first, no draw */
+    aims_of(7, 0); CHECK(aimed_at[0] >= 58);                     /* Curse, by no Ghost */
+    aims_of(8, 0); CHECK(aimed_at[0] >= 58 && x->focus_energy);
+    /* A chance of 0 never comes, one of 100 always does, and no outcome has
+     * the draw that belongs to the next. */
+    for (uint32_t seed = 0; seed < 600; ++seed) {
+        acts_begin(0, 2, seed); turn(&hb, 0, 1); CHECK(moves_by(&hb, 0) == 1 && has(&hb, "HERO used"));
+        acts_begin(4, 1, seed); x->hyper = 0; turn(&hb, 0, 0); CHECK(!x->hyper && moves_by(&hb, 0) == 1);
+        acts_begin(0, 1, seed); x->hyper = 0; turn(&hb, 0, 0); CHECK(x->hyper && !moves_by(&hb, 0));
+        acts_begin(0, 1, seed); turn(&hb, 3, 0); CHECK(!x->hyper);
+        acts_begin(5, 1, seed); x->status = C3_GB_SLEEP; x->status_turns = 4; turn(&hb, 3, 0); CHECK(x->hyper && x->status == C3_GB_SLEEP);
+        acts_begin(10, 1, seed); turn(&hb, 0, 1); if (has(&hb, "came to its senses.")) continue;
+        CHECK(has(&hb, "selfishly") != has(&hb, "attacked WES!") && !has(&hb, "opposing trainer")); own += has(&hb, "selfishly"); trainer += has(&hb, "attacked WES!");
+    }
+    CHECK(own > 240 && trainer > 240);
+    /* Not in Hyper Mode, or where a fight has none: it does as told. */
+    ACTS(2, 1, 3, x->hyper = 0, 1); CHECK(moves_by(&hb, 0) == 1 && !x->hyper);
+    ACTS(2, 1, 3, hb.info.hyper_mode = 0, 1); CHECK(moves_by(&hb, 0) == 1 && x->hyper);
+    /* A faster foe's Spite takes the last PP: that comes first. */
+    ACTS(2, 1, 3, x->last_move = 3; x->pp[1] = 2; for (unsigned i = 0; i < 2; ++i) { C3GeneralMon *y = &hb.party[1][i]; memset(y->moves, 0, sizeof y->moves); y->moves[0] = 9; y->pp[0] = y->pp_max[0] = 20; y->stats[5] = 2000 + i; }, 1);
+    CHECK(!x->pp[1] && has(&hb, "But there was no PP left\nfor the move!") && !has(&hb, "ignored orders"));
+    /* The lines of the blow at itself, and of one that knows not what to do. */
+    ACTS(3, 1, 3, (void)0, 1); CHECK(says(&hb, 0, "", 0x88, 0) && says(&hb, 1, "HERO is in HYPER MODE!\nIt attacked itself!", 0x57, 0) && x->hp < x->max_hp);
+    ACTS(7, 1, 3, (void)0, 1); CHECK(says(&hb, 0, "", 0x88, 0));
+    /* The right-hand Pokemon goes back to its ball. */
+    acts_begin(9, 3, 8); x->hyper = 0; hb.party[0][1] = hb.party[0][0]; hb.party[0][1].hyper = 1; hb.party[0][0].stats[5] = 1; hb.choose_replace = 1;
+    {   C3GeneralCommand c[2] = {{0, 1, 2}, {0, 1, 2}}; const uint8_t pick[2] = {255, 2};
+        CHECK(c3_general_battle_turn(&hb, &pack, c, error) && hb.replace_pending == 2 && hb.active[0][1] == 1);
+        CHECK(c3_general_battle_replace(&hb, &pack, pick, error) && hb.active[0][1] == 2 && hb.active[0][0] == 0 && !hb.replace_pending);
+        CHECK(!strcmp(hb.events[0].text, "Go, HERO!") && hb.events[0].actor == 1 && !moves_by(&hb, 1) && moves_by(&hb, 0) == 1 && moves_by(&hb, 2) == 1);
+    }
+}
+/* CALL: the trainer's call, the name (special 0x57 on the trainer), then one
+ * line with what became of it. */
+static void check_calls(void)
+{
+    static const struct { uint8_t hyper, shadow, asleep, nature; const char *line; uint8_t special, wakes; } c[] = {
+        {1, 1, 0, 0, "HERO came to its senses\nfrom the trainer's call!", 0x9F, 0}, {1, 1, 1, 0, "HERO came to its senses\nfrom the trainer's call!", 0xA3, 1},
+        {1, 1, 0, 5, "It's no good!\nIt's ignoring orders!", 0x57, 0}, {1, 1, 1, 5, "It's no good!\nIt's ignoring orders!", 0x57, 0},
+        {0, 1, 1, 0, "HERO eagerly responded to\nthe call!", 0xA3, 1}, {0, 1, 0, 0, "HERO failed to hear!", 0x57, 0},
+        {0, 0, 1, 0, "HERO eagerly responded to\nthe call!", 0xA3, 1}, {0, 0, 0, 0, "It's no good!\nIt's not listening!", 0x57, 0}};
+    for (unsigned i = 0; i < sizeof c / sizeof *c; ++i) {
+        C3GeneralMon *x = &hb.party[0][0];
+        acts_begin(c[i].nature, 1, 20 + i); x->hyper = c[i].hyper; x->shadow = c[i].shadow;
+        if (c[i].asleep) { x->status = C3_GB_SLEEP; x->status_turns = 4; }
+        turn(&hb, 3, 0);
+        CHECK(says(&hb, 0, "WES called HERO!", 0, 0) && says(&hb, 1, "HERO!", 0x57, 0) && hb.events[1].trainer == 1 && says(&hb, 2, c[i].line, c[i].special, 0) && !hb.events[2].trainer);
+        CHECK(says(&hb, 3, "", 0x9F, 0) == (c[i].special == 0xA3 && c[i].hyper));
+        CHECK((x->status == C3_GB_SLEEP) == (c[i].asleep && !c[i].wakes) && x->hyper == (c[i].hyper && c[i].nature == 5) && !moves_by(&hb, 0));
+    }
+    /* A call that fails may still wake it, under half the chance, silently. */
+    {   unsigned woke = 0;
+        for (uint32_t seed = 0; seed < 200; ++seed) {
+            C3BattlePack k = pack; k.bytes = malloc(pack.size); CHECK(k.bytes); memcpy(k.bytes, pack.bytes, pack.size);
+            for (unsigned l = 0; l < 7; ++l) k.bytes[k.nature_at + 5 * 40 + 0x1F + l] = 60;
+            C3GeneralMon *x = &hb.party[0][0]; acts_begin(5, 1, seed); x->status = C3_GB_SLEEP; x->status_turns = 4;
+            C3GeneralCommand cc[2] = {{3, 0, 0}, {0}}; CHECK(c3_general_battle_turn(&hb, &k, cc, error)); free(k.bytes);
+            if (!x->hyper) continue;
+            CHECK(has(&hb, "ignoring orders") && says(&hb, 2, "It's no good!\nIt's ignoring orders!", x->status ? 0x57 : 0xA3, 0));
+            woke += !x->status;
+        }
+        CHECK(woke > 8 && woke < 45);   /* 200 x 40% x 30% */
+    }
 }
 
 int main(void)
@@ -108,11 +352,14 @@ int main(void)
     for (unsigned i = 0; i < b.party_count[1]; ++i) b.party[1][i].hp = b.party[1][i].max_hp = 999;
     CHECK(b.party[0][0].dp == 2100 && b.party[0][0].moves[1] == 3);
     turn(&b, 0, 1);
-    CHECK(!b.party[0][0].hyper && !has(&b, "Hyper Mode"));
+    CHECK(!b.party[0][0].hyper && !has(&b, "HYPER MODE"));
+    const unsigned foe_hp = b.party[1][b.active[1][0]].hp;
     turn(&b, 0, 0);
-    CHECK(b.party[0][0].hyper && has(&b, "went into Hyper Mode!"));
+    /* Its emotions rise and its action is over: no move, no PP, no last move. */
+    CHECK(b.party[0][0].hyper && says(&b, 0, "HERO's emotions rose to\na fever pitch!", 0x88, 0) && says(&b, 1, "It entered HYPER MODE!", 0, 0));
+    CHECK(!moves_by(&b, 0) && b.party[0][0].pp[0] == 5 && b.party[0][0].last_move == 0xFFFF && b.party[1][b.active[1][0]].hp == foe_hp);
     { int flagged = 0; for (uint32_t i = 0; i < b.event_count; ++i) flagged |= b.events[i].hyper; CHECK(flagged); }
-    CHECK(has(&b, "is in Hyper Mode!"));      /* end-of-turn reminder */
+    CHECK(says(&b, b.event_count - 1, "HERO is in HYPER MODE!", 0x57, 0));      /* end-of-turn reminder */
     /* Nature 4 never enters; a foe's Shadow Pokemon never does. */
     hero(4, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 2, error));
     for (unsigned t = 0; t < 3 && b.outcome == C3_GB_RUNNING; ++t) turn(&b, 0, 0);
@@ -128,12 +375,7 @@ int main(void)
         free(k.bytes);
     }
     /* Misbehaviour in Hyper Mode with a move other than Shadow Rush. */
-    hero(1, OPEN); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 4, error));
-    b.party[0][0].hyper = 1; turn(&b, 0, 1);
-    CHECK(has(&b, "acted on its own") && moves_by(&b, 0) == 1);
-    hero(2, OPEN); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 5, error));
-    b.party[0][0].hyper = 1; turn(&b, 0, 1);
-    CHECK(has(&b, "ignoring your orders") && moves_by(&b, 0) == 0);
+    check_acts(); check_rates();
     hero(3, OPEN); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 6, error));
     b.party[0][0].hyper = 1; { unsigned before = b.party[0][0].hp; turn(&b, 0, 1);
         CHECK(has(&b, "is in HYPER MODE!\nIt attacked itself!") && has(&b, "It hurt itself in its confusion!") && moves_by(&b, 0) == 0 && b.party[0][0].hp < before); }
@@ -153,7 +395,7 @@ int main(void)
         for (uint32_t seed = 0; seed < 1500; ++seed) {
             hero(0, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
             b.party[0][0].hyper = 1; b.party[0][0].stats[5] = 999; turn(&b, 0, 0);
-            cleared += !b.party[0][0].hyper && has(&b, "came to its senses");
+            cleared += !b.party[0][0].hyper && has(&b, "HERO came to its senses.");
         }
         printf("battle-hyper: %u of 1500 actions snapped out by themselves\n", cleared);
         CHECK(cleared >= 1 && cleared <= 20);
@@ -164,15 +406,16 @@ int main(void)
     { C3GeneralCommand cc = {3, 0, 0}; CHECK(c3_general_battle_command_valid(&b, &pack, 0, cc)); }
     { C3GeneralCommand cc = {3, 0, 2}; CHECK(c3_general_battle_command_valid(&b, &pack, 0, cc)); } /* target ignored: the caller's own */
     turn(&b, 3, 0);
-    CHECK(!b.party[0][0].hyper && has(&b, "came to its senses!") && b.party[0][0].dp == 2900 - 300 && moves_by(&b, 0) == 0);
+    CHECK(!b.party[0][0].hyper && has(&b, "HERO came to its senses\nfrom the trainer's call!") && b.party[0][0].dp == 2900 - 300 && moves_by(&b, 0) == 0);
     hero(5, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 8, error));
     b.party[0][0].hyper = 1; turn(&b, 3, 0);
-    CHECK(b.party[0][0].hyper && has(&b, "didn't respond"));
+    CHECK(b.party[0][0].hyper && has(&b, "It's no good!\nIt's ignoring orders!"));
     /* Out of Hyper Mode Call wakes a sleeper. */
     hero(0, 3000); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 9, error));
     b.party[0][0].status = C3_GB_SLEEP; b.party[0][0].status_turns = 5; b.party[0][0].stats[5] = 999;
     turn(&b, 3, 0);
-    CHECK(b.party[0][0].status == C3_GB_NONE && has(&b, "woke up"));
+    CHECK(b.party[0][0].status == C3_GB_NONE && has(&b, "HERO eagerly responded to\nthe call!") && !has(&b, "woke up"));
+    check_calls();
     /* Experience: a full gauge (level 0) banks none; under 60% (level 3) banks it; the gauge is written back. */
     for (int half = 0; half < 2; ++half) {
         hero(4, half ? 1400 : 3000);

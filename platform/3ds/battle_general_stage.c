@@ -276,14 +276,15 @@ static int damage_begin(C3BattleGeneralStage *s,int target,uint32_t sequence,cha
 }
 
 /* The status condition's or stat change's own battle special (the
- * Shadow aura, 0x3A/0xD9, on the appearing Pokemon). */
+ * Shadow aura, 0x3A/0xD9, on the appearing Pokemon), or a trainer's. */
 static void status_special(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
 {
+    const unsigned owner=e->trainer?3u+e->trainer:e->target;
     s->presentation.duration_ms=s->message_ms;
-    if(s->wzx&&e->effect&&e->target<4&&s->presentation.visible[e->target]){
+    if(s->wzx&&e->effect&&(owner==4||owner==5||(owner<4&&s->presentation.visible[owner]))){
         const char *name=c3_wzx_index_special(&s->wzx->index,e->effect);
         s->wzx_id=0x1000u|e->effect;
-        if(name&&wzx_begin(s,name,3,e->target,e->actor)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
+        if(name&&wzx_begin(s,name,3,owner,owner<4?e->actor:owner)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
     }
 }
 

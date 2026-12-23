@@ -416,6 +416,14 @@ static void halves(const char *root, const C3Battle3dIndex *x)
     }
     e[0] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "HITMONTOP, come back!"); e[0].effect = 0x104; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "Next"); e[2] = e[1]; e[2].sequence = ++halves_sequence;
     halves_play(s, root, e, 3, trace, shown); CHECK(halves_count("wzx_begin") == 1 && !s->presentation.visible[2] && !halves_count("general_in_sight")); s->presentation.visible[2] = 1;
+    /* A trainer attacked by a Pokemon in Hyper Mode, or calling one: the
+     * special plays on the trainer, and the next line waits for its end. */
+    for (unsigned who = 1; who <= 2; ++who) for (unsigned call = 0; call < 2; ++call) {
+        e[0] = halves_event(C3_PREVIEW_EVENT_STATUS, 0, 0, 0, ""); e[0].effect = call ? 0x57 : 0x74; e[0].trainer = (uint8_t)who; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "Next");
+        halves_play(s, root, e, 2, trace, shown);
+        if (who == 1) ORDER("owner=4", "wzx_end", "shown 1"); else ORDER("owner=5", "wzx_end", "shown 1");
+        CHECK(halves_count("wzx_begin") == 1 && !halves_count("owner=0") && s->presentation.visible[0]);
+    }
     /* Each move's half ends on its own, well inside the time it is given. */
     long longest = 0; unsigned which = 0, played = 0, both = 0, user_of = 0; long users = 0;
     for (uint16_t m = 1; m <= 354; ++m) {
