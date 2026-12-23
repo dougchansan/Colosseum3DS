@@ -480,7 +480,7 @@ enum {
     E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
     /* The battle terrain's moves (#120). */
     E_NATURE_POWER=173,E_SECRET_POWER=197,E_BATON_PASS=127,
-    E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,
+    E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -591,7 +591,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
     case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
     case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:
-    case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:return 1;
+    case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:return 1;
     default:return 0;
     }
 }
@@ -653,21 +653,20 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B};
-/* The names the ability messages print. */
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19};
+/* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
-    switch(ability){
-    case AB_LIMBER:return "Limber";case AB_STATIC:return "Static";case AB_INSOMNIA:return "Insomnia";
-    case AB_IMMUNITY:return "Immunity";case AB_OWN_TEMPO:return "Own Tempo";case AB_EFFECT_SPORE:return "Effect Spore";
-    case AB_SYNCHRONIZE:return "Synchronize";case AB_POISON_POINT:return "Poison Point";
-    case AB_WATER_VEIL:return "Water Veil";case AB_FLAME_BODY:return "Flame Body";case AB_KEEN_EYE:return "Keen Eye";
-    case AB_VITAL_SPIRIT:return "Vital Spirit";case AB_CLEAR_BODY:return "Clear Body";
-    case AB_HYPER_CUTTER:return "Hyper Cutter";case AB_WHITE_SMOKE:return "White Smoke";
-    case AB_SUCTION_CUPS:return "Suction Cups";case AB_OBLIVIOUS:return "Oblivious";
-    case AB_INNER_FOCUS:return "Inner Focus";case AB_SOUNDPROOF:return "Soundproof";case AB_STICKY_HOLD:return "Sticky Hold";
-    default:return "ability";
-    }
+    static const char *const names[]={"ability","Stench","Drizzle","Speed Boost","Battle Armor","Sturdy","Damp","Limber",
+        "Sand Veil","Static","Volt Absorb","Water Absorb","Oblivious","Cloud Nine","Compoundeyes","Insomnia","Color Change",
+        "Immunity","Flash Fire","Shield Dust","Own Tempo","Suction Cups","Intimidate","Shadow Tag","Rough Skin","Wonder Guard",
+        "Levitate","Effect Spore","Synchronize","Clear Body","Natural Cure","Lightningrod","Serene Grace","Swift Swim",
+        "Chlorophyll","Illuminate","Trace","Huge Power","Poison Point","Inner Focus","Magma Armor","Water Veil","Magnet Pull",
+        "Soundproof","Rain Dish","Sand Stream","Pressure","Thick Fat","Early Bird","Flame Body","Run Away","Keen Eye",
+        "Hyper Cutter","Pickup","Truant","Hustle","Cute Charm","Plus","Minus","Forecast","Sticky Hold","Shed Skin","Guts",
+        "Marvel Scale","Liquid Ooze","Overgrow","Blaze","Torrent","Swarm","Rock Head","Drought","Arena Trap","Vital Spirit",
+        "White Smoke","Pure Power","Shell Armor","Cacophony","Air Lock"};
+    return names[ability<sizeof names/sizeof *names?ability:0];
 }
 /* fightFloorCheckFightOutPokemonPtrAryPokemonTokuseiDataId(0, ability, 0,
  * 0): side 0 with no Pokemon given counts every Pokemon out, on either
@@ -887,7 +886,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->cursed=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->perish=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -899,6 +898,11 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         /* A foe's Mirror Move record goes whoever set it, and this position's. */
         if(s!=pos/2){o->mirror_move=0;o->mirror_from[pos%2]=0;}}
 }
+/* A copied ability (Role Play) goes when the Pokemon leaves the field; a
+ * fainted one's still counts for the rest of the move that felled it, so it
+ * is dropped in switch_out and when the Pokemon is next sent out. */
+static void own_ability_back(C3GeneralMon *m)
+{if(m->own_ability){m->ability=(uint8_t)(m->own_ability-1u);m->own_ability=0;}}
 /* The slot holding move id, or -1 (none, 0xFFFF and Struggle never are). */
 static int slot_of(const C3GeneralMon *m,uint16_t id)
 {
@@ -1059,6 +1063,26 @@ static unsigned assist_pool(const C3GeneralBattle *b,const C3BattlePack *p,unsig
         for(unsigned k=0;k<4;++k){const uint8_t *mv=m->moves[k]?move_row(p,m->moves[k]):NULL;
             if(mv&&mv[14]&&n<24)out[n++]=m->moves[k];}}
     return n;
+}
+/* fn_8022D394 (a move's end): a Pokemon whose ability now guards against
+ * what it already has is cured, 0x7624. Only Role Play brings that about. */
+static int ability_cures(C3GeneralBattle *b,unsigned pos)
+{
+    C3GeneralMon *m=at(b,pos);const char *what=NULL;
+    if(!m||!m->hp)return 1;
+    switch(m->ability){
+    case AB_IMMUNITY:if(m->status==C3_GB_POISON||m->status==C3_GB_TOXIC)what="poison";break;
+    case AB_LIMBER:if(m->status==C3_GB_PARALYSIS)what="paralysis";break;
+    case AB_INSOMNIA:case AB_VITAL_SPIRIT:if(m->status==C3_GB_SLEEP)what="sleep";break;
+    case AB_WATER_VEIL:if(m->status==C3_GB_BURN)what="burn";break;
+    case AB_MAGMA_ARMOR:if(m->status==C3_GB_FREEZE)what="ice";break;
+    case AB_OWN_TEMPO:if(m->confusion){m->confusion=0;what="confusion";}break;
+    case AB_OBLIVIOUS:if(m->love){m->love=0;what="love";}break;
+    default:break;
+    }
+    if(!what)return 1;
+    if(m->ability!=AB_OWN_TEMPO&&m->ability!=AB_OBLIVIOUS){m->status=0;m->status_turns=0;m->toxic_count=0;}
+    return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s\ncured its %s problem!",who(b,pos),ability_name(m->ability),what);
 }
 /* The checks the status moves' scripts make before the accuracy roll
  * (0x80375FF6 sleep, 0x803765E1 poison, 0x80376AB9 bad poison, 0x80376B1D
@@ -1375,6 +1399,7 @@ static void gauge_filter(const C3BattlePack *p,C3GeneralMon *m,unsigned filter)
 static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsigned index)
 {
     C3GeneralMon *m=&b->party[side][index];
+    own_ability_back(m);
     /* fn_8022D084 on every appearance: soubi 0x20 sets the trainer's OkaneBai to 2. */
     if(!side&&live_item(m)==ITEM_AMULET_COIN)b->okane_bai=2;
     if(m->gauge_dropped||!hyper_capable(b,p,side*2,m))return;
@@ -1509,6 +1534,7 @@ static void switch_out(C3GeneralBattle *b,unsigned pos)
     leave_field(b,pos);
     if(m)m->toxic_count=0;
     if(m&&m->ability==AB_NATURAL_CURE){m->status=0;m->status_turns=0;}
+    if(m)own_ability_back(m);
 }
 /* Baton Pass (script 0x803775BE) once the replacement is chosen: the user
  * returns without a line, Pursuit never catches it, and fn_8021F664 copies
@@ -1524,7 +1550,7 @@ static int baton_pass(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsi
     for(unsigned i=0;i<C3_GB_PARTY;++i)if(held_foes>>i&1u)b->party[1-s][i].trapped_by=(uint8_t)(pos+1u);
     C3GeneralMon *m=&b->party[s][index];
     memcpy(m->stages,old.stages,sizeof m->stages);m->focus_energy=old.focus_energy;m->confusion=old.confusion;
-    m->trapped_by=old.trapped_by;m->seeded_by=old.seeded_by;m->rooted=old.rooted;m->cursed=old.cursed;
+    m->trapped_by=old.trapped_by;m->seeded_by=old.seeded_by;m->rooted=old.rooted;m->cursed=old.cursed;m->perish=old.perish;
     m->mud_sport=old.mud_sport;m->water_sport=old.water_sport;
     b->active[s][pos%2]=(uint8_t)index;b->dragged|=(uint8_t)(1u<<pos);m->fresh=2;
     mark_faced(b);sent_out(b,p,s,index);announce_send(b,s,pos%2,m);dark_check_appear(b,pos);
@@ -1667,7 +1693,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* A stand-in slot reads its 5 PP again next time: the decrement lands
      * in the Pokemon's own slot (pokemonBiosSetPokemonWazaPp, mode 0, at
      * most that move's maximum). */
-    if(c.slot<4&&!charged){if(!x->pp[c.slot])id=STRUGGLE,mv=move_row(p,id);
+    if(c.slot<4&&!charged){
+        /* WS_HITCHECK's PP test: a chosen move emptied before its turn (Spite)
+         * is named and comes to nothing (0x80379021, 0x7662); it leaves no
+         * last move. Shadow Rush goes on without PP. */
+        if(!x->pp[c.slot]){char en[C3_GB_NAME];
+            if(id!=SHADOW_RUSH){c3_battle_pack_move_name(p,id,en);
+                return say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),en)&&
+                    say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no PP left\nfor the move!");}}
         else if(x->hidden>>c.slot&1u){unsigned left=x->pp[c.slot]-1u;x->own_pp[c.slot]=(uint8_t)(left<x->own_pp_max[c.slot]?left:x->own_pp_max[c.slot]);}
         else --x->pp[c.slot];}
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
@@ -1788,6 +1821,18 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_MUD_SPORT:case E_WATER_SPORT:{uint8_t *f=effect==E_MUD_SPORT?&x->mud_sport:&x->water_sport;
             if(*f)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             *f=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's power was weakened!",effect==E_MUD_SPORT?"Electricity":"Fire");}
+        /* Perish Song (fn_80218018): everyone out, the user and its partner
+         * too, but for those already counting and the Soundproof; it fails
+         * only when that leaves nobody. No roll; Protect does not stop it.
+         * 0x7660, then 0x7614 for each Soundproof Pokemon. */
+        case E_PERISH_SONG:{unsigned took=0;
+            for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
+                if(m&&m->hp&&!m->perish&&m->ability!=AB_SOUNDPROOF){m->perish=4;++took;}}
+            if(!took)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"All affected POK\xC3\xA9MON will faint in\nthree turns!"))return 0;
+            for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
+                if(m&&m->hp&&m->ability==AB_SOUNDPROOF&&!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"%s's %s\nblocks %s!",who(b,q),ability_name(m->ability),name))return 0;}
+            return 1;}
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
         case E_INGRAIN:
@@ -1897,6 +1942,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * (script 0x803797A0), before any roll. */
         if(effect==E_OHKO&&y->ability==AB_STURDY){unsigned en,ed;
             if(effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was protected by Sturdy!",who(b,d)))return 0;continue;}}
+        /* Role Play (WS_NARIKIRI) fails on a hidden target rather than miss. */
+        if(effect==E_ROLE_PLAY&&y->vanish){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
         if(y->vanish&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
@@ -1908,7 +1955,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * the chance to 80% in a sandstorm. */
         unsigned hw=weather_now(b,1);
         /* Mean Look's script (0x803771E9) checks only Protect, never accuracy. */
-        if(mv[4]&&effect!=E_ALWAYS_HIT&&effect!=E_MEAN_LOOK&&effect!=E_YAWN&&!(effect==E_THUNDER&&hw==W_RAIN)){
+        if(mv[4]&&effect!=E_ALWAYS_HIT&&effect!=E_MEAN_LOOK&&effect!=E_YAWN&&effect!=E_ROLE_PLAY&&!(effect==E_THUNDER&&hw==W_RAIN)){
             static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
             /* An identified target (Foresight, Odor Sleuth) has its evasion stage ignored (fn_802284B0). */
             int st=x->stages[5]-(y->identified?0:y->stages[6]);st=st<-6?-6:st>6?6:st;
@@ -2038,6 +2085,28 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(y->taunt){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 y->taunt=2;
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s fell for the TAUNT!",who(b,d)))return 0;
+                break;
+            /* Spite (fn_80218824): 2..5 PP off the slot of the move the
+             * target last chose (Assist, not what it called), no more than
+             * it has; under 2 PP, or no such move, fails without the draw. An
+             * emptied slot ends the move it was locked in. 0x75BD. */
+            case E_SPITE:{uint16_t lm=y->last_move;int k=lm==SHADOW_RUSH||lm==C3_SHADOW_HIDDEN_MOVE?-1:slot_of(y,lm);char mn[C3_GB_NAME];
+                if(k<0||y->pp[k]<2u){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(!roll(b,4,&r))return 0;
+                unsigned off=2u+r;if(off>y->pp[k])off=y->pp[k];
+                y->pp[k]=(uint8_t)(y->pp[k]-off);
+                if(!y->pp[k]){cancel_multi(y);y->charge=0;y->vanish=0;}
+                c3_battle_pack_move_name(p,lm,mn);
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Reduced %s's\n%s by %u!",who(b,d),mn,off))return 0;
+                break;}
+            /* Role Play: the target's present ability, Wonder Guard and none
+             * apart, until the user leaves the field; it does not make its
+             * entrance. 0x75E1. */
+            case E_ROLE_PLAY:
+                if(!y->ability||y->ability==AB_WONDER_GUARD){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(!x->own_ability)x->own_ability=(uint8_t)(x->ability+1u);
+                x->ability=y->ability;
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s copied\n%s's %s!",who(b,a),who(b,d),ability_name(x->ability))||!ability_cures(b,a))return 0;
                 break;
             /* Yawn: the checks ran before (status_move_checks); 0x75E7. */
             case E_YAWN:
@@ -2505,6 +2574,26 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_KNOCK_OFF&&ai[0x13]==1&&y){
             if(live_item(y))sc=ai_add(sc,ai_code(p,0x126));
             if(ai[0xC]==1&&y->ability==AB_STICKY_HOLD)sc=ai_add(sc,ai_code(p,0x127));}
+        /* Spite (ValueUrami, Hit100): with a last move to take PP from and
+         * a user whose species is the faster, 0x197 for a move of 5 PP or
+         * less, 0x198 up to 10. The original values the move last carried
+         * out, which for a called one is not the one chosen; the port keeps
+         * only the latter. One PP left still counts as a hit there. */
+        if(eff==E_SPITE&&y){uint16_t lm=y->last_move;int k=slot_of(y,lm);const uint8_t *lv=lm&&lm!=0xFFFFu?move_row(p,lm):NULL;
+            const uint8_t *xs=species_row(p,x->species),*ys=species_row(p,y->species);
+            if(ai[0x13]==1&&lv&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163&&xs&&ys&&be16(xs+0x8E)>be16(ys+0x8E))
+                sc=ai_add(sc,lv[1]<=5?ai_code(p,0x197):lv[1]<=10?ai_code(p,0x198):0);
+            if(ai[0x15]==1&&(lm==C3_SHADOW_HIDDEN_MOVE||k<0||!y->pp[k]||(ai[5]==1&&y->vanish)))can=0x3D;}
+        /* Perish Song (ValueToriaezutukae, Hit114): a foe it would take. */
+        if(eff==E_PERISH_SONG){unsigned new=0;can=0x3E;
+            for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *f=at(b,(1-pos/2)*2+i);
+                new+=f&&f->hp&&!(ai[5]==1&&f->perish)&&!(ai[0xC]==1&&f->ability==AB_SOUNDPROOF);}
+            if(ai[0x15]==1&&!new)can=0x3D;}
+        /* Role Play (ValueRandamuSentaku, Hit178): 0..0x1CB's 20, one draw
+         * at every scoring. */
+        if(eff==E_ROLE_PLAY){unsigned r;
+            if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
+            if(ai[0x15]==1&&y&&ai[0xC]==1&&y->ability==AB_WONDER_GUARD)can=0x3D;}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
             for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
@@ -3251,6 +3340,15 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
         if(m->hyper&&!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is in Hyper Mode!",m->name))return 0;
     }
+    /* Perish Song's counts (fn_802301A8): a pass of its own after everyone's
+     * other effects, in the same order, decided battle or not. 3 at the end
+     * of the turn it was used, then 2, 1 and, on 0, the faint: the bar,
+     * 0x75C7, the faint line. */
+    for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
+        if(!m||!m->hp||!m->perish)continue;
+        unsigned left=--m->perish;
+        if(!left&&!hurt_as(b,pos,m->hp,0,0))return 0;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;}
     /* The turn's end (fn_80213558 mode 0): the first-turn counts go down. */
     for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i)if(b->party[s][i].fresh)--b->party[s][i].fresh;
     return c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
@@ -3518,7 +3616,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[15]=m->mud_sport;buf[16]=m->water_sport;buf[17]=m->charged;
         buf[18]=m->bide;buf[19]=m->bide_count;buf[20]=m->bide_by;buf[21]=m->bond;buf[22]=m->rage;put16(buf+23,m->bide_damage);
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
-        buf[34]=m->cursed;buf[35]=m->knocked_off;n=36;MIX(n);
+        buf[34]=m->cursed;buf[35]=m->knocked_off;
+        buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;n=39;MIX(n);
     }
 #undef MIX
     return h;

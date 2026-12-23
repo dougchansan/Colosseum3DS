@@ -4037,6 +4037,267 @@ static void check_assist(C3GeneralBattle *b)
     }
 }
 
+/* #120, fifteenth batch: Spite (100), Role Play (178), Perish Song (114). */
+static void v_chose(C3GeneralBattle *b, uint16_t id, uint8_t pp) { mark(b)->moves[1] = id; mark(b)->pp[1] = pp; mark(b)->last_move = id; mark(b)->recharge = 1; }
+static void v_spent(C3GeneralBattle *b) { v_chose(b, 4, 20); }
+static void v_two(C3GeneralBattle *b) { v_chose(b, 4, 2); }
+static void v_one(C3GeneralBattle *b) { v_chose(b, 4, 1); }
+static void v_none(C3GeneralBattle *b) { v_chose(b, 4, 20); mark(b)->last_move = 0; }
+static void v_stopped(C3GeneralBattle *b) { v_chose(b, 4, 20); mark(b)->last_move = 0xFFFF; }
+static void v_struggle(C3GeneralBattle *b) { v_chose(b, 4, 20); mark(b)->last_move = 165; }
+static void v_rush(C3GeneralBattle *b) { v_chose(b, 0x164, 20); }
+static void v_unread(C3GeneralBattle *b) { v_chose(b, 0x165, 20); }
+static void v_lost(C3GeneralBattle *b) { v_chose(b, 4, 20); mark(b)->last_move = 5; }
+static void v_hidden(C3GeneralBattle *b) { v_spent(b); mark(b)->vanish = 1; }
+static void v_shield(C3GeneralBattle *b) { v_spent(b); k_shield(b); }
+static void v_normal(C3GeneralBattle *b) { v_spent(b); mark(b)->types[0] = mark(b)->types[1] = 0; }
+static void v_locked(C3GeneralBattle *b) { v_chose(b, 19, 2); mark(b)->charge = 2; mark(b)->charge_target = 0; mark(b)->rampage = 2; mark(b)->rampage_turns = 3; }
+static void check_spite(C3GeneralBattle *b)
+{
+    flagged_row(180, 100, 0, 7, 0); pack.bytes[128 + 180 * 56 + 7] = 1; pack.bytes[128 + 180 * 56 + 4] = 100;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(1, 0, 40, 0, 0, 0); typed_row(4, 0, 40, 0, 0, 0);
+    CHECK(c3_general_effect_modelled(100) && c3_general_effect_modelled(114) && c3_general_effect_modelled(178));
+    char *names = (char *)pack.bytes + pack.names_at + (pack.species + 4) * C3_GB_NAME, had[C3_GB_NAME];
+    memcpy(had, names, sizeof had); snprintf(names, C3_GB_NAME, "COMET PUNCH");
+    char mn[C3_GB_NAME], line[80]; c3_battle_pack_move_name(&pack, 4, mn);
+    own_turn(b, 6400, 150, 150, v_spent, idle);
+    const uint64_t rest = b->rng.draws;
+    unsigned seen = 0;
+    for (uint32_t k = 0; k < 60; ++k) {   /* 2..5, two draws: accuracy, the amount */
+        own_turn(b, spread(k) + 6401, 150, 150, v_spent, idle);
+        const uint64_t base = b->rng.draws;
+        own_turn(b, spread(k) + 6401, 180, 150, k % 2 ? v_normal : v_spent, idle);
+        unsigned off = 20u - mark(b)->pp[1];
+        CHECK(off >= 2 && off <= 5 && b->rng.draws == base + 2 && lead(b)->pp[0] == 29); seen |= 1u << off;
+        snprintf(line, sizeof line, "Reduced Foe FOE's\n%s by %u!", mn, off);
+        CHECK(count_text(b, line, 2) == 1 && mark(b)->mirror_move == 180);
+    }
+    CHECK(seen == 0x3Cu);
+    for (uint32_t k = 0; k < 12; ++k) {   /* no more than it has */
+        own_turn(b, spread(k) + 6402, 180, 150, v_two, idle);
+        snprintf(line, sizeof line, "%s by 2!", mn);
+        CHECK(mark(b)->pp[1] == 0 && count_text(b, line, 2) == 1);
+    }
+    memcpy(names, had, sizeof had);
+    static const Prep fails[] = {v_one, v_none, v_stopped, v_struggle, v_lost, v_rush, v_unread};
+    for (unsigned i = 0; i < sizeof fails / sizeof *fails; ++i) {
+        own_turn(b, 6400, 180, 150, fails[i], idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "Reduced", -1) == 0 && b->rng.draws == rest + 1);
+        CHECK(mark(b)->pp[1] == (i ? 20 : 1) && !mark(b)->mirror_move && lead(b)->pp[0] == 29);
+    }
+    own_turn(b, 6403, 180, 150, v_shield, idle);
+    CHECK(count_text(b, "protected itself!", 2) == 1 && mark(b)->pp[1] == 20);
+    own_turn(b, 6403, 180, 150, v_hidden, idle);
+    CHECK(count_text(b, "attack missed!", 2) == 1 && mark(b)->pp[1] == 20);
+    unsigned missed = 0;
+    pack.bytes[128 + 180 * 56 + 4] = 50;
+    for (uint32_t k = 0; k < 40; ++k) {
+        own_turn(b, spread(k) + 6404, 180, 150, v_spent, idle);
+        unsigned m = count_text(b, "attack missed!", 2); missed += m;
+        CHECK((mark(b)->pp[1] == 20) == (m == 1) && (mark(b)->mirror_move == 180) == !m);
+    }
+    CHECK(missed > 8 && missed < 32); pack.bytes[128 + 180 * 56 + 4] = 100;
+    /* An emptied slot ends the lock on it. */
+    const unsigned sp[4] = {90, 1, 2, 3};
+    const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    typed_row(19, 155, 40, 2, 0, 0);
+    setup(b, 6405, sp, 2); lead(b)->moves[0] = 180; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 150); v_locked(b);
+    CHECK(c3_general_battle_turn(b, &pack, c, error) && !mark(b)->charge && !mark(b)->rampage && !mark(b)->rampage_turns && mark(b)->pp[1] == 0);
+    setup(b, 6405, sp, 2); lead(b)->moves[0] = 180; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 150); v_locked(b); mark(b)->recharge = 0; mark(b)->rampage = mark(b)->rampage_turns = 0;
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+    /* It had yet to act: its stored move is named, has no PP and fails. */
+    CHECK(count_text(b, "But there was no PP left\nfor the move!", 2) == 1 && count_text(b, "Foe FOE used ", -1) == 1 && lead(b)->hp == lead(b)->max_hp);
+    CHECK(!mark(b)->charge && !mark(b)->vanish && mark(b)->pp[1] == 0 && mark(b)->last_move == 0xFFFF);
+    /* So does one just chosen; one PP kept back is spent as usual. */
+    for (unsigned left = 0; left < 2; ++left) {
+        setup(b, 6405, sp, 2); lead(b)->moves[0] = 180; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 1);
+        mark(b)->last_move = 1; mark(b)->pp[0] = left ? 6 : 2;
+        lead(b)->hp = lead(b)->max_hp = partner(b)->hp = partner(b)->max_hp = 999;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But there was no PP left", 2) == !left && (lead(b)->hp + partner(b)->hp < 1998) == left);
+        CHECK(count_text(b, "recoil", -1) == 0 && mark(b)->last_move == (left ? 1 : 0xFFFF));
+        CHECK(left || mark(b)->pp[0] == 0);
+    }
+    /* A rampage (its turns cost no PP) ends with its slot's last PP and
+     * goes on while there is any. */
+    typed_row(37, 27, 40, 0, 3, 0);
+    for (unsigned left = 0; left < 2; ++left) {
+        setup(b, 6407, sp, 2); lead(b)->moves[0] = 180; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 150);
+        mark(b)->moves[1] = 37; mark(b)->pp[1] = left ? 20 : 2; mark(b)->last_move = 37; mark(b)->rampage = 2; mark(b)->rampage_turns = 3;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(count_text(b, "But there was no PP left", 2) == !left && (mark(b)->rampage != 0) == left);
+        CHECK((lead(b)->hp + partner(b)->hp < lead(b)->max_hp + partner(b)->max_hp) == left && (!left || mark(b)->pp[1] >= 15));
+    }
+    /* After Assist, it is Assist that pays. */
+    typed_row(274, 180, 0, 0, 1, 0);
+    own_turn(b, 6406, 150, 150, NULL, idle);
+    mark(b)->moves[1] = 274; mark(b)->pp[1] = 20; mark(b)->moves[2] = 4; mark(b)->pp[2] = 20; mark(b)->last_move = 274; mark(b)->called_move = 4; mark(b)->recharge = 1;
+    lead(b)->moves[0] = 180;
+    CHECK(c3_general_battle_turn(b, &pack, c, error) && mark(b)->pp[1] < 19 && mark(b)->pp[2] == 20);
+}
+static void w_ability(C3GeneralBattle *b, unsigned mine, unsigned theirs) { lead(b)->ability = (uint8_t)mine; mark(b)->ability = (uint8_t)theirs; }
+static void w_levitate(C3GeneralBattle *b) { w_ability(b, 0x41, 0x1A); }
+static void w_shielded(C3GeneralBattle *b) { w_levitate(b); k_shield(b); }
+static void w_unseen(C3GeneralBattle *b) { w_levitate(b); k_unseen(b); }
+static void w_hidden(C3GeneralBattle *b) { w_levitate(b); mark(b)->vanish = 1; }
+static void w_wonder(C3GeneralBattle *b) { w_ability(b, 0x41, 0x19); }
+static void w_no_ability(C3GeneralBattle *b) { w_ability(b, 0x41, 0); }
+static void w_scary(C3GeneralBattle *b) { w_ability(b, 0x41, 0x16); }
+static void w_same(C3GeneralBattle *b) { w_ability(b, 0x1A, 0x1A); }
+static void check_role_play(C3GeneralBattle *b)
+{
+    flagged_row(272, 178, 0, 14, 0); pack.bytes[128 + 272 * 56 + 4] = 100; pack.bytes[128 + 272 * 56 + 10] = 0;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(226, 127, 0, 0, 5, 0);
+    typed_row(89, 0, 40, 4, 0, 0); typed_row(1, 0, 40, 0, 0, 0);
+    own_turn(b, 6500, 150, 150, w_levitate, idle);
+    const uint64_t rest = b->rng.draws;
+    static const Prep works[] = {w_levitate, w_shielded, w_unseen, w_same, w_scary};
+    for (unsigned i = 0; i < sizeof works / sizeof *works; ++i) {   /* no roll, past Protect; the ability does not make its entrance */
+        own_turn(b, 6500, 272, 150, works[i], idle);
+        unsigned got = i == 4 ? 0x16u : 0x1Au;
+        CHECK(lead(b)->ability == got && mark(b)->ability == got && b->rng.draws == rest && lead(b)->pp[0] == 29);
+        CHECK(count_text(b, i == 4 ? "HERO copied\nFoe FOE's Intimidate!" : "HERO copied\nFoe FOE's Levitate!", 2) == 1);
+        CHECK(!mark(b)->stages[0] && !mark(b)->mirror_move);
+        CHECK(lead(b)->own_ability == (i == 3 ? 0x1Bu : 0x42u));
+    }
+    static const Prep fails[] = {w_hidden, w_wonder, w_no_ability};
+    for (unsigned i = 0; i < 3; ++i) {
+        own_turn(b, 6500, 272, 150, fails[i], idle);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "missed", -1) == 0 && lead(b)->ability == 0x41 && !lead(b)->own_ability);
+    }
+    /* It works at once: a slower foe's Ground move misses; a second copy
+     * still remembers the first ability. */
+    own_turn(b, 6501, 272, 89, w_levitate, idle);
+    CHECK(!lost_by(b, 0, 2));
+    mark(b)->ability = 0x12; vol_again(b, 0);
+    CHECK(lead(b)->ability == 0x12 && lead(b)->own_ability == 0x42);
+    /* Cured by what it copied. */
+    static const struct { uint8_t ability, status, love, confusion, cured; const char *line; } cures[] = {
+        {0x11, C3_GB_POISON, 0, 0, 1, "HERO's Immunity\ncured its poison problem!"}, {0x11, C3_GB_TOXIC, 0, 0, 1, "Immunity\ncured its poison"},
+        {0x07, C3_GB_PARALYSIS, 0, 0, 1, "Limber\ncured its paralysis"}, {0x29, C3_GB_BURN, 0, 0, 1, "Water Veil\ncured its burn"},
+        {0x0C, 0, 3, 0, 1, "Oblivious\ncured its love"}, {0x14, 0, 0, 5, 1, "Own Tempo\ncured its confusion"},
+        {0x11, C3_GB_BURN, 0, 0, 0, "cured"}, {0x07, C3_GB_BURN, 0, 0, 0, "cured"}, {0x29, C3_GB_POISON, 0, 0, 0, "cured"}, {0x14, C3_GB_POISON, 0, 0, 0, "cured"},
+        {0x0C, C3_GB_POISON, 0, 0, 0, "cured"}, {0x1A, C3_GB_POISON, 3, 5, 0, "cured"}};
+    for (unsigned i = 0; i < sizeof cures / sizeof *cures; ++i) {
+        unsigned ran = 0;
+        for (uint32_t k = 0; k < 40 && !ran; ++k) {   /* until paralysis, love and confusion let it move */
+            own_turn(b, spread(k) + 6502, 150, 150, w_levitate, idle);
+            C3GeneralMon *l = lead(b); l->moves[0] = 272; l->status = cures[i].status; l->love = cures[i].love; l->confusion = cures[i].confusion; mark(b)->ability = cures[i].ability;
+            l->toxic_count = cures[i].status == C3_GB_TOXIC;
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); ran = count_text(b, " copied\n", 2);
+        }
+        CHECK(ran == 1 && count_text(b, cures[i].line, -1) == cures[i].cured);
+        if (cures[i].cured) CHECK(!lead(b)->status && !lead(b)->love && !lead(b)->confusion && !lead(b)->toxic_count);
+        else CHECK(lead(b)->status == cures[i].status && (!cures[i].love || (lead(b)->love && lead(b)->confusion)));
+    }
+    /* It ends when the Pokemon leaves, by Baton Pass, a switch or Roar;
+     * Natural Cure counts while it is there. */
+    for (unsigned natural = 0; natural < 3; ++natural) {
+        bp_setup(b, 6510, 3, 150, 0);
+        lead(b)->ability = natural == 1 ? 0x1E : 0x41; lead(b)->own_ability = natural == 1 ? 0x42 : 0x1F; lead(b)->status = C3_GB_BURN;
+        if (natural == 2) { const C3GeneralCommand away[2] = {{1, 2, 0}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, away, error)); } else bp_turn(b);
+        const C3GeneralMon *o = &b->party[0][0];
+        CHECK(b->active[0][0] == 2 && o->ability == (natural == 1 ? 0x41 : 0x1E) && !o->own_ability && !lead(b)->own_ability);
+        CHECK(o->status == (natural == 1 ? 0 : C3_GB_BURN));
+    }
+    {   /* A copied Rough Skin still hurts the one that felled its holder;
+         * then the Pokemon has its own again when it is sent out. */
+        typed_row(1, 0, 200, 0, 0, 0); pack.bytes[128 + 1 * 56 + 6] = 1;
+        own_turn(b, 6520, 150, 150, NULL, idle);
+        C3GeneralMon *l = lead(b); l->hp = 1; l->ability = 0x18; l->own_ability = 0x42; foes_use(b, 1); mark(b)->ability = 0x41; unsigned before = mark(b)->hp;
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        partner(b)->hp = partner(b)->max_hp = 999;
+        for (uint32_t k = 0; k < 30 && b->party[0][0].hp; ++k) CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(!b->party[0][0].hp && mark(b)->hp < before);
+        typed_row(1, 0, 40, 0, 0, 0);
+    }
+    {   /* Revived with the copy still on it, it is sent out as itself. */
+        bp_setup(b, 6521, 3, 150, 0);
+        b->party[0][2].ability = 0x1A; b->party[0][2].own_ability = 0x42;
+        const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, in, error) && b->active[0][0] == 2 && lead(b)->ability == 0x41 && !lead(b)->own_ability);
+    }
+    {   uint32_t h = c3_general_battle_hash(b); C3GeneralMon *l = &b->party[0][0];
+        ++l->ability; CHECK(c3_general_battle_hash(b) != h); --l->ability;
+        ++l->own_ability; CHECK(c3_general_battle_hash(b) != h); --l->own_ability;
+        ++l->perish; CHECK(c3_general_battle_hash(b) != h); --l->perish;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}
+static void s_alone_foe(C3GeneralBattle *b) { (void)b; }
+static void s_all(C3GeneralBattle *b) { b->party[1][b->active[1][1]].hp = 999; }
+static void s_deaf_foe(C3GeneralBattle *b) { s_all(b); mark(b)->ability = 0x2B; }
+static void s_deaf_gone(C3GeneralBattle *b) { b->party[1][b->active[1][1]].ability = 0x2B; }
+static void s_order(C3GeneralBattle *b) { s_all(b); b->party[1][b->active[1][1]].stats[5] = 200; partner(b)->stats[5] = 40; mark(b)->stats[5] = 2; }
+static void s_deaf_self(C3GeneralBattle *b) { s_all(b); lead(b)->ability = 0x2B; }
+static void s_deaf_all(C3GeneralBattle *b) { for (unsigned s = 0; s < 2; ++s) for (unsigned i = 0; i < 2; ++i) b->party[s][i].ability = 0x2B; s_all(b); }
+static void s_counting(C3GeneralBattle *b) { lead(b)->perish = 2; partner(b)->perish = 3; mark(b)->perish = 3; }
+static void s_some(C3GeneralBattle *b) { s_counting(b); mark(b)->perish = 0; mark(b)->vanish = 1; }
+static void check_perish(C3GeneralBattle *b)
+{
+    typed_row(195, 114, 0, 0, 5, 0); typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(1, 0, 40, 0, 0, 0);
+    typed_row(46, 28, 0, 0, 0, 100);
+    own_turn(b, 6600, 150, 150, s_all, idle);
+    const uint64_t rest = b->rng.draws;
+    own_turn(b, 6600, 195, 150, s_all, idle);
+    CHECK(b->rng.draws == rest && lead(b)->pp[0] == 29 && count_text(b, "All affected POK\xC3\xA9MON will faint in\nthree turns!", 0) == 1);
+    CHECK(count_text(b, "'s PERISH count fell\nto 3!", -1) == 4 && count_text(b, "PERISH", -1) == 4 && lead(b)->perish == 3 && partner(b)->perish == 3 && mark(b)->perish == 3);
+    vol_again(b, 1); CHECK(count_text(b, "fell\nto 2!", -1) == 4);
+    vol_again(b, 1); CHECK(count_text(b, "fell\nto 1!", -1) == 4 && lead(b)->hp == 999);
+    vol_again(b, 1);
+    {   /* The bar, the count, the faint, one Pokemon after the other; both
+         * sides gone is the hero's loss, for a kind without draws. */
+        int zero = text_at(b, "fell\nto 0!");
+        CHECK(count_text(b, "fell\nto 0!", -1) == 4 && b->events[zero - 1].kind == C3_GB_EVENT_HP && b->events[zero + 1].kind == C3_GB_EVENT_FAINT);
+        CHECK(b->events[zero].actor == b->events[zero + 1].actor && b->events[zero + 2].kind == C3_GB_EVENT_HP);
+        CHECK(!b->party[0][0].hp && !b->party[0][1].hp && !b->party[1][0].hp && !b->party[1][1].hp && b->outcome == C3_GB_LOST);
+    }
+    for (unsigned draws = 0; draws < 2; ++draws) {
+        own_turn(b, 6601, 150, 150, s_alone_foe, idle); b->info.draws = (uint8_t)draws;
+        lead(b)->perish = partner(b)->perish = mark(b)->perish = 1; vol_again(b, 1);
+        CHECK(b->outcome == (draws ? C3_GB_DRAW : C3_GB_LOST));
+    }
+    own_turn(b, 6602, 195, 150, s_deaf_foe, idle);
+    CHECK(!mark(b)->perish && lead(b)->perish == 3 && count_text(b, "Foe FOE's Soundproof\nblocks ", 2) == 1 && count_text(b, "PERISH", -1) == 3);
+    CHECK(text_at(b, "Soundproof") == text_at(b, "All affected") + 1);
+    own_turn(b, 6602, 195, 150, s_deaf_gone, idle);   /* a fainted one says nothing */
+    CHECK(count_text(b, "Soundproof", -1) == 0 && count_text(b, "PERISH count", -1) == 3);
+    own_turn(b, 6602, 195, 150, s_order, idle);   /* the counts go by speed */
+    {   static const uint8_t by[4] = {3, 0, 1, 2}; unsigned n = 0;
+        for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "PERISH count")) { CHECK(n < 4 && b->events[i].actor == by[n]); ++n; }
+        CHECK(n == 4);
+    }
+    own_turn(b, 6602, 195, 150, s_deaf_self, idle);
+    CHECK(!lead(b)->perish && mark(b)->perish == 3 && count_text(b, "HERO's Soundproof\nblocks ", 0) == 1);
+    own_turn(b, 6602, 195, 150, s_deaf_all, idle);
+    CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "Soundproof", -1) == 0 && count_text(b, "All affected", -1) == 0 && lead(b)->pp[0] == 29);
+    own_turn(b, 6603, 195, 150, s_counting, idle);
+    CHECK(count_text(b, "But it failed!", 0) == 1 && lead(b)->perish == 1 && partner(b)->perish == 2 && mark(b)->perish == 2);
+    own_turn(b, 6603, 195, 150, s_some, idle);   /* the old counts go on; a hidden Pokemon hears it */
+    CHECK(count_text(b, "All affected", 0) == 1 && lead(b)->perish == 1 && partner(b)->perish == 2 && mark(b)->perish == 3);
+    {   /* After everything else of the turn's end; a Soundproof newcomer
+         * that was passed the count keeps counting; a switch ends it. */
+        bp_setup(b, 6610, 3, 150, 0); lead(b)->perish = 2; b->party[0][2].ability = 0x2B; b->party[0][2].status = C3_GB_BURN; mark(b)->status = C3_GB_BURN;
+        bp_turn(b);
+        CHECK(b->active[0][0] == 2 && lead(b)->perish == 1 && !b->party[0][0].perish && count_text(b, "HERO's PERISH count fell\nto 1!", 0) == 1);
+        int count = text_at(b, "PERISH"), last = -1;
+        for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "hurt by its burn")) last = (int)i;
+        CHECK(last > 0 && count > last);
+        own_turn(b, 6611, 46, 150, p_reserves, idle);
+        own_turn(b, 6612, 150, 150, p_reserves, idle); mark(b)->perish = 3; lead(b)->moves[0] = 46; lead(b)->level = 100; vol_again(b, 1);
+        lead(b)->moves[0] = 46; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        uint8_t was = b->active[1][0]; b->party[1][was].perish = 3; b->party[1][b->active[1][1]].hp = 0;
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && b->active[1][0] != was && !b->party[1][was].perish && !mark(b)->perish);
+    }
+    {   /* Its faint is nobody's doing: no Destiny Bond. The count runs even
+         * though a burn has already ended the battle. */
+        own_turn(b, 6620, 150, 150, s_alone_foe, idle); b->info.draws = 1;
+        lead(b)->perish = partner(b)->perish = 1; mark(b)->hp = 1; mark(b)->status = C3_GB_BURN; vol_again(b, 1);
+        CHECK(!b->party[0][0].hp && !b->party[0][1].hp && !b->party[1][0].hp && b->outcome == C3_GB_DRAW);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -4189,7 +4450,10 @@ int main(void)
     check_curse(&b);
     check_knock_off(&b);
     check_assist(&b);
+    check_spite(&b);
+    check_role_play(&b);
+    check_perish(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song ok");
     return 0;
 }

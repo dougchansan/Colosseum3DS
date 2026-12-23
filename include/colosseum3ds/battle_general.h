@@ -164,6 +164,10 @@ typedef struct C3GeneralMon {
      * 0x3D of the fight record) switched its item off for the whole battle,
      * on the bench too; held_item stays, and the Pokemon has it afterwards. */
     uint8_t cursed, knocked_off;
+    /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
+     * own_ability: 1 + the Pokemon's own ability while Role Play's copy
+     * stands in `ability`; it comes back when the Pokemon leaves. */
+    uint8_t perish, own_ability;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

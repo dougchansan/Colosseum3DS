@@ -1,4 +1,4 @@
-#define C3_FIXTURE_MOVES 347 /* Water Sport (346) */
+#define C3_FIXTURE_MOVES 358 /* Water Sport (346), "????" (0x165) */
 #include "colosseum3ds/battle_general.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +37,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
     static const struct { unsigned code; int value; } codes[] = {
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
         {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30},
-        {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10}};
+        {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10},
+        {0x197, 20}, {0x198, 10}, {0x1CB, 20}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -414,6 +415,66 @@ int main(void)
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "round 87 score case %u: %u\n", i, picks);
             CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
         }
+    }
+    {   /* Perish Song (195), Spite (180), Role Play (272), the same way. */
+        enum { NONE = 0, KNOWN = 9, GONE = 8, STOPPED = 0xFFFF, STRUGGLES = 165, UNREAD = 0x165, EMPTY = 0x163 };
+        static const struct { uint16_t move, last; uint8_t value, hit, see, ability, base_pp, left, mine, theirs, count, deaf, hidden, wonder, pair, count2, want; } cases[] = {
+            /* +20 while there is a foe it would take */
+            {195, 0, 1, 1, 1, 1, .want = 2}, {195, 0, 0, 1, 1, 1, .want = 2}, {195, 0, 1, 1, 1, 1, .count = 2, .want = 0}, {195, 0, 1, 1, 0, 1, .count = 2, .want = 2},
+            {195, 0, 1, 0, 1, 1, .count = 2, .want = 2}, {195, 0, 1, 1, 1, 1, .deaf = 1, .want = 0}, {195, 0, 1, 1, 1, 0, .deaf = 1, .want = 2},
+            {195, 0, 1, 1, 1, 1, .count = 2, .pair = 1, .want = 2}, {195, 0, 1, 1, 1, 1, .count2 = 2, .pair = 1, .want = 2},
+            {195, 0, 1, 1, 1, 1, .count = 2, .count2 = 2, .pair = 1, .want = 0},
+            /* +20 up to 5 PP, +10 up to 10, for the faster species only */
+            {180, KNOWN, 1, 1, 1, 1, 5, 4, 60, 50, .want = 2}, {180, KNOWN, 1, 1, 1, 1, 10, 4, 60, 50, .want = 2}, {180, KNOWN, 1, 1, 1, 1, 11, 4, 60, 50, .want = 1},
+            {180, KNOWN, 0, 1, 1, 1, 5, 4, 60, 50, .want = 1}, {180, KNOWN, 1, 1, 1, 1, 5, 4, 50, 50, .want = 1}, {180, KNOWN, 1, 1, 1, 1, 5, 4, 50, 60, .want = 1},
+            {180, KNOWN, 1, 1, 1, 1, 5, 1, 60, 50, .want = 2}, {180, KNOWN, 1, 1, 1, 1, 5, 0, 60, 50, .want = 0}, {180, KNOWN, 1, 0, 1, 1, 5, 0, 60, 50, .want = 2},
+            {180, NONE, 1, 1, 1, 1, 5, 4, 60, 50, .want = 0}, {180, NONE, 1, 0, 1, 1, 5, 4, 60, 50, .want = 1}, {180, STOPPED, 1, 1, 1, 1, 5, 4, 60, 50, .want = 0},
+            {180, STOPPED, 1, 0, 1, 1, 5, 4, 60, 50, .want = 1}, {180, STRUGGLES, 1, 1, 1, 1, 5, 4, 60, 50, .want = 0}, {180, STRUGGLES, 1, 0, 1, 1, 5, 4, 60, 50, .want = 2},
+            {180, UNREAD, 1, 1, 1, 1, 5, 4, 60, 50, .want = 0}, {180, UNREAD, 1, 0, 1, 1, 5, 4, 60, 50, .want = 1}, {180, EMPTY, 1, 0, 1, 1, 5, 4, 60, 50, .want = 1},
+            {180, GONE, 1, 1, 1, 1, 5, 4, 60, 50, .want = 0}, {180, KNOWN, 1, 1, 1, 1, 5, 4, 60, 50, .hidden = 1, .want = 0}, {180, KNOWN, 1, 1, 0, 1, 5, 4, 60, 50, .hidden = 1, .want = 2},
+            /* 0..20 at random, never on Wonder Guard */
+            {272, 0, 0, 1, 1, 1, .want = 1}, {272, 0, 1, 1, 1, 1, .wonder = 1, .want = 0}, {272, 0, 1, 1, 1, 0, .wonder = 1, .want = 3}, {272, 0, 1, 0, 1, 1, .wonder = 1, .want = 3},
+            {272, 0, 1, 1, 1, 1, .want = 3}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, !cases[i].pair, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = cases[i].ability; row1[0x19] = 0; row1[0xE] = 0;
+            static const struct { uint16_t id, effect; uint8_t range; } rows[] = {{195, 114, 5}, {180, 100, 0}, {272, 178, 0}, {6, 85, 5}, {9, 0, 0}, {8, 0, 0}, {165, 0, 0}, {UNREAD, 0, 0}, {EMPTY, 0, 0}};
+            for (unsigned k = 0; k < 9; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = k > 3 ? cases[i].base_pp : 10; m[3] = rows[k].range; p16(m + 26, rows[k].effect);}
+            if (cases[i].base_pp == 5) p32(pack.bytes + pack.ai_value_at + 0x198 * 4, 0);   /* 0x197 alone */
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                f->species = 1; y->species = 2;
+                p16(pack.bytes + pack.species_at + 1 * 284 + 0x8E, cases[i].mine); p16(pack.bytes + pack.species_at + 2 * 284 + 0x8E, cases[i].theirs);
+                y->moves[1] = cases[i].last == UNREAD ? UNREAD : KNOWN; y->pp[1] = cases[i].left; y->last_move = cases[i].last;
+                y->perish = cases[i].count; y->ability = cases[i].deaf ? 0x2B : cases[i].wonder ? 0x19 : 0; y->vanish = cases[i].hidden;
+                if (cases[i].pair) b.party[0][b.active[0][1]].perish = cases[i].count2;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            /* 3: nearly always, a tie on a draw of 0 */
+            int ok = cases[i].want == 3 ? picks > 48 : cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0) && (cases[i].want != 1 || (picks > 12 && picks < 48));
+            if (!ok) fprintf(stderr, "round 88 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+        /* Role Play's draw comes at each scoring, whatever it is worth. */
+        uint64_t draws[2];
+        for (unsigned v = 0; v < 2; ++v) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40; row1[0x13] = (uint8_t)v; row1[0x19] = 0; row1[0xE] = 0;
+            uint8_t *m = pack.bytes + 128 + 272 * 56; memset(m, 0, 56); m[1] = 10; p16(m + 26, 178);
+            make_party(party, 1, 50, 1, 0);
+            CHECK(c3_general_battle_begin(&b, &pack, 0, party, 5, error));
+            C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 272; f->pp[0] = 10;
+            const uint64_t from = b.rng.draws; CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); draws[v] = b.rng.draws - from;
+        }
+        CHECK(draws[1] == draws[0] + 2);   /* the target's scoring, then the move's */
     }
     {   /* Whom the trainer passes to: one draw among the first group with
          * anyone in it (key player 3, 1, 0, then any; part 2 first). */
