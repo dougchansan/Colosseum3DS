@@ -562,6 +562,10 @@ static int shield_move(uint16_t id){return id==182||id==197||id==203;}   /* Prot
 #define MOVE_FIRE_SPIN 83u
 #define MOVE_OVERHEAT 315u
 #define MOVE_REST 156u
+#define MOVE_SPORE 147u
+#define MOVE_ROLLOUT 205u
+#define MOVE_ICE_BALL 301u
+#define MOVE_REFRESH 287u
 #define SPECIES_SHUCKLE 213u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
@@ -686,6 +690,7 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_ENIGMA_BERRY 175u
 #define ITEM_PERSIM_BERRY 140u
 #define ITEM_LUM_BERRY 141u
+#define ITEM_CHESTO_BERRY 134u
 #define ITEM_WHITE_HERB 180u
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
@@ -3439,12 +3444,11 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  *     a target and a move (fn_8023A308): a random target (AI +0x11) or the
  *     scored one, a random move (AI +0x12) or fn_8023A740's scores.
  * fn_8023A740: each usable move's score is its value function's (AI +0x13;
- * of the per-move fightTrainerAiWazaValue* functions ai_rate has the attacks',
- * the screens' and Helping Hand's, ai_scores a few more; most status moves'
- * are not ported: 0), then
+ * ai_rate, ai_rate_status and ai_scores have them all but Trick's), then
  * the AI value codes (pack: s32 per code, added with the +-200 clamp of
- * fn_80239984): 0x3C the move can hit (the per-move hit functions and the
- * ability immunities aiWazaHitCheck reads are not modelled: always), 0x3F
+ * fn_80239984): 0x3C the move can hit, 0x3E one with no value of its own can,
+ * 0x3D it can't (AI +0x15; the per-move hit functions: ai_refuses, a few in
+ * ai_scores), 0x3F
  * resisted / 0x40 no effect (fn_8023793C, damaging moves), 0x42 the AI's
  * preferred types (AI +0x20 pairs, value scaled by fn_802398E4), 0x44 the
  * highest estimated damage, 0x45 more than the target's HP, 0x46 at least
@@ -3454,7 +3458,7 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  * at random, one draw). The damage estimate (AI +0xE; the per-move
  * fightTrainerAiWazaDamage* functions are not ported) is the engine's
  * damage at the full roll without a critical hit. Not ported: the
- * remaining fightTrainerAiWazaValue/Hit/Damage per-move functions, codes 0x41, 0x43,
+ * fightTrainerAiWazaDamage* functions left, codes 0x41, 0x43,
  * 0x48, 0x49, 0x4B, 0x4C, the scored target choice's special cases
  * (fn_8023B498: the foe whose best move scores highest is taken), and the
  * switch value's codes 1-5 and 8 and its bad-condition code. */
@@ -3570,6 +3574,7 @@ static unsigned ai_moves(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,u
 static unsigned ai_foes(C3GeneralBattle *b,unsigned pos,unsigned foes[2])
 {unsigned n=0,foe=1-pos/2;for(unsigned i=0;i<b->active_count;++i)if(alive(b,foe*2+i))foes[n++]=foe*2+i;return n;}
 static unsigned ai_type_against(const C3BattlePack *p,const uint8_t *ai,unsigned type,const C3GeneralMon *d,int power);
+static int ai_has_type(const uint8_t *ai,const C3GeneralMon *m,unsigned type);
 /* fn_8023A740 without the final choice: scores[] per slot, each with its
  * jitter draw (2 x jit + 1 values) unless jit is negative. 0 when the RNG
  * fails. */
@@ -3649,10 +3654,251 @@ static const struct AiSide{uint8_t effect,share;int8_t stat;uint16_t worth,boost
     {71,0,2,0xD3,0xD4,0xD5,0xD6,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
     {72,1,3,0xD7,0xD8,0xD9,0xDA,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE}},
     {73,1,5,0xDB,0xDC,0xDD,0xDE,{AB_CLEAR_BODY,AB_SHIELD_DUST,AB_WHITE_SMOKE,AB_KEEN_EYE}}};
-/* What a move's own fightTrainerAiWazaValue function gives it (AI +0x13,
- * table 0x8035C430 by move id): the attacks', the screens' and Helping
- * Hand's. dmg: the estimate against the target. The rest are in ai_scores;
- * those of the plain status moves are not ported. */
+/* A stage as the AI counts it, 0..12; a raised evasion is nothing on one it
+ * sees identified (fn_802357CC). */
+static int ai_stage(const uint8_t *ai,const C3GeneralMon *m,unsigned k)
+{const int v=6+m->stages[k];return k==6&&v>6&&ai[5]==1&&m->identified?6:v;}
+/* Any of its seven stages in lo..hi. */
+static int ai_staged(const uint8_t *ai,const C3GeneralMon *m,int lo,int hi)
+{int any=0;for(unsigned k=0;k<7;++k){const int v=ai_stage(ai,m,k);any|=v>=lo&&v<=hi;}return any;}
+/* fn_80235714: the stages add up to AI +0xF: raised enough. */
+static int ai_risen(const uint8_t *ai,const C3GeneralMon *m)
+{int sum=0;for(unsigned k=0;k<7;++k)sum+=6+m->stages[k];return sum>=ai[0xF];}
+/* A foe out of pos is of one of these species (0: none). */
+static int ai_faces(const C3GeneralBattle *b,unsigned pos,uint16_t s0,uint16_t s1,uint16_t s2,uint16_t s3)
+{
+    int any=0;
+    for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=cat(b,(1u-pos/2u)*2u+i);
+        any|=f&&f->hp&&(f->species==s0||f->species==s1||f->species==s2||f->species==s3);}
+    return any;
+}
+/* The stat rises' value functions (Kougeki-, Bougyo-, Tokukou-,
+ * KaihirituAppu, Kousokuidou, Dowasure, Kosumopawaa, BirudoAppu, Ryuunomai,
+ * Meisou): four codes each, and the stage the last one counts. */
+static const struct AiRise{uint8_t effect,stage;uint16_t code;}ai_rises[]={
+    {10,0,0x1E4},{50,0,0x1E4},{11,1,0x1E8},{51,1,0x1E8},{52,4,0x1EC},{13,2,0x1F0},{53,2,0x1F0},{54,3,0x1F4},
+    {16,6,0x1F8},{E_MINIMIZE,6,0x1F8},{E_COSMIC_POWER,3,0x1FC},{E_BULK_UP,0,0x200},{E_DRAGON_DANCE,4,0x204},{E_CALM_MIND,3,0x208}};
+/* The four weathers' (Nihonbare, Amagoi, Sunaarasi, Arare): the first code,
+ * the types and abilities of its own side that like it. */
+static const struct AiSky{uint8_t effect,weather;uint16_t code;uint8_t types[3],by[2];}ai_skies[]={
+    {E_SUNNY_DAY,W_SUN,0x152,{10,12,10},{AB_CHLOROPHYLL,AB_CHLOROPHYLL}},
+    {E_RAIN_DANCE,W_RAIN,0x14E,{11,11,11},{AB_SWIFT_SWIM,AB_RAIN_DISH}},
+    {E_SANDSTORM,W_SAND,0x15B,{5,4,8},{AB_SAND_VEIL,AB_SAND_VEIL}},
+    {E_HAIL,W_HAIL,0x156,{15,15,15},{0,0}}};
+#define SPECIES_CASTFORM 385u
+#define SPECIES_SHEDINJA 303u
+/* The status moves' value functions. */
+static int32_t ai_rate_status(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,
+                              uint16_t id,unsigned eff,int32_t sc)
+{
+    const C3GeneralMon *x=at(b,pos),*y=at(b,target),*o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
+    const uint8_t *ys=species_row(p,y->species);
+    const unsigned ab=ai[0xC]==1?y->ability:0,own=pos/2u,item=live_item(x);
+    /* By its species, not its own stats: Attack, Defense, Sp. Atk, Sp. Def. */
+    const unsigned atk=ys?be16(ys+0x86):0u,def=ys?be16(ys+0x88):0u,spa=ys?be16(ys+0x8A):0u,spd=ys?be16(ys+0x8C):0u;
+    const uint16_t did=y->carried;uint8_t row[56],usable[4];
+    /* The last move the target carried out, not the two dummies. */
+    const uint8_t *dv=did&&did!=0xFFFFu&&did!=C3_SHADOW_HIDDEN_MOVE&&did!=0x163?mon_row(p,y,did,row):NULL;
+    for(unsigned i=0;i<sizeof ai_rises/sizeof *ai_rises;++i){const struct AiRise *r=&ai_rises[i];int follow=0;
+        if(r->effect!=eff)continue;
+        if(!ai_risen(ai,x))sc=ai_put(p,sc,r->code);
+        for(unsigned j=0,n=o?ai_moves(b,p,pos^1u,usable):0u;j<n;++j)follow|=o->moves[usable[j]]==MOVE_FOLLOW_ME;
+        if(follow)sc=ai_put(p,sc,r->code+1u);
+        if(ai_risen(ai,x))sc=ai_put(p,sc,r->code+2u);
+        {const int over=ai_stage(ai,x,r->stage)-6;return over>0?ai_add(sc,over*ai_code(p,r->code+3u)):sc;}}
+    for(unsigned i=0;i<sizeof ai_skies/sizeof *ai_skies;++i){const struct AiSky *s=&ai_skies[i];
+        const int harsh=s->weather>=W_SAND,up=weather_now(b,0)==s->weather;int likes=0,form=0;
+        if(s->effect!=eff)continue;
+        /* The whole side, by what each is of its own. */
+        for(unsigned j=0;j<b->party_count[own];++j){const C3GeneralMon *m=&b->party[own][j];const uint8_t *ms=species_row(p,m->species);
+            if(!m->hp)continue;
+            form|=m->species==SPECIES_CASTFORM;
+            for(unsigned k=0;k<3;++k)likes|=ai[0xB]==1&&ms&&(ms[0x30]==s->types[k]||ms[0x31]==s->types[k]);
+            for(unsigned k=0;k<2;++k)likes|=ai[0xC]==1&&s->by[k]&&(m->own_ability?m->own_ability-1u:m->ability)==s->by[k];}
+        if(!up)sc=ai_put(p,sc,s->code);
+        if(likes)sc=ai_put(p,sc,s->code+1u);
+        if(harsh&&ai_faces(b,pos,SPECIES_SHEDINJA,0,0,0))sc=ai_put(p,sc,s->code+2u);
+        if(form)sc=ai_put(p,sc,s->code+(harsh?3u:2u));
+        return up?ai_put(p,sc,s->code+(harsh?4u:3u)):sc;}
+    switch(eff){
+    case 18:case 58:   /* ValueKougekiDaun */
+        if(atk>spa)sc=ai_put(p,sc,0x183);
+        return y->stages[0]<=-2?ai_put(p,sc,0x184):sc;
+    case 19:case 59:   /* ValueBougyoDaun */
+        if(def>spd)sc=ai_put(p,sc,0x185);
+        return y->stages[1]<=-2?ai_put(p,sc,0x186):sc;
+    case 62:   /* ValueTokubouDaun */
+        if(def<spd)sc=ai_put(p,sc,0x187);
+        return y->stages[3]<=-2?ai_put(p,sc,0x188):sc;
+    case 20:case 60:{int fast=0;   /* ValueSubayasaDaun: it outruns one of the user's side */
+        for(unsigned j=0;j<b->active_count;++j){const C3GeneralMon *m=at(b,own*2u+j);fast|=m&&m->hp&&ai_faster(p,y,m);}
+        return ai_put(p,sc,fast?0x181:0x182);}
+    case 23:return y->stages[5]<=-2?ai_put(p,sc,0x189):sc;   /* ValueMeityuuDaun */
+    case 24:   /* ValueKaihiDaun */
+        if(ai_stage(ai,y,6)>=7)sc=ai_put(p,sc,0x18A);
+        return ai_stage(ai,y,6)<=4?ai_put(p,sc,0x18B):sc;
+    case E_TICKLE:   /* ValueKusuguruDaun */
+        if(atk>spa)sc=ai_put(p,sc,0x18C);
+        if(def>spd)sc=ai_put(p,sc,0x18D);
+        return y->stages[0]<=-2&&y->stages[1]<=-2?ai_put(p,sc,0x18E):sc;
+    case E_DEFENSE_CURL:{int roll=0;const int over=x->stages[1];   /* ValueMarukunaru */
+        sc=ai_put(p,sc,ai_risen(ai,x)?0x20E:0x20C);
+        if(over>0)sc=ai_add(sc,over*ai_code(p,0x20F));
+        for(unsigned j=0,n=ai_moves(b,p,pos,usable);j<n;++j)roll|=x->moves[usable[j]]==MOVE_ROLLOUT||x->moves[usable[j]]==MOVE_ICE_BALL;
+        return roll?ai_put(p,sc,0x20D):sc;}
+    case E_SLEEP:case E_YAWN:{int other=0;   /* ValueNemurare; Spore has none */
+        if(id==MOVE_SPORE)return sc;
+        if(!(ai[5]==1&&y->status))sc=ai_put(p,sc,0x14C);
+        for(unsigned j=0;ai[5]==1&&j<b->party_count[target/2u];++j){const C3GeneralMon *m=&b->party[target/2u][j];other|=m!=y&&m->hp&&m->status==C3_GB_SLEEP;}
+        return other?ai_put(p,sc,0x14D):sc;}
+    /* ValueDoku, ValueOnibi: Wobbuffet, Wynaut, Shedinja or Shuckle is out;
+     * the target last used Refresh. */
+    case E_POISON:case E_TOXIC:case E_WILL_O_WISP:{const unsigned c=eff==E_WILL_O_WISP?0x217u:0x215u;
+        if(ai_faces(b,pos,202,360,SPECIES_SHEDINJA,SPECIES_SHUCKLE))sc=ai_put(p,sc,c);
+        if(eff==E_WILL_O_WISP&&atk>spa)sc=ai_put(p,sc,0x218);
+        return did==MOVE_REFRESH?ai_put(p,sc,eff==E_WILL_O_WISP?0x219:0x216):sc;}
+    case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:{const unsigned w=weather_now(b,ai[0xC]==1);   /* ValueKaihuku1 */
+        if(w==W_SUN)sc=ai_put(p,sc,0x144);
+        if(x->hp<=x->max_hp/2u)sc=ai_put(p,sc,0x145);
+        return w>W_SUN?ai_put(p,sc,0x146):sc;}
+    case E_RESTORE_HP:case E_SOFTBOILED:return x->hp<=x->max_hp/2u?ai_put(p,sc,0x147):sc;   /* ValueKaihuku2 */
+    case E_REST:   /* ValueNemuru */
+        if(item==ITEM_CHESTO_BERRY||item==ITEM_LUM_BERRY)sc=ai_put(p,sc,0x148);
+        if(x->hp<=x->max_hp/2u)sc=ai_put(p,sc,0x149);
+        if(ai[5]==1&&x->status)sc=ai_put(p,sc,0x14A);
+        return ai_put(p,sc,0x14B);
+    case E_DISABLE:return ai_faster(p,x,y)&&ai_attack(dv)?ai_put(p,sc,0x19C):sc;   /* ValueKanasibari */
+    case E_ENCORE:{const uint16_t lm=y->last_move;   /* ValueAnkooru: the one it chose */
+        if(!lm||lm==0xFFFFu||lm==C3_SHADOW_HIDDEN_MOVE||lm==0x163||!ai_faster(p,x,y))return sc;
+        return ai_attack(mon_row(p,y,lm,row))?sc:ai_put(p,sc,0x190);}
+    case E_SWAGGER:case E_FLATTER:{const unsigned c=eff==E_SWAGGER?0x191u:0x194u;   /* ValueIbaru, ValueOdareru */
+        if(eff==E_SWAGGER?spa>atk:atk>spa)sc=ai_put(p,sc,c);
+        if(atk>def)sc=ai_put(p,sc,c+1u);
+        return ab==AB_OWN_TEMPO?ai_put(p,sc,c+2u):sc;}
+    case E_MEAN_LOOK:return ai_ills(p,ai,y,"ptblcaugs",0x19D,sc);   /* ValueKoukanKinsi */
+    case E_FORESIGHT:   /* ValueMiyaburu */
+        if(ai_has_type(ai,y,7))sc=ai_put(p,sc,0x167);
+        if(ai_stage(ai,y,6)>=8)sc=ai_put(p,sc,0x168);
+        return ai[5]==1&&y->identified?ai_put(p,sc,0x169):sc;
+    /* ValueKuroikiri: what the foes' and its own side's stages would lose. */
+    case E_HAZE:{static const uint8_t in[8][3]={{0,8,9},{1,3,4},{0,10,12},{1,0,2},{1,8,9},{0,3,4},{1,10,12},{0,0,2}};
+        for(unsigned i=0;i<8;++i){int any=0;
+            for(unsigned j=0;j<b->active_count;++j){const C3GeneralMon *m=at(b,(in[i][0]?own:1u-own)*2u+j);any|=m&&m->hp&&ai_staged(ai,m,in[i][1],in[i][2]);}
+            if(any)sc=ai_put(p,sc,0x1B6u+i);}
+        return sc;}
+    case E_PSYCH_UP:   /* ValueJikoanji */
+        if(ai_staged(ai,y,8,9))sc=ai_put(p,sc,0x1BE);
+        if(ai_staged(ai,y,10,12))sc=ai_put(p,sc,0x1BF);
+        if(ai_staged(ai,y,3,4))sc=ai_put(p,sc,0x1C0);
+        return ai_staged(ai,y,0,2)?ai_put(p,sc,0x1C1):sc;
+    case E_MIST:{int k,d,self=1,hit=1;   /* ValueSiroikiri: the target last lowered a stage */
+        const uint16_t de=dv?be16(dv+26):0u;
+        return dv&&(de==E_TICKLE||(stat_effect(de,&k,&d,&self,&hit)&&!self&&!hit))?ai_put(p,sc,0x1C2):sc;}
+    default:return sc;}
+}
+/* fightTrainerAiWazaHitCheck's part that can matter when moves are chosen:
+ * the target is still up in the air, underground or underwater, will be when
+ * the faster user's move comes, and that move does not reach there; not when
+ * the user has locked on to it. On equal Speed the original draws; here the
+ * user counts as the slower. The rules it asks for first (sleep clause and
+ * the like) are off in every story battle, and nobody is protected yet. */
+static int ai_misses(const C3GeneralBattle *b,const uint8_t *ai,unsigned pos,unsigned foe,uint16_t id,unsigned eff)
+{
+    const C3GeneralMon *x=cat(b,pos),*y=cat(b,foe);
+    if(ai[5]!=1||!y->vanish||y->locked_by==pos+1u||speed_of(b,x)<=speed_of(b,y))return 0;
+    return y->vanish==2?eff!=E_EARTHQUAKE:!reaches(y->vanish,id,(uint16_t)eff);
+}
+/* fightTrainerAiCheckSawagu: an uproar keeps m awake. */
+static int ai_uproar(const C3GeneralBattle *b,const uint8_t *ai,const C3GeneralMon *m)
+{
+    int any=0;
+    for(unsigned q=0;q<4;++q){const C3GeneralMon *u=cat(b,q);any|=u&&u->hp&&u->uproar;}
+    return any&&ai[5]==1&&!(ai[0xC]==1&&m->ability==AB_SOUNDPROOF);
+}
+/* fightTrainerAiCheckAbiCnt for a drop: stage k of the one at foe can go down. */
+static int ai_drops(const C3GeneralBattle *b,const uint8_t *ai,unsigned foe,unsigned k)
+{
+    const C3GeneralMon *y=cat(b,foe);const unsigned ab=ai[0xC]==1?y->ability:0;
+    return !b->mist[foe/2u]&&ab!=AB_CLEAR_BODY&&ab!=AB_WHITE_SMOKE&&!(ab==AB_KEEN_EYE&&k==5)&&!(ab==AB_HYPER_CUTTER&&k==0)&&y->stages[k]>-6;
+}
+/* The moves' own fightTrainerAiWazaHit* functions against one foe: 1 when
+ * the move is refused. Those not named here are in ai_scores, or never
+ * refuse. */
+static int ai_refused(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned foe,uint16_t id,const uint8_t *mv,unsigned eff)
+{
+    const C3GeneralMon *x=at(b,pos),*y=at(b,foe);
+    const unsigned ab=ai[0xC]==1?y->ability:0;
+    const int sees=ai[5]==1,ill=sees&&y->status,safe=b->safeguard[foe/2u]!=0,miss=ai_misses(b,ai,pos,foe,id,eff);
+    int k,d,self,hit;
+    if(be16(mv+22)){   /* what the type cannot touch, and what would miss */
+        if(eff==E_PAIN_SPLIT||eff==E_FAKE_OUT||eff==E_FUTURE_SIGHT)return 0;
+        if(ai_attack(mv)&&ai_type_against(p,ai,ai_move_type(ai,id,mv),y,(int16_t)be16(mv+22))==0x43)return 1;
+        return miss&&eff!=E_OHKO&&eff!=E_PURSUIT;}
+    switch(eff){
+    case E_SLEEP:return ill||ab==AB_INSOMNIA||ab==AB_VITAL_SPIRIT||ai_uproar(b,ai,y)||safe||miss;
+    case E_CONFUSE:case E_TEETER_DANCE:return ab==AB_OWN_TEMPO||(sees&&y->confusion)||safe||miss;
+    case E_PARALYZE:return ab==AB_LIMBER||ill||safe||miss||ai_type_against(p,ai,ai_move_type(ai,id,mv),y,0)==0x43;
+    case E_POISON:case E_TOXIC:return ab==AB_IMMUNITY||ill||ai_has_type(ai,y,3)||ai_has_type(ai,y,8)||safe||miss;
+    case E_WILL_O_WISP:return ab==AB_WATER_VEIL||ill||ai_has_type(ai,y,10)||safe||miss;
+    /* Hit187 asks for the sleep clause the wrong way round (fn_80229704 must
+     * say 1: one of theirs asleep, under that rule), so without the rule no
+     * trainer wants to use Yawn. */
+    case E_YAWN:return 1;
+    case E_LEECH_SEED:return (sees&&y->seeded_by)||ai_has_type(ai,y,12)||miss;
+    case E_DISABLE:k=slot_of(y,y->last_move);return k<0||!y->pp[k]||(sees&&y->disable_turns)||miss;
+    case E_ENCORE:k=slot_of(y,y->last_move);
+        return k<0||!y->pp[k]||y->last_move==STRUGGLE||y->last_move==MOVE_ENCORE||y->last_move==MOVE_MIRROR_MOVE||(sees&&y->encore_turns)||miss;
+    case E_MEAN_LOOK:return sees&&y->trapped_by;
+    case E_FORESIGHT:return miss;
+    /* Hit118; Hit166 looks at the target's Speed stage, not its Sp. Atk's. */
+    case E_SWAGGER:return ab==AB_OWN_TEMPO||(sees&&y->confusion&&y->stages[0]>=6)||safe||miss;
+    case E_FLATTER:return ab==AB_OWN_TEMPO||(sees&&y->confusion&&y->stages[4]>=6&&y->stages[2]>=6)||safe||miss;
+    case E_ATTRACT:return ab==AB_OBLIVIOUS||x->gender==y->gender||x->gender==2||y->gender==2||(sees&&(y->vanish||y->love));
+    case E_TORMENT:return (sees&&y->tormented)||miss;
+    case E_TAUNT:return (sees&&y->taunt)||miss;
+    case E_ROAR:return ab==AB_SUCTION_CUPS||(sees&&y->rooted)||next_healthy(b,foe/2u,foe%2u)<0||miss;
+    case E_TICKLE:return !ai_drops(b,ai,foe,0)&&!ai_drops(b,ai,foe,1);
+    case E_MEMENTO:return !ai_drops(b,ai,foe,0)&&!ai_drops(b,ai,foe,2);
+    case E_SAFEGUARD:return b->safeguard[pos/2u]!=0;
+    case E_MIST:return b->mist[pos/2u]!=0;
+    case E_FOCUS_ENERGY:return sees&&x->focus_energy;
+    case E_SUNNY_DAY:return weather_now(b,0)==W_SUN;
+    case E_RAIN_DANCE:return weather_now(b,0)==W_RAIN;
+    case E_SANDSTORM:return weather_now(b,0)==W_SAND;
+    case E_HAIL:return weather_now(b,0)==W_HAIL;
+    case E_RESTORE_HP:case E_SOFTBOILED:case E_MORNING_SUN:case E_SYNTHESIS:case E_MOONLIGHT:return x->hp>=x->max_hp;
+    case E_REST:return x->hp>=x->max_hp||(sees&&x->status==C3_GB_SLEEP)||ai_uproar(b,ai,x);
+    case E_COSMIC_POWER:return x->stages[1]>=6&&x->stages[3]>=6;
+    case E_BULK_UP:return x->stages[0]>=6&&x->stages[1]>=6;
+    case E_CALM_MIND:return x->stages[2]>=6&&x->stages[3]>=6;
+    case E_DRAGON_DANCE:return x->stages[0]>=6&&x->stages[4]>=6;
+    case E_DEFENSE_CURL:return x->stages[1]>=6;
+    case E_MINIMIZE:return x->stages[6]>=6;
+    default:
+        if(!stat_effect((uint16_t)eff,&k,&d,&self,&hit))return 0;
+        k=effect_stage[k];
+        return self?x->stages[k]>=6:!ai_drops(b,ai,foe,(unsigned)k)||miss;}
+}
+/* fn_8023C530: refused outright when the target's Volt Absorb, Water Absorb,
+ * Flash Fire or Soundproof takes it (whatever the move's range: a Sunny Day
+ * too); else by the function above, one foe being enough for a move that
+ * strikes several. Nature Power (Hit173) as the terrain's move. */
+static int ai_refuses(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t id,const uint8_t *mv)
+{
+    const C3GeneralMon *y=at(b,target);const unsigned eff=be16(mv+26),type=ai_move_type(ai,id,mv),ab=ai[0xC]==1?y->ability:0;
+    unsigned foes[2],n;
+    if(be16(mv+22)&&((ab==AB_VOLT_ABSORB&&type==13)||(ab==AB_WATER_ABSORB&&type==11)))return 1;
+    if((ab==AB_FLASH_FIRE&&type==10&&y->status!=C3_GB_FREEZE)||(ab==AB_SOUNDPROOF&&mv[16]))return 1;
+    if(eff==E_NATURE_POWER){const uint16_t as=terrain_table[terrain_of(b)].move;const uint8_t *to=move_row(p,as);
+        return to&&be16(to+26)!=E_NATURE_POWER&&ai_refuses(b,p,ai,pos,target,as,to);}
+    if(mv[3]!=2&&mv[3]!=4&&mv[3]!=6)return ai_refused(b,p,ai,pos,target,id,mv,eff);
+    n=ai_foes(b,pos,foes);
+    for(unsigned i=0;i<n;++i)if(!ai_refused(b,p,ai,pos,foes[i],id,mv,eff))return 0;
+    return 1;
+}
+/* What a move's own fightTrainerAiWazaValue function gives it (AI +0x13, * table 0x8035C430 by move id): the attacks', the screens' and Helping
+ * Hand's; the status moves' through ai_rate_status. dmg: the estimate
+ * against the target. The rest are in ai_scores. */
 static int32_t ai_rate(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
                        uint16_t id,const uint8_t *mv,unsigned eff,unsigned type,int32_t dmg,int32_t sc)
 {
@@ -3661,7 +3907,10 @@ static int32_t ai_rate(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *a
     const int boost=mate==MOVE_HELPING_HAND,ill=ai[5]==1&&y->status;
     /* Secret Power (ValueHimitunotikara): as the terrain's effect. */
     if(eff==E_SECRET_POWER)eff=terrain_table[terrain_of(b)].effect;
-    else if(eff==E_SLEEP)return sc;
+    else if(eff==E_SLEEP)return ai_rate_status(b,p,ai,pos,target,id,eff,sc);
+    /* Nature Power (ValueSizennotikara): the terrain's move's. */
+    else if(eff==E_NATURE_POWER){const uint16_t as=terrain_table[terrain_of(b)].move;const uint8_t *to=move_row(p,as);
+        return to&&be16(to+26)!=E_NATURE_POWER?ai_rate(b,p,ai,pos,target,mate,as,to,be16(to+26),ai_move_type(ai,as,to),0,sc):sc;}
     /* Speed drops: Icy Wind (ValueKogoerukaze), then Rock Tomb and Mud Shot
      * (ValueKanarazuSubayasaDaun), by who outruns whom. */
     if(id==MOVE_ICY_WIND||id==MOVE_ROCK_TOMB||id==MOVE_MUD_SHOT){
@@ -3821,7 +4070,7 @@ static int32_t ai_rate(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *a
         if(ai[5]==1&&o->recharge)sc=ai_put(p,sc,0x1B3);
         if(o->loafing)sc=ai_put(p,sc,0x1B4);
         return ai_sleeps_on(ai,o)?ai_put(p,sc,0x1B5):sc;}
-    default:return sc;}
+    default:return ai_rate_status(b,p,ai,pos,target,id,eff,sc);}
 }/* mate: the move the partner has already chosen this turn (Struggle, 0xA5, counts
    * as an attack: ValueTedasuke skips 0x163 and 0x165 only), MATE_LEAVES, or 0. */
 static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,uint16_t mate,
@@ -3923,27 +4172,18 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x15]==1&&(ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43||
                 (eff==E_DREAM_EATER&&!(ai[5]==1&&y->status==C3_GB_SLEEP))||
                 (eff==E_OHKO&&(x->level<y->level||(ai[0xC]==1&&y->ability==AB_STURDY)))))can=0x3D;}
-        /* The attacks' hit functions (Hit000 and its kin) refuse what the
-         * type cannot touch; Pain Split's, Fake Out's and Future Sight's do
-         * not ask. */
         /* Hit007 (fightTrainerAiCheckSimerike): a Damp it sees, its own too. */
         if(eff==E_EXPLOSION&&ai[0x15]==1&&ai[0xC]==1&&damp_holder(b)!=NO_MON)can=0x3D;
-        if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&eff!=E_FUTURE_SIGHT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
         /* Teeter Dance (ValueHurahuradansu, Hit199): what the partner has
-         * against confusion; one foe it would confuse is enough. */
-        if(eff==E_TEETER_DANCE){int any=0;const C3GeneralMon *o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
-            for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
-                any|=f&&f->hp&&!(ai[0xC]==1&&f->ability==AB_OWN_TEMPO)&&!(ai[5]==1&&f->confusion)&&!b->safeguard[1-pos/2];}
+         * against confusion. */
+        if(eff==E_TEETER_DANCE){const C3GeneralMon *o=b->active_count>1&&alive(b,pos^1u)?at(b,pos^1u):NULL;
             if(ai[0x13]==1){
                 if(b->active_count>1)sc=ai_add(sc,ai_code(p,0x1C7));
                 if(o&&(live_item(o)==ITEM_PERSIM_BERRY||live_item(o)==ITEM_LUM_BERRY))sc=ai_add(sc,ai_code(p,0x1C8));
                 if(o&&ai[0xC]==1&&o->ability==AB_OWN_TEMPO)sc=ai_add(sc,ai_code(p,0x1C9));
-                if(o)sc=ai_add(sc,ai_code(p,0x1CA));}
-            if(ai[0x15]==1&&!any)can=0x3D;}
+                if(o)sc=ai_add(sc,ai_code(p,0x1CA));}}
         /* Magic Coat (ValueMajikkukooto): on its user's first turn out. */
         if(eff==E_MAGIC_COAT&&ai[0x13]==1&&x->fresh)sc=ai_add(sc,ai_code(p,0x166));
-        /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
-        if(eff==E_ROAR&&ai[0x15]==1&&ai[5]==1&&y&&y->rooted)can=0x3D;
         /* ValueKyouseikoutai: a stage of the target's two up or more (its
          * evasion not under Foresight) 0x1AC, its side's Spikes 0x1AD.. */
         if(eff==E_ROAR&&ai[0x13]==1&&y){int up=0;unsigned laid=b->spikes[1u-pos/2u];
@@ -4124,10 +4364,6 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
                 ill=1;cured|=!(id==MOVE_HEAL_BELL&&ai[0xC]==1&&(m->own_ability?m->own_ability-1u:m->ability)==AB_SOUNDPROOF);}
             if(ai[0x13]==1&&ill)sc=ai_add(sc,ai_code(p,0x161));
             if(ai[0x15]==1&&!cured)can=0x3D;}
-        /* Memento (Hit168): neither stage would drop. */
-        if(eff==E_MEMENTO&&ai[0x15]==1&&y){unsigned ab=ai[0xC]==1?y->ability:0;
-            if(b->mist[target/2]||ab==AB_CLEAR_BODY||ab==AB_WHITE_SMOKE||
-               ((y->stages[0]<=-6||ab==AB_HYPER_CUTTER)&&y->stages[2]<=-6))can=0x3D;}
         /* Destiny Bond, Memento, Grudge (ValueMitizure): the user at 10, 30
          * or 50% HP. Grudge not while it holds one (Hit194). */
         if(eff==E_GRUDGE&&ai[0x15]==1&&ai[5]==1&&x->grudge)can=0x3D;
@@ -4138,6 +4374,9 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(ai[0x15]==1&&eff==E_FAKE_OUT&&!x->fresh)can=0x3D;
         if(ai[0x15]==1&&(eff==E_LIGHT_SCREEN||eff==E_REFLECT)&&b->screens[pos/2u][eff==E_LIGHT_SCREEN])can=0x3D;
         if(ai[0x15]==1&&eff==E_HELPING_HAND&&(b->active_count<2||!alive(b,pos^1u)||(ai[5]==1&&(x->helping||at(b,pos^1u)->helping))))can=0x3D;
+        /* The others that are only ValueToriaezutukae. */
+        if(eff==E_CONFUSE||eff==E_LEECH_SEED||eff==E_PARALYZE||eff==E_FOCUS_ENERGY||eff==E_ATTRACT||eff==E_SAFEGUARD||id==MOVE_SPORE)can=0x3E;
+        if(ai[0x15]==1&&mv&&y&&ai_refuses(b,p,ai,pos,target,id,mv))can=0x3D;
         if(ai[0x13]==1&&mv&&y)sc=ai_rate(b,p,ai,pos,target,mate,id,mv,eff,type,dmg[k],sc);
         sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y){unsigned code=ai_type_against(p,ai,type,y,(int16_t)be16(mv+22));

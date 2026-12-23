@@ -88,6 +88,7 @@ typedef struct Rated { uint16_t id, effect; uint8_t chance; uint16_t power; } Ra
 static C3GeneralBattle rb;
 static C3GeneralMon *rx, *ro, *ry, *rz;
 static uint8_t *rrow;
+static int dull;   /* FOE's species of no type any weather likes */
 static void rate_row(unsigned id, unsigned effect, unsigned chance, unsigned power)
 { uint8_t *m = pack.bytes + 128 + id * 56; memset(m, 0, 56); m[1] = 10; m[4] = 100; m[5] = (uint8_t)chance; p16(m + 22, power); p16(m + 26, effect); }
 static void rate_code(unsigned code, int value) { p32(pack.bytes + pack.ai_value_at + code * 4, (uint32_t)value); }
@@ -103,6 +104,7 @@ static int rate(Rated m, unsigned code, int value, void (*set)(void), int idle)
         rate_code(0x55, idle); rate_code(code, value);
         rate_row(IDLE, 83, 0, 0); rate_row(m.id, m.effect, m.chance, m.power); if (m.id != HELP) rate_row(HELP, 176, 0, 0);
         rate_speed(1, 50); rate_speed(2, 50);
+        if (dull) pack.bytes[128 + C3_FIXTURE_MOVES * 56 + 2 * 284 + 0x30] = pack.bytes[128 + C3_FIXTURE_MOVES * 56 + 2 * 284 + 0x31] = 6;
         make_party(party, 1, 50, 3, 0);
         CHECK(c3_general_battle_begin(&rb, &pack, 0, party, seed, error));
         rx = &rb.party[1][rb.active[1][0]]; ro = &rb.party[1][rb.active[1][1]]; ry = &rb.party[0][rb.active[0][0]]; rz = &rb.party[0][rb.active[0][1]];
@@ -308,8 +310,248 @@ static void check_ratings_more(void)
     bad += rate_fail("leaving", 0, 0x1B2, rate((Rated){HELP, 176, 0, 0}, 0x1B2, -50, set_leaving, 0), -1);
     CHECK(!bad);
 }
-int main(void)
+/* #120, round 119: the status moves' values and refusals. */
+#define BASE(species, off) (pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + (species) * 284 + (off))
+#define ROW(id) (pack.bytes + 128 + (id) * 56)
+static unsigned st_stage; static int st_by; static uint8_t st_type, st_ability; static void (*hit_then)(void);
+static void set_hits(void) { rrow[0x15] = 1; if (hit_then) hit_then(); }
+SET(set_low, rrow[0xF] = 43) SET(set_risen, rrow[0xF] = 42)
+SET(set_follow, rate_row(266, 172, 0, 0); ro->moves[2] = 266; ro->pp[2] = 5) SET(set_follow_nopp, rate_row(266, 172, 0, 0); ro->moves[2] = 266; ro->pp[2] = 0)
+SET(set_follow_gone, rate_row(266, 172, 0, 0); ro->moves[2] = 266; ro->pp[2] = 5; ro->hp = 0) SET(set_follow_self, rate_row(266, 172, 0, 0); rx->moves[2] = 266; rx->pp[2] = 0; ry->moves[2] = 266; ry->pp[2] = 5)
+SET(set_x_stage, rx->stages[st_stage] = (int8_t)st_by) SET(set_x_stage_low, rx->stages[st_stage] = (int8_t)st_by; rrow[0xF] = 50) SET(set_x_seen, rx->stages[6] = 2; rx->identified = 1)
+SET(set_x_others, for (unsigned k = 0; k < 7; ++k) rx->stages[k] = k == st_stage ? 0 : 3) SET(set_y_stage, ry->stages[st_stage] = (int8_t)st_by)
+SET(set_y_others, for (unsigned k = 0; k < 7; ++k) ry->stages[k] = k == st_stage ? 0 : -3)
+SET(set_z_stage, rz->hp = 400; rz->stages[st_stage] = (int8_t)st_by) SET(set_z_stage_gone, rz->stages[st_stage] = (int8_t)st_by) SET(set_o_stage, ro->stages[st_stage] = (int8_t)st_by) SET(set_o_stage_gone, ro->hp = 0; ro->stages[st_stage] = (int8_t)st_by)
+SET(set_y_seen, ry->stages[6] = 2; ry->identified = 1) SET(set_y_seen_blind, ry->stages[6] = 2; ry->identified = 1; rrow[5] = 0) SET(set_y_known, ry->identified = 1) SET(set_y_known_blind, ry->identified = 1; rrow[5] = 0)
+SET(set_y_at4, ry->stages[6] = -2) SET(set_y_at5, ry->stages[6] = -1) SET(set_y_eva2, ry->stages[6] = 2)
+/* Weather: a type or an ability on the bench, a species there, a foe out. */
+SET(set_bench_type, rb.party[1][2] = *ro; rb.party_count[1] = 3; rb.party[1][2].species = 1; rb.party[1][2].hp = 1; BASE(1, 0)[0x30] = st_type)
+SET(set_bench_type2, rb.party[1][2] = *ro; rb.party_count[1] = 3; rb.party[1][2].species = 1; rb.party[1][2].hp = 1; BASE(1, 0)[0x31] = st_type)
+SET(set_bench_type_gone, rb.party[1][2] = *ro; rb.party_count[1] = 3; rb.party[1][2].species = 1; rb.party[1][2].hp = 0; BASE(1, 0)[0x30] = st_type)
+SET(set_bench_type_blind, rrow[0xB] = 0; BASE(2, 0)[0x30] = st_type) SET(set_looks_type, ro->types[0] = st_type) SET(set_foe_type, BASE(1, 0)[0x30] = st_type)
+SET(set_side_ability, ro->ability = st_ability) SET(set_side_ability_blind, ro->ability = st_ability; rrow[0xC] = 0) SET(set_side_own, ro->ability = 1; ro->own_ability = (uint8_t)(st_ability + 1)) SET(set_side_borrowed, ro->ability = st_ability; ro->own_ability = 2)
+SET(set_castform, ro->species = 385) SET(set_castform_foe, ry->species = 385) SET(set_shedinja, ry->species = 303) SET(set_shedinja2, rz->hp = 400; rz->species = 303) SET(set_shedinja_gone, rz->species = 303)
+static uint8_t st_sky; SET(set_sky, rb.weather = st_sky; rb.weather_turns = 5) SET(set_sky_nine, rb.weather = st_sky; rb.weather_turns = 5; ry->ability = 0x0D)
+/* Species stats of the target. */
+static unsigned st_a, st_d, st_sa, st_sd;
+SET(set_base, p16(BASE(1, 0x86), st_a); p16(BASE(1, 0x88), st_d); p16(BASE(1, 0x8A), st_sa); p16(BASE(1, 0x8C), st_sd))
+SET(set_y_fast, rate_speed(1, 51)) SET(set_o_slow, ro->species = 1; ry->species = 2; rate_speed(1, 49)) SET(set_o_slow_gone, ro->species = 1; ry->species = 2; rate_speed(1, 49); ro->hp = 0)
+SET(set_x_slow, rx->species = 1; ry->species = 2; rate_speed(1, 49)) SET(set_y_two6, ry->stages[0] = ry->stages[1] = -6) SET(set_y_dull6, ry->stages[0] = ry->stages[2] = -6) SET(set_y_seen_low, ry->stages[6] = -4; ry->identified = 1)
+SET(set_roll, rate_row(205, 117, 0, 30); rx->moves[2] = 205; rx->pp[2] = 0) SET(set_x_def2, rx->stages[1] = 2)
+SET(set_y_psn_blind, ry->status = C3_GB_POISON; rrow[5] = 0)
+SET(set_bench_sleep, rb.party[0][2].status = C3_GB_SLEEP) SET(set_bench_sleep_blind, rb.party[0][2].status = C3_GB_SLEEP; rrow[5] = 0) SET(set_bench_sleep_gone, rb.party[0][2].status = C3_GB_SLEEP; rb.party[0][2].hp = 0) SET(set_bench_par, rb.party[0][2].status = C3_GB_PARALYSIS)
+SET(set_wobbuffet, ry->species = 202) SET(set_wynaut, ry->species = 360) SET(set_y_refreshed, ry->carried = 287) SET(set_y_chose_refresh, ry->last_move = 287)
+SET(set_x_half, rx->hp = 200) SET(set_x_201, rx->hp = 201) SET(set_x_chesto, rx->held_item = 134) SET(set_x_ill, rx->status = C3_GB_POISON) SET(set_x_ill_blind, rx->status = C3_GB_POISON; rrow[5] = 0)
+SET(set_rain_nine, rb.weather = 2; rb.weather_turns = 5; ry->ability = 0x0D) SET(set_rain_nine_blind, rb.weather = 2; rb.weather_turns = 5; ry->ability = 0x0D; rrow[0xC] = 0)
+SET(set_did_hit, rate_speed(2, 51); ry->carried = 1) SET(set_did_hit_slow, ry->carried = 1) SET(set_did_status, rate_speed(2, 51); ry->carried = IDLE) SET(set_did_none, rate_speed(2, 51)) SET(set_did_first, rate_speed(2, 51); ry->last_move = 1)
+SET(set_chose_status, rate_speed(2, 51); ry->last_move = IDLE) SET(set_chose_status_slow, ry->last_move = IDLE) SET(set_chose_hit, rate_speed(2, 51); ry->last_move = 1) SET(set_chose_dummy, rate_speed(2, 51); ry->last_move = 0x163) SET(set_chose_hidden, rate_speed(2, 51); ry->last_move = 0x165) SET(set_chose_nothing, rate_speed(2, 51); ry->last_move = 0xFFFF) SET(set_did_status2, rate_speed(2, 51); ry->carried = IDLE)
+SET(set_y_tempo, ry->ability = 0x14) SET(set_y_tempo_blind, ry->ability = 0x14; rrow[0xC] = 0)
+SET(set_y_ghost, ry->types[1] = 7) SET(set_y_ghost_blind, ry->types[1] = 7; rrow[0xB] = 0)
+SET(set_did_growl, ry->carried = 2) SET(set_did_tickle, rate_row(321, 205, 0, 0); ry->carried = 321) SET(set_did_swords, rate_row(14, 50, 0, 0); ry->carried = 14) SET(set_did_icy, rate_row(196, 70, 100, 55); ry->carried = 196) SET(set_did_fall, rate_row(319, 62, 0, 0); ry->carried = 319) SET(set_did_dummy, rate_row(0x163, 18, 0, 0); ry->carried = 0x163) SET(set_did_hidden, rate_row(0x165, 18, 0, 0); ry->carried = 0x165)
+SET(set_grass_par, rate_row(78, 67, 0, 0); rb.info.terrain = 0) SET(set_cave_fast, rate_row(247, 72, 100, 80); rb.info.terrain = 7) SET(set_rocks, rate_row(157, 31, 100, 75); rb.info.terrain = 6; rate_speed(2, 51))
+/* For the refusals. */
+SET(set_y_ability, ry->ability = st_ability) SET(set_y_ability_blind, ry->ability = st_ability; rrow[0xC] = 0) SET(set_y_type, ry->types[1] = st_type) SET(set_y_type1, ry->types[0] = st_type) SET(set_y_type_blind, ry->types[1] = st_type; rrow[0xB] = 0)
+SET(set_y_par_blind, ry->status = C3_GB_PARALYSIS; rrow[5] = 0) SET(set_y_conf_blind, ry->confusion = 3; rrow[5] = 0)
+SET(set_y_safe, rb.safeguard[0] = 3) SET(set_x_safe, rb.safeguard[1] = 3) SET(set_y_mist, rb.mist[0] = 3) SET(set_x_mist, rb.mist[1] = 3)
+SET(set_uproar, ro->uproar = 2) SET(set_uproar_deaf, ro->uproar = 2; ry->ability = 0x2B) SET(set_uproar_deaf_blind, ro->uproar = 2; ry->ability = 0x2B; rrow[0xC] = 0) SET(set_uproar_blind, ro->uproar = 2; rrow[5] = 0) SET(set_uproar_gone, rz->uproar = 2) SET(set_uproar_tired, ro->uproar = 2; rx->hp = 9)
+SET(set_y_up, ry->vanish = 1; rx->stats[5] = 300) SET(set_y_up_slow, ry->vanish = 1; ry->stats[5] = 300) SET(set_y_up_even, ry->vanish = 1; ry->stats[5] = 50) SET(set_y_up_blind, ry->vanish = 1; rx->stats[5] = 300; rrow[5] = 0) SET(set_y_up_locked, ry->vanish = 1; rx->stats[5] = 300; ry->locked_by = 3) SET(set_y_up_other, ry->vanish = 1; rx->stats[5] = 300; ry->locked_by = 4)
+SET(set_y_down, ry->vanish = 2; rx->stats[5] = 300) SET(set_y_under, ry->vanish = 3; rx->stats[5] = 300)
+SET(set_y_seeded, ry->seeded_by = 1) SET(set_y_seeded_blind, ry->seeded_by = 1; rrow[5] = 0)
+SET(set_y_last, ry->last_move = IDLE) SET(set_y_last_nopp, ry->last_move = IDLE; ry->pp[0] = 0) SET(set_y_last_gone, ry->last_move = 1) SET(set_y_disabled, ry->last_move = IDLE; ry->disable_turns = 2; ry->disabled_move = 1) SET(set_y_disabled_blind, ry->last_move = IDLE; ry->disable_turns = 2; ry->disabled_move = 1; rrow[5] = 0)
+SET(set_y_encored, ry->last_move = IDLE; ry->encore_turns = 2) SET(set_y_encored_blind, ry->last_move = IDLE; ry->encore_turns = 2; rrow[5] = 0) SET(set_y_last_up, ry->last_move = IDLE; set_y_up())
+SET(set_y_struggled, ry->moves[1] = 165; ry->pp[1] = 5; ry->last_move = 165) SET(set_y_encore, ry->moves[1] = 227; ry->pp[1] = 5; ry->last_move = 227) SET(set_y_mirror, ry->moves[1] = 119; ry->pp[1] = 5; ry->last_move = 119)
+SET(set_y_mean_blind, ry->trapped_by = 3; rrow[5] = 0)
+SET(set_conf_atk, ry->confusion = 3; ry->stages[0] = 6) SET(set_conf_atk5, ry->confusion = 3; ry->stages[0] = 5) SET(set_atk6, ry->stages[0] = 6) SET(set_conf_atk_blind, ry->confusion = 3; ry->stages[0] = 6; rrow[5] = 0)
+SET(set_conf_both, ry->confusion = 3; ry->stages[4] = 6; ry->stages[2] = 6) SET(set_conf_spa, ry->confusion = 3; ry->stages[2] = 6) SET(set_conf_spe, ry->confusion = 3; ry->stages[4] = 6) SET(set_conf_both_blind, ry->confusion = 3; ry->stages[4] = 6; ry->stages[2] = 6; rrow[5] = 0) SET(set_both6, ry->stages[4] = 6; ry->stages[2] = 6)
+SET(set_pair, rx->gender = 0; ry->gender = 1) SET(set_same, rx->gender = ry->gender = 1) SET(set_x_none, rx->gender = 2; ry->gender = 1) SET(set_y_none, rx->gender = 0; ry->gender = 2) SET(set_pair_dull, set_pair(); ry->ability = 0x0C) SET(set_pair_love, set_pair(); ry->love = 1) SET(set_pair_love_blind, set_pair(); ry->love = 1; rrow[5] = 0) SET(set_pair_up, set_pair(); ry->vanish = 1; ry->stats[5] = 900)
+SET(set_y_torment, ry->tormented = 1) SET(set_y_torment_blind, ry->tormented = 1; rrow[5] = 0) SET(set_y_taunt, ry->taunt = 2) SET(set_y_taunt_blind, ry->taunt = 2; rrow[5] = 0)
+SET(set_y_rooted_blind, ry->rooted = 1; rrow[5] = 0) SET(set_x_pumped, rx->focus_energy = 1) SET(set_x_pumped_blind, rx->focus_energy = 1; rrow[5] = 0)
+SET(set_x_399, rx->hp = 399) SET(set_x_asleep, rx->hp = 9; rx->status = C3_GB_SLEEP; rx->status_turns = 3) SET(set_x_asleep_blind, rx->hp = 9; rx->status = C3_GB_SLEEP; rx->status_turns = 3; rrow[5] = 0) SET(set_x_hurt, rx->hp = 9)
+SET(set_y_first6, ry->stages[0] = -6) SET(set_y_second6, ry->stages[1] = -6) SET(set_y_two_down, ry->stages[0] = ry->stages[1] = -2) SET(set_fresh_up, rx->fresh = 1; set_y_up()) SET(set_fresh_ghost, rx->fresh = 1; ry->types[0] = ry->types[1] = 7) SET(set_y_all6, for (unsigned k = 0; k < 7; ++k) ry->stages[k] = -6)
+static unsigned st_k1, st_k2; SET(set_x_max2, rx->stages[st_k1] = rx->stages[st_k2] = 6) SET(set_x_max_one, rx->stages[st_k1] = 6; rx->stages[st_k2] = 5) SET(set_x_max_two, rx->stages[st_k1] = 5; rx->stages[st_k2] = 6)
+static uint16_t st_id; static uint8_t st_range;
+SET(set_wide, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = 0x1D) SET(set_wide_both, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = rz->ability = 0x1D) SET(set_wide_gone, ROW(st_id)[3] = st_range; ry->ability = 0x1D)
+SET(set_sound, ROW(st_id)[16] = 1; ry->ability = 0x2B) SET(set_sound_blind, ROW(st_id)[16] = 1; ry->ability = 0x2B; rrow[0xC] = 0) SET(set_quiet, ry->ability = 0x2B) SET(set_loud, ROW(st_id)[16] = 1)
+SET(set_absorb, ROW(st_id)[2] = st_type; ry->ability = st_ability) SET(set_absorb_blind, ROW(st_id)[2] = st_type; ry->ability = st_ability; rrow[0xC] = 0) SET(set_absorb_frozen, ROW(st_id)[2] = st_type; ry->ability = st_ability; ry->status = C3_GB_FREEZE)
+SET(set_ghost_move, ry->types[0] = ry->types[1] = 7) SET(set_nature_ghost, rate_row(129, 17, 0, 60); rb.info.terrain = 8; ry->types[0] = ry->types[1] = 7) SET(set_nature_par, rate_row(78, 67, 0, 0); rb.info.terrain = 0; ry->status = C3_GB_POISON) SET(set_nature_fine, rate_row(78, 67, 0, 0); rb.info.terrain = 0)
+static unsigned st_fail(const char *what, unsigned i, Rated m, unsigned code, int value, void (*set)(void), int idle, int want)
+{ return (unsigned)rate_fail(what, i, code, rate(m, code, value, set, idle), want); }
+/* The move is refused (0x3D), AI +0x15 set. */
+static unsigned st_no(const char *what, unsigned i, Rated m, void (*set)(void), int want)
+{ hit_then = set; return (unsigned)rate_fail(what, i, 0x3D, rate(m, 0x3D, 50, set_hits, 0), want); }
+static void check_statuses(void)
 {
+    unsigned bad = 0;
+    static const struct { Rated m; uint8_t stage; uint16_t code; } rises[] = {
+        {{14, 50, 0, 0}, 0, 0x1E4}, {{96, 10, 0, 0}, 0, 0x1E4}, {{106, 11, 0, 0}, 1, 0x1E8}, {{112, 51, 0, 0}, 1, 0x1E8}, {{97, 52, 0, 0}, 4, 0x1EC}, {{74, 13, 0, 0}, 2, 0x1F0}, {{294, 53, 0, 0}, 2, 0x1F0},
+        {{133, 54, 0, 0}, 3, 0x1F4}, {{104, 16, 0, 0}, 6, 0x1F8}, {{107, 108, 0, 0}, 6, 0x1F8}, {{322, 206, 0, 0}, 3, 0x1FC}, {{339, 208, 0, 0}, 0, 0x200}, {{349, 212, 0, 0}, 4, 0x204}, {{347, 211, 0, 0}, 3, 0x208}};
+    for (unsigned i = 0; i < sizeof rises / sizeof *rises; ++i) {
+        const Rated m = rises[i].m; const unsigned c = rises[i].code; st_stage = rises[i].stage; st_by = 2;
+        bad += st_fail("rise", i, m, c, 50, set_low, 0, 1) + st_fail("rise", i, m, c, 50, set_risen, 0, 0) + st_fail("rise", i, m, c + 2, 50, set_risen, 0, 1) + st_fail("rise", i, m, c + 2, 50, set_low, 0, 0);
+        bad += st_fail("rise", i, m, c + 1, 50, set_follow, 0, 1) + st_fail("rise", i, m, c + 1, 50, set_follow_nopp, 0, 0) + st_fail("rise", i, m, c + 1, 50, set_follow_gone, 0, 0) + st_fail("rise", i, m, c + 1, 50, set_follow_self, 0, 0);
+        bad += st_fail("rise", i, m, c + 3, 5, set_x_stage, 9, 1) + st_fail("rise", i, m, c + 3, 5, set_x_stage, 10, 0) + st_fail("rise", i, m, c + 3, 5, set_x_stage_low, 9, 1) + st_fail("rise", i, m, c + 3, 50, set_x_others, 0, 0);
+        st_by = -2; bad += st_fail("fell", i, m, c + 3, 50, set_x_stage, 0, 0);
+    }
+    bad += st_fail("rise seen", 0, (Rated){104, 16, 0, 0}, 0x1FB, 50, set_x_seen, 0, 0);
+    {   /* Defense Curl. */
+        const Rated curl = {111, 156, 0, 0};
+        bad += st_fail("curl", 0, curl, 0x20C, 50, set_low, 0, 1) + st_fail("curl", 1, curl, 0x20C, 50, set_risen, 0, 0) + st_fail("curl", 2, curl, 0x20E, 50, set_risen, 0, 1) + st_fail("curl", 3, curl, 0x20E, 50, set_low, 0, 0);
+        bad += st_fail("curl", 4, curl, 0x20F, 5, set_x_def2, 9, 1) + st_fail("curl", 5, curl, 0x20F, 5, set_x_def2, 10, 0) + st_fail("curl", 6, curl, 0x20F, 50, NULL, 0, 0) + st_fail("curl", 7, curl, 0x20D, 50, set_roll, 0, 0);
+        st_stage = 1; st_by = -2; bad += st_fail("curl", 8, curl, 0x20F, 50, set_x_stage, 0, 0);
+        /* With one of them to use, that move must not win the choice: +50 on the curl alone. */
+        for (unsigned i = 0; i < 2; ++i) for (uint32_t seed = 0; seed < 20; ++seed) {
+            const uint16_t with = i ? 301 : 205; rate(curl, 0, 0, NULL, 0); rate_row(with, 117, 0, 30); rate_code(0x20D, 50); rx->moves[2] = with; rx->pp[2] = 5;
+            C3GeneralCommand c; CHECK(c3_general_battle_choose(&rb, &pack, 2, &c) == 1 && c.slot == 1);
+        }
+    }
+    static const struct { Rated m; uint8_t sky; uint16_t code; uint8_t types[3], by[2], harsh, not_type; } skies[] = {
+        {{241, 137, 0, 0}, 1, 0x152, {10, 12, 10}, {0x22, 0x22}, 0, 11}, {{240, 136, 0, 0}, 2, 0x14E, {11, 11, 11}, {0x21, 0x2C}, 0, 10},
+        {{201, 115, 0, 0}, 3, 0x15B, {5, 4, 8}, {0x08, 0x08}, 1, 15}, {{258, 164, 0, 0}, 4, 0x156, {15, 15, 15}, {0, 0}, 1, 5}};
+    for (unsigned i = 0; i < 4; ++i) {
+        const Rated m = skies[i].m; const unsigned c = skies[i].code, h = skies[i].harsh; st_sky = skies[i].sky;
+        bad += st_fail("sky", i, m, c, 50, NULL, 0, 1) + st_fail("sky", i, m, c, 50, set_sky, 0, 0) + st_fail("sky", i, m, c, 50, set_sky_nine, 0, 0) + st_fail("sky up", i, m, c + 3 + h, 50, set_sky, 0, 1) + st_fail("sky up", i, m, c + 3 + h, 50, NULL, 0, 0);
+        bad += st_fail("sky form", i, m, c + 2 + h, 50, set_castform, 0, 1) + st_fail("sky form", i, m, c + 2 + h, 50, set_castform_foe, 0, 0);
+        if (!h) bad += st_fail("sky no bug", i, m, c + 2, 50, set_shedinja, 0, 0);
+        if (h) bad += st_fail("sky bug", i, m, c + 2, 50, set_shedinja, 0, 1) + st_fail("sky bug", i, m, c + 2, 50, set_shedinja2, 0, 1) + st_fail("sky bug", i, m, c + 2, 50, set_shedinja_gone, 0, 0) + st_fail("sky bug", i, m, c + 2, 50, NULL, 0, 0);
+        bad += st_no("sky no", i, m, set_sky, 1) + st_no("sky no", i, m, NULL, 0) + st_no("sky no", i, m, set_sky_nine, 1);
+        st_sky = (uint8_t)(skies[i].sky % 4 + 1); bad += st_no("sky other", i, m, set_sky, 0) + st_fail("sky other", i, m, c, 50, set_sky, 0, 1);
+    }
+    /* FOE itself is a Fire type: out of the way. */
+    dull = 1;
+    for (unsigned i = 0; i < 4; ++i) {
+        const Rated m = skies[i].m; const unsigned c = skies[i].code + 1;
+        for (unsigned k = 0; k < 3; ++k) { st_type = skies[i].types[k];
+            bad += st_fail("sky type", i * 3 + k, m, c, 50, set_bench_type, 0, 1) + st_fail("sky type2", i * 3 + k, m, c, 50, set_bench_type2, 0, 1) + st_fail("sky type gone", i, m, c, 50, set_bench_type_gone, 0, 0) + st_fail("sky type blind", i, m, c, 50, set_bench_type_blind, 0, 0)
+                 + st_fail("sky looks", i, m, c, 50, set_looks_type, 0, 0) + st_fail("sky foe", i, m, c, 50, set_foe_type, 0, 0); }
+        st_type = skies[i].not_type; bad += st_fail("sky not", i, m, c, 50, set_bench_type, 0, 0);
+        for (unsigned k = 0; k < 2 && skies[i].by[k]; ++k) { st_ability = skies[i].by[k];
+            bad += st_fail("sky ability", i * 2 + k, m, c, 50, set_side_ability, 0, 1) + st_fail("sky ability blind", i, m, c, 50, set_side_ability_blind, 0, 0) + st_fail("sky own", i, m, c, 50, set_side_own, 0, 1) + st_fail("sky borrowed", i, m, c, 50, set_side_borrowed, 0, 0); }
+        st_ability = 0; bad += st_fail("sky plain", i, m, c, 50, set_side_ability, 0, 0);
+        st_ability = 0x46; bad += st_fail("sky plain", i, m, c, 50, set_side_ability, 0, 0);
+    }
+    dull = 0;
+    {   /* The drops: by the target's species, and a stage two down. */
+        static const struct { Rated m; uint16_t code, low; uint8_t stage, base[4], even[4]; } drops[] = {
+            {{45, 18, 0, 0}, 0x183, 0x184, 0, {41, 40, 40, 90}, {41, 40, 41, 40}}, {{204, 58, 0, 0}, 0x183, 0x184, 0, {41, 90, 40, 40}, {40, 40, 41, 40}},
+            {{39, 19, 0, 0}, 0x185, 0x186, 1, {40, 41, 90, 40}, {90, 41, 40, 41}}, {{103, 59, 0, 0}, 0x185, 0x186, 1, {40, 41, 90, 40}, {90, 40, 40, 41}},
+            {{313, 62, 0, 0}, 0x187, 0x188, 3, {90, 40, 40, 41}, {40, 41, 90, 41}}, {{319, 62, 0, 0}, 0x187, 0x188, 3, {90, 40, 40, 41}, {40, 41, 90, 40}},
+            {{321, 205, 0, 0}, 0x18C, 0, 0, {41, 40, 40, 90}, {41, 90, 41, 40}}, {{321, 205, 0, 0}, 0x18D, 0, 0, {40, 41, 90, 40}, {90, 41, 40, 41}},
+            {{261, 167, 0, 0}, 0x218, 0, 0, {41, 90, 40, 40}, {41, 40, 41, 40}},
+            {{207, 118, 0, 0}, 0x191, 0, 0, {40, 90, 41, 40}, {41, 40, 41, 90}}, {{207, 118, 0, 0}, 0x192, 0, 0, {41, 40, 90, 90}, {41, 41, 40, 40}},
+            {{260, 166, 0, 0}, 0x194, 0, 0, {41, 90, 40, 40}, {41, 40, 41, 90}}, {{260, 166, 0, 0}, 0x195, 0, 0, {41, 40, 90, 90}, {41, 41, 40, 40}}};
+        for (unsigned i = 0; i < sizeof drops / sizeof *drops; ++i) {
+            const Rated m = drops[i].m; st_a = drops[i].base[0]; st_d = drops[i].base[1]; st_sa = drops[i].base[2]; st_sd = drops[i].base[3];
+            bad += st_fail("drop", i, m, drops[i].code, 50, set_base, 0, 1);
+            st_a = drops[i].even[0]; st_d = drops[i].even[1]; st_sa = drops[i].even[2]; st_sd = drops[i].even[3];
+            bad += st_fail("drop even", i, m, drops[i].code, 50, set_base, 0, 0);
+            if (!drops[i].low) continue;
+            st_stage = drops[i].stage; st_by = -2; bad += st_fail("drop low", i, m, drops[i].low, 50, set_y_stage, 0, 1);
+            st_by = -1; bad += st_fail("drop low", i, m, drops[i].low, 50, set_y_stage, 0, 0) + st_fail("drop others", i, m, drops[i].low, 50, set_y_others, 0, 0);
+        }
+        const Rated flash = {148, 23, 0, 0}, scent = {230, 24, 0, 0}, tickle = {321, 205, 0, 0}, shot = {81, 20, 0, 0}, spore = {178, 60, 0, 0};
+        st_stage = 5; st_by = -2; bad += st_fail("flash", 0, flash, 0x189, 50, set_y_stage, 0, 1); st_by = -1; bad += st_fail("flash", 1, flash, 0x189, 50, set_y_stage, 0, 0) + st_fail("flash", 2, flash, 0x189, 50, set_y_others, 0, 0);
+        bad += st_fail("scent", 0, scent, 0x18A, 50, set_y_eva, 0, 1) + st_fail("scent", 1, scent, 0x18A, 50, NULL, 0, 0) + st_fail("scent", 2, scent, 0x18A, 50, set_y_eva_seen, 0, 0) + st_fail("scent", 3, scent, 0x18B, 50, set_y_at4, 0, 1) + st_fail("scent", 4, scent, 0x18B, 50, set_y_at5, 0, 0);
+        st_stage = 0; st_by = -2; bad += st_fail("tickle", 0, tickle, 0x18E, 50, set_y_all6, 0, 1) + st_fail("tickle", 1, tickle, 0x18E, 50, set_y_stage, 0, 0); st_stage = 1; bad += st_fail("tickle", 2, tickle, 0x18E, 50, set_y_stage, 0, 0);
+        bad += st_fail("tickle", 3, tickle, 0x18E, 50, set_y_two_down, 0, 1);
+        for (unsigned i = 0; i < 2; ++i) { const Rated m = i ? spore : shot;
+            bad += st_fail("slow", i, m, 0x181, 50, set_y_fast, 0, 1) + st_fail("slow", i, m, 0x181, 50, NULL, 0, 0) + st_fail("slow", i, m, 0x182, 50, NULL, 0, 1) + st_fail("slow", i, m, 0x182, 50, set_y_fast, 0, 0) + st_fail("slow own", i, m, 0x181, 50, set_x_slow, 0, 1) + st_fail("slow mate", i, m, 0x181, 50, set_o_slow, 0, 1) + st_fail("slow mate", i, m, 0x181, 50, set_o_slow_gone, 0, 0); }
+    }
+    {
+        const Rated hyp = {95, 1, 0, 0}, yawn = {281, 187, 0, 0}, sporem = {147, 1, 0, 0}, gas = {139, 66, 0, 0}, toxic = {92, 33, 0, 0}, wisp = {261, 167, 0, 0}, moon = {236, 134, 0, 0}, synth = {235, 133, 0, 0}, dawn = {234, 132, 0, 0},
+            recover = {105, 32, 0, 0}, soft = {135, 157, 0, 0}, rest = {156, 37, 0, 0}, disable = {50, 86, 0, 0}, encore = {227, 90, 0, 0}, swagger = {207, 118, 0, 0}, flatter = {260, 166, 0, 0}, mean = {212, 106, 0, 0}, sight = {193, 113, 0, 0},
+            haze = {114, 25, 0, 0}, psych = {244, 143, 0, 0}, mist = {54, 46, 0, 0}, nature = {267, 173, 0, 0}, ray = {109, 49, 0, 0}, seed = {73, 84, 0, 0}, wave = {86, 67, 0, 0}, focus = {116, 47, 0, 0}, attract = {213, 120, 0, 0}, guard = {219, 124, 0, 0},
+            torment = {259, 165, 0, 0}, taunt = {269, 175, 0, 0}, roar = {46, 28, 0, 0}, teeter = {298, 199, 0, 0}, tickle = {321, 205, 0, 0}, memento = {262, 168, 0, 0}, cosmic = {322, 206, 0, 0}, bulk = {339, 208, 0, 0}, calm = {347, 211, 0, 0}, dance = {349, 212, 0, 0},
+            curl = {111, 156, 0, 0}, mini = {107, 108, 0, 0}, sword = {14, 50, 0, 0}, growl = {45, 18, 0, 0}, attack = {5, 0, 0, 40}, quake = {89, 147, 0, 100}, swift = {129, 17, 0, 60}, gust = {16, 149, 0, 40}, pursuit = {228, 128, 0, 40}, ohko = {90, 38, 0, 1}, split = {220, 91, 0, 1},
+            fut = {248, 148, 0, 80}, fake = {252, 158, 0, 40}, magnitude = {222, 126, 0, 1}, surf = {57, 0, 0, 95}, sand = {28, 23, 0, 0}, kinesis = {134, 23, 0, 0}, sun = {241, 137, 0, 0}, poison = {77, 66, 0, 0};
+        const struct { Rated m; uint16_t code; void (*set)(void); int want; } cases[] = {
+            {hyp, 0x14C, NULL, 1}, {hyp, 0x14C, set_y_poison, 0}, {hyp, 0x14C, set_y_psn_blind, 1}, {hyp, 0x14D, set_bench_sleep, 1}, {hyp, 0x14D, set_bench_sleep_blind, 0}, {hyp, 0x14D, set_bench_sleep_gone, 0}, {hyp, 0x14D, set_bench_par, 0}, {hyp, 0x14D, set_y_asleep, 0}, {hyp, 0x3E, NULL, 0},
+            {yawn, 0x14C, NULL, 1}, {yawn, 0x14D, set_bench_sleep, 1}, {sporem, 0x14C, NULL, 0}, {sporem, 0x14D, set_bench_sleep, 0}, {sporem, 0x3E, NULL, 1}, {sporem, 0x3C, NULL, 0}, {hyp, 0x3C, NULL, 1},
+            {gas, 0x215, set_wobbuffet, 1}, {gas, 0x215, set_wynaut, 1}, {gas, 0x215, set_shedinja2, 1}, {gas, 0x215, set_y_shuckle, 1}, {gas, 0x215, set_shedinja_gone, 0}, {gas, 0x215, NULL, 0}, {gas, 0x216, set_y_refreshed, 1}, {gas, 0x216, set_y_chose_refresh, 0}, {gas, 0x216, NULL, 0}, {gas, 0x217, set_wobbuffet, 0}, {gas, 0x219, set_y_refreshed, 0}, {gas, 0x218, set_atk, 0},
+            {toxic, 0x215, set_wobbuffet, 1}, {toxic, 0x216, set_y_refreshed, 1}, {wisp, 0x217, set_wobbuffet, 1}, {wisp, 0x217, NULL, 0}, {wisp, 0x219, set_y_refreshed, 1}, {wisp, 0x219, NULL, 0}, {wisp, 0x215, set_wobbuffet, 0}, {wisp, 0x216, set_y_refreshed, 0},
+            {moon, 0x144, set_sun, 1}, {moon, 0x144, set_rain, 0}, {moon, 0x144, set_sun_nine, 0}, {moon, 0x145, set_x_half, 1}, {moon, 0x145, set_x_201, 0}, {moon, 0x146, set_rain, 1}, {moon, 0x146, set_sand, 1}, {moon, 0x146, set_hail, 1}, {moon, 0x146, set_sun, 0}, {moon, 0x146, NULL, 0}, {moon, 0x146, set_rain_nine, 0}, {moon, 0x146, set_rain_nine_blind, 1},
+            {synth, 0x145, set_x_half, 1}, {dawn, 0x145, set_x_half, 1}, {recover, 0x147, set_x_half, 1}, {recover, 0x147, set_x_201, 0}, {soft, 0x147, set_x_half, 1},
+            {rest, 0x148, set_x_chesto, 1}, {rest, 0x148, set_x_lum, 1}, {rest, 0x148, set_x_nolum, 0}, {rest, 0x148, set_x_persim, 0}, {rest, 0x149, set_x_half, 1}, {rest, 0x149, set_x_201, 0}, {rest, 0x14A, set_x_ill, 1}, {rest, 0x14A, set_x_ill_blind, 0}, {rest, 0x14A, NULL, 0}, {rest, 0x14B, NULL, 1},
+            {disable, 0x19C, set_did_hit, 1}, {disable, 0x19C, set_did_hit_slow, 0}, {disable, 0x19C, set_did_status, 0}, {disable, 0x19C, set_did_none, 0}, {disable, 0x19C, set_did_first, 0},
+            {encore, 0x190, set_chose_status, 1}, {encore, 0x190, set_chose_status_slow, 0}, {encore, 0x190, set_chose_hit, 0}, {encore, 0x190, set_did_none, 0}, {encore, 0x190, set_did_status2, 0}, {encore, 0x190, set_chose_dummy, 0}, {encore, 0x190, set_chose_hidden, 0}, {encore, 0x190, set_chose_nothing, 0},
+            {swagger, 0x193, set_y_tempo, 1}, {swagger, 0x193, set_y_tempo_blind, 0}, {swagger, 0x193, NULL, 0}, {flatter, 0x196, set_y_tempo, 1}, {flatter, 0x196, NULL, 0},
+            {sight, 0x167, set_y_ghost, 1}, {sight, 0x167, set_y_ghost_blind, 0}, {sight, 0x167, NULL, 0}, {sight, 0x168, set_y_eva2, 1}, {sight, 0x168, set_y_eva, 0}, {sight, 0x168, set_y_seen, 0}, {sight, 0x168, set_y_seen_blind, 1}, {sight, 0x169, set_y_known, 1}, {sight, 0x169, set_y_known_blind, 0}, {sight, 0x169, NULL, 0},
+            {mist, 0x1C2, set_did_growl, 1}, {mist, 0x1C2, set_did_tickle, 1}, {mist, 0x1C2, set_did_fall, 1}, {mist, 0x1C2, set_did_swords, 0}, {mist, 0x1C2, set_did_icy, 0}, {mist, 0x1C2, set_did_dummy, 0}, {mist, 0x1C2, set_did_hidden, 0}, {mist, 0x1C2, NULL, 0},
+            {nature, 0x3E, set_grass_par, 0}, {nature, 0x3C, set_grass_par, 1},
+            {ray, 0x3E, NULL, 1}, {seed, 0x3E, NULL, 1}, {wave, 0x3E, NULL, 1}, {focus, 0x3E, NULL, 1}, {attract, 0x3E, NULL, 1}, {guard, 0x3E, NULL, 1}, {ray, 0x3C, NULL, 0}, {taunt, 0x3E, NULL, 0}, {mean, 0x3E, NULL, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            /* The idle move's own 0x3C counts too: give only the rated one its code. */
+            if (cases[i].code == 0x3C) { bad += st_fail("plain", i, cases[i].m, 0x3C, -50, cases[i].set, 0, cases[i].want ? 0 : 1); continue; }
+            bad += st_fail("status", i, cases[i].m, cases[i].code, 50, cases[i].set, 0, cases[i].want);
+        }
+        /* The chance over a code of 1, through Nature Power: a flinch, 100. */
+        bad += st_fail("nature", 0, nature, 0xB0, 1, set_rocks, 0, 1) + st_fail("nature", 1, nature, 0xD7, 1, set_cave_fast, 0, 1);
+        for (unsigned i = 0; i < 11; ++i) { static const char what[] = "ptblcaugsyz"; ill_own = 0; ill_then = NULL; ill_what = what[i];
+            for (unsigned k = 0; k < 9; ++k) bad += st_fail("mean", i * 16 + k, mean, 0x19D + k, 50, set_ill, 0, k == i);
+            if (i < 9) bad += st_fail("mean blind", i, mean, 0x19D + i, 50, set_ill_blind, 0, 0); }
+        for (unsigned k = 0; k < 7; ++k) for (int by = -6; by <= 6; ++by) {
+            const unsigned kind = by >= 4 ? 2 : by >= 2 ? 0 : by <= -4 ? 3 : by <= -2 ? 1 : 9; st_stage = k; st_by = by;
+            if (k && k != 6 && by != 2 && by != -4) continue;
+            /* 0x1B6..: foes 8-9, own 3-4, foes 10-12, own 0-2, own 8-9, foes 3-4, own 10-12, foes 0-2. */
+            static const uint8_t foes[4] = {0, 5, 2, 7}, mine[4] = {4, 1, 6, 3};
+            for (unsigned c = 0; c < 8; ++c) if (k == 0 || c == foes[kind & 3] || c == mine[kind & 3]) {
+                bad += st_fail("haze foe", k * 1000 + (unsigned)(by + 6) * 10 + c, haze, 0x1B6 + c, 50, set_y_stage, 0, kind < 9 && c == foes[kind]);
+                bad += st_fail("haze own", k * 1000 + (unsigned)(by + 6) * 10 + c, haze, 0x1B6 + c, 50, set_x_stage, 0, kind < 9 && c == mine[kind]); }
+            static const uint8_t copied[4] = {0, 2, 1, 3};
+            for (unsigned c = 0; c < 4; ++c) bad += st_fail("psych", k * 1000 + (unsigned)(by + 6) * 10 + c, psych, 0x1BE + c, 50, set_y_stage, 0, kind < 9 && c == copied[kind]);
+        }
+        st_stage = 1; st_by = 2; bad += st_fail("haze z", 0, haze, 0x1B6, 50, set_z_stage, 0, 1) + st_fail("haze z", 1, haze, 0x1B6, 50, set_z_stage_gone, 0, 0) + st_fail("haze o", 0, haze, 0x1BA, 50, set_o_stage, 0, 1) + st_fail("haze o", 1, haze, 0x1BA, 50, set_o_stage_gone, 0, 0) + st_fail("haze seen", 0, haze, 0x1B6, 50, set_y_seen, 0, 0) + st_fail("haze seen", 1, haze, 0x1BD, 50, set_y_seen_low, 0, 1);
+        const struct { Rated m; void (*set)(void); int want; uint8_t arg; } no[] = {
+            {hyp, NULL, 0, 0}, {hyp, set_y_par, 1, 0}, {hyp, set_y_par_blind, 0, 0}, {hyp, set_y_ability, 1, 0x0F}, {hyp, set_y_ability, 1, 0x48}, {hyp, set_y_ability, 0, 0x14}, {hyp, set_y_ability_blind, 0, 0x0F}, {hyp, set_uproar, 1, 0}, {hyp, set_uproar_deaf, 0, 0}, {hyp, set_uproar_deaf_blind, 1, 0}, {hyp, set_uproar_blind, 0, 0}, {hyp, set_uproar_gone, 0, 0}, {hyp, set_y_safe, 1, 0}, {hyp, set_x_safe, 0, 0}, {hyp, set_y_up, 1, 0}, {sporem, set_y_par, 1, 0},
+            {ray, NULL, 0, 0}, {ray, set_y_tempo, 1, 0}, {ray, set_y_tempo_blind, 0, 0}, {ray, set_y_conf, 1, 0}, {ray, set_y_conf_blind, 0, 0}, {ray, set_y_safe, 1, 0}, {ray, set_y_up, 1, 0}, {ray, set_y_par, 0, 0},
+            {teeter, NULL, 0, 0}, {teeter, set_y_tempo, 1, 0}, {teeter, set_y_conf, 1, 0}, {teeter, set_y_safe, 1, 0}, {teeter, set_y_up, 1, 0},
+            {wave, NULL, 0, 0}, {wave, set_y_limber, 1, 0}, {wave, set_y_par, 1, 0}, {wave, set_y_poison, 1, 0}, {wave, set_y_par_blind, 0, 0}, {wave, set_y_safe, 1, 0}, {wave, set_y_up, 1, 0}, {wave, set_y_type, 1, 7}, {wave, set_y_type, 0, 3},
+            {gas, NULL, 0, 0}, {gas, set_y_ability, 1, 0x11}, {gas, set_y_ability_blind, 0, 0x11}, {gas, set_y_par, 1, 0}, {gas, set_y_par_blind, 0, 0}, {gas, set_y_type, 1, 3}, {gas, set_y_type, 1, 8}, {gas, set_y_type1, 1, 3}, {gas, set_y_type, 0, 10}, {gas, set_y_type_blind, 0, 3}, {gas, set_y_safe, 1, 0}, {gas, set_y_up, 1, 0}, {toxic, set_y_type, 1, 8}, {poison, set_y_par, 1, 0},
+            {wisp, NULL, 0, 0}, {wisp, set_y_veil, 1, 0}, {wisp, set_y_par, 1, 0}, {wisp, set_y_par_blind, 0, 0}, {wisp, set_y_type, 1, 10}, {wisp, set_y_type, 0, 3}, {wisp, set_y_safe, 1, 0}, {wisp, set_y_up, 1, 0},
+            {yawn, NULL, 1, 0}, {yawn, set_bench_sleep, 1, 0},
+            {seed, NULL, 0, 0}, {seed, set_y_seeded, 1, 0}, {seed, set_y_seeded_blind, 0, 0}, {seed, set_y_type, 1, 12}, {seed, set_y_type, 0, 11}, {seed, set_y_up, 1, 0}, {seed, set_y_safe, 0, 0},
+            {disable, NULL, 1, 0}, {disable, set_y_last, 0, 0}, {disable, set_y_last_nopp, 1, 0}, {disable, set_y_last_gone, 1, 0}, {disable, set_y_disabled, 1, 0}, {disable, set_y_disabled_blind, 0, 0}, {disable, set_y_last_up, 1, 0}, {disable, set_y_encored, 0, 0}, {disable, set_y_struggled, 0, 0},
+            {encore, NULL, 1, 0}, {encore, set_y_last, 0, 0}, {encore, set_y_last_nopp, 1, 0}, {encore, set_y_last_gone, 1, 0}, {encore, set_y_encored, 1, 0}, {encore, set_y_encored_blind, 0, 0}, {encore, set_y_last_up, 1, 0}, {encore, set_y_disabled, 0, 0}, {encore, set_y_struggled, 1, 0}, {encore, set_y_encore, 1, 0}, {encore, set_y_mirror, 1, 0},
+            {mean, NULL, 0, 0}, {mean, set_y_mean, 1, 0}, {mean, set_y_mean_blind, 0, 0}, {mean, set_y_up, 0, 0}, {sight, NULL, 0, 0}, {sight, set_y_up, 1, 0}, {sight, set_y_known, 0, 0},
+            {swagger, NULL, 0, 0}, {swagger, set_y_tempo, 1, 0}, {swagger, set_y_conf, 0, 0}, {swagger, set_conf_atk, 1, 0}, {swagger, set_conf_atk5, 0, 0}, {swagger, set_atk6, 0, 0}, {swagger, set_conf_atk_blind, 0, 0}, {swagger, set_y_safe, 1, 0}, {swagger, set_y_up, 1, 0},
+            {flatter, NULL, 0, 0}, {flatter, set_y_tempo, 1, 0}, {flatter, set_conf_both, 1, 0}, {flatter, set_conf_spa, 0, 0}, {flatter, set_conf_spe, 0, 0}, {flatter, set_both6, 0, 0}, {flatter, set_conf_both_blind, 0, 0}, {flatter, set_y_safe, 1, 0}, {flatter, set_y_up, 1, 0},
+            {attract, set_pair, 0, 0}, {attract, set_same, 1, 0}, {attract, set_x_none, 1, 0}, {attract, set_y_none, 1, 0}, {attract, set_pair_dull, 1, 0}, {attract, set_pair_love, 1, 0}, {attract, set_pair_love_blind, 0, 0}, {attract, set_pair_up, 1, 0},
+            {torment, NULL, 0, 0}, {torment, set_y_torment, 1, 0}, {torment, set_y_torment_blind, 0, 0}, {torment, set_y_up, 1, 0}, {torment, set_y_taunt, 0, 0}, {taunt, NULL, 0, 0}, {taunt, set_y_taunt, 1, 0}, {taunt, set_y_taunt_blind, 0, 0}, {taunt, set_y_up, 1, 0}, {taunt, set_y_torment, 0, 0},
+            {roar, NULL, 0, 0}, {roar, set_y_ability, 1, 0x15}, {roar, set_y_ability_blind, 0, 0x15}, {roar, set_y_rooted, 1, 0}, {roar, set_y_rooted_blind, 0, 0}, {roar, set_alone, 1, 0}, {roar, set_y_up, 1, 0},
+            {tickle, NULL, 0, 0}, {tickle, set_y_first6, 0, 0}, {tickle, set_y_second6, 0, 0}, {tickle, set_y_all6, 1, 0}, {tickle, set_y_two6, 1, 0}, {tickle, set_y_dull6, 0, 0}, {tickle, set_y_mist, 1, 0}, {tickle, set_y_smoke, 1, 0}, {tickle, set_y_up, 0, 0}, {memento, NULL, 0, 0}, {memento, set_y_first6, 0, 0}, {memento, set_y_all6, 1, 0}, {memento, set_y_dull6, 1, 0}, {memento, set_y_two6, 0, 0}, {memento, set_y_up, 0, 0},
+            {guard, NULL, 0, 0}, {guard, set_x_safe, 1, 0}, {guard, set_y_safe, 0, 0}, {mist, NULL, 0, 0}, {mist, set_x_mist, 1, 0}, {mist, set_y_mist, 0, 0}, {focus, NULL, 0, 0}, {focus, set_x_pumped, 1, 0}, {focus, set_x_pumped_blind, 0, 0},
+            {recover, NULL, 1, 0}, {recover, set_x_399, 0, 0}, {soft, NULL, 1, 0}, {soft, set_x_399, 0, 0}, {moon, NULL, 1, 0}, {moon, set_x_399, 0, 0}, {synth, NULL, 1, 0}, {synth, set_x_399, 0, 0}, {dawn, NULL, 1, 0}, {dawn, set_x_399, 0, 0},
+            {rest, NULL, 1, 0}, {rest, set_x_399, 0, 0}, {rest, set_x_asleep, 1, 0}, {rest, set_x_asleep_blind, 0, 0}, {rest, set_uproar_tired, 1, 0}, {rest, set_x_hurt, 0, 0}, {haze, set_y_up, 0, 0}, {psych, set_y_up, 0, 0},
+            {growl, NULL, 0, 0}, {growl, set_y_first6, 1, 0}, {growl, set_y_second6, 0, 0}, {growl, set_y_mist, 1, 0}, {growl, set_x_mist, 0, 0}, {growl, set_y_smoke, 1, 0}, {growl, set_y_ability, 1, 0x1D}, {growl, set_y_ability, 1, 0x34}, {growl, set_y_ability, 0, 0x33}, {growl, set_y_ability_blind, 0, 0x1D}, {growl, set_y_up, 1, 0},
+            {sand, NULL, 0, 0}, {sand, set_y_ability, 1, 0x33}, {sand, set_y_ability, 0, 0x34}, {kinesis, set_y_acc6, 1, 0}, {kinesis, set_y_acc2, 0, 0},
+            /* What reaches where; who comes first. */
+            {attack, NULL, 0, 0}, {attack, set_y_up, 1, 0}, {attack, set_y_up_slow, 0, 0}, {attack, set_y_up_even, 0, 0}, {attack, set_y_up_blind, 0, 0}, {attack, set_y_up_locked, 0, 0}, {attack, set_y_up_other, 1, 0}, {attack, set_y_down, 1, 0}, {attack, set_y_under, 1, 0}, {attack, set_ghost_move, 1, 0},
+            {gust, set_y_up, 0, 0}, {gust, set_y_down, 1, 0}, {quake, set_y_up, 1, 0}, {quake, set_y_down, 0, 0}, {magnitude, set_y_down, 1, 0}, {surf, set_y_under, 0, 0}, {surf, set_y_down, 1, 0}, {swift, set_y_up, 1, 0},
+            {pursuit, set_y_up, 0, 0}, {pursuit, set_ghost_move, 1, 0}, {ohko, set_y_up, 0, 0}, {ohko, set_ghost_move, 1, 0}, {split, set_y_up, 0, 0}, {split, set_ghost_move, 0, 0}, {fut, set_y_up, 0, 0}, {fut, set_ghost_move, 0, 0},
+            {nature, set_nature_ghost, 1, 0}, {nature, set_nature_par, 1, 0}, {nature, set_nature_fine, 0, 0}};
+        for (unsigned i = 0; i < sizeof no / sizeof *no; ++i) { st_type = st_ability = no[i].arg; bad += st_no("no", i, no[i].m, no[i].set, no[i].want); }
+        bad += st_no("fake", 0, fake, set_fresh_up, 0) + st_no("fake", 1, fake, set_fresh_ghost, 0);
+        /* AI +0x15 clear: nothing is refused. */
+        bad += st_fail("free", 0, hyp, 0x3D, 50, set_y_par, 0, 0) + st_fail("free", 1, attack, 0x3D, 50, set_ghost_move, 0, 0);
+        const struct { Rated m; uint8_t k1, k2; } both[] = {{cosmic, 1, 3}, {bulk, 0, 1}, {calm, 2, 3}, {dance, 0, 4}, {curl, 1, 1}, {mini, 6, 6}, {sword, 0, 0}, {{97, 52, 0, 0}, 4, 4}, {{133, 54, 0, 0}, 3, 3}, {{74, 13, 0, 0}, 2, 2}, {{104, 16, 0, 0}, 6, 6}, {{106, 11, 0, 0}, 1, 1}};
+        for (unsigned i = 0; i < sizeof both / sizeof *both; ++i) { st_k1 = both[i].k1; st_k2 = both[i].k2; st_stage = both[i].k1;
+            bad += st_no("both", i, both[i].m, set_x_max2, 1) + st_no("both none", i, both[i].m, set_x_others, 0) + st_no("both up", i, both[i].m, set_y_up, 0);
+            if (st_k1 != st_k2) bad += st_no("both one", i, both[i].m, set_x_max_one, 0) + st_no("both two", i, both[i].m, set_x_max_two, 0); }
+        /* One foe is enough for a move at several (ranges 2, 4, 6); for one at one, the target must do. */
+        st_id = 45; for (unsigned i = 0; i < 8; ++i) { st_range = (uint8_t)i; const int wide = i == 2 || i == 4 || i == 6;
+            bad += st_no("wide both", i, growl, set_wide_both, 1) + st_no("wide gone", i, growl, set_wide_gone, 1);
+            if (wide) bad += st_no("wide", i, growl, set_wide, 0); }
+        /* Here the code is worth something, so the one it fails on is the target it takes. */
+        st_range = 0; bad += st_no("narrow", 0, growl, set_wide, 1);
+        /* The abilities that take the move, whatever it is. */
+        bad += st_no("sound", 0, growl, set_sound, 1) + st_no("sound", 1, growl, set_sound_blind, 0) + st_no("sound", 2, growl, set_quiet, 0) + st_no("sound", 3, growl, set_loud, 0);
+        const struct { Rated m; uint8_t type, ability; int want, blind, frozen; } takes[] = {
+            {attack, 13, 0x0A, 1, 0, 1}, {attack, 11, 0x0A, 0, 0, 0}, {attack, 11, 0x0B, 1, 0, 1}, {attack, 13, 0x0B, 0, 0, 0}, {attack, 10, 0x12, 1, 0, 0}, {attack, 11, 0x12, 0, 0, 0}, {sun, 10, 0x12, 1, 0, 0}, {ray, 13, 0x0A, 0, 0, 0}, {ray, 11, 0x0B, 0, 0, 0}};
+        for (unsigned i = 0; i < sizeof takes / sizeof *takes; ++i) { st_id = takes[i].m.id; st_type = takes[i].type; st_ability = takes[i].ability;
+            bad += st_no("takes", i, takes[i].m, set_absorb, takes[i].want) + st_no("takes blind", i, takes[i].m, set_absorb_blind, takes[i].blind) + st_no("takes frozen", i, takes[i].m, set_absorb_frozen, takes[i].frozen); }
+    }
+    CHECK(!bad);
+}
+int main(void){
     uint8_t party[6][0x138];
     static C3GeneralBattle b;
 
@@ -577,7 +819,7 @@ int main(void)
                 memset(m, 0, 56); m[1] = 10; m[3] = k == 1 ? 0 : 5; p16(m + 26, rows[k].effect);}
             unsigned picks = 0;
             for (uint32_t seed = 0; seed < 24; ++seed) {
-                make_party(party, 1, 50, 1, 0);
+                make_party(party, 1, 50, 2, 0);   /* a reserve, or Roar is refused */
                 CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
                 C3GeneralMon *f = &b.party[1][b.active[1][0]];
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
@@ -1521,7 +1763,7 @@ int main(void)
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more();
+    check_ratings_more(); check_statuses();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;
