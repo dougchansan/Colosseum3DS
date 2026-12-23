@@ -163,12 +163,14 @@ static int bag_offers_use(const C3GeneralBattle *b, const C3GeneralUi *ui)
 {
     return ui->bag_pocket != C3_GUI_BAG_ITEMS || (ui->bag_entry < b->bag_count && b->bag[ui->bag_entry].use != C3_GB_USE_NONE);
 }
-static void item_refusal(C3GeneralUi *ui, C3GeneralItemCheck r)
+/* The original's lines: fight message 0x75F5, 0x44C6, 0x424D (`party`'s
+ * name), 0x4261. The last three are this port's own. */
+static void item_refusal(C3GeneralUi *ui, const C3GeneralBattle *b, unsigned party, C3GeneralItemCheck r)
 {
     static const char *const text[] = {
-        "", "Items can't be used now.", "That can't be used now.", "A Pokemon in Hyper Mode won't take it.",
-        "It won't have any effect.", "There are none left.", "Choose a move.", "That item can't be used." };
-    snprintf(ui->error, sizeof ui->error, "%s", text[r <= C3_GB_ITEM_INVALID ? r : C3_GB_ITEM_INVALID]);
+        "", "This item can't be used now.", "This item's use is forbidden in\nthe ORRE REGION.", " is in HYPER MODE.\nIt won't take an item.",
+        "It's meaningless to use that item.", "There are none left.", "Choose a move.", "That item can't be used." };
+    snprintf(ui->error, sizeof ui->error, "%s%s", r == C3_GB_ITEM_HYPER && party < b->party_count[0] ? b->party[0][party].name : "", text[r <= C3_GB_ITEM_INVALID ? r : C3_GB_ITEM_INVALID]);
 }
 static void open_bag(C3GeneralUi *ui)
 {
@@ -184,8 +186,8 @@ static int bag_use(C3GeneralUi *ui, const C3BattlePack *pack, const C3GeneralBat
         /* fn_80022050: one ball a turn (message 0x426D); then the Snag
          * Machine's target, a Shadow Pokemon only (0x7716 / 0x7702). */
         unsigned ball = ui->bag_entry, targets[2], t = snag_targets(b, pack, ui->position, ball, targets);
-        if (chosen_before(ui, 2, -1)) { snprintf(ui->error, sizeof ui->error, "Only one ball can be thrown a turn."); return 0; }
-        if (!t) { snprintf(ui->error, sizeof ui->error, "There is no Shadow Pokemon to snag."); return 0; }
+        if (chosen_before(ui, 2, -1)) { snprintf(ui->error, sizeof ui->error, "The SNAG MACHINE is charging\nafter use.\nIt can't be used again right away."); return 0; }
+        if (!t) { snprintf(ui->error, sizeof ui->error, "%s: No! Stop!\nThat's not a SHADOW POKeMON!", b->partner_name[0] ? b->partner_name : "RUI"); return 0; }
         c->kind = 2; c->slot = (uint8_t)ball; c->target = (uint8_t)targets[0];
         if (t > 1) { ui->page = C3_GUI_TARGET; ui->target_cursor = 0; return 0; }
         return 1;
@@ -196,7 +198,7 @@ static int bag_use(C3GeneralUi *ui, const C3BattlePack *pack, const C3GeneralBat
     if (e->use == C3_GB_USE_BATTLE) {
         /* fn_8002217C: on the Pokemon choosing, no party list. */
         C3GeneralItemCheck r = c3_general_battle_item_check(b, ui->position, entry, 0, 0, chosen_before(ui, 4, (int)entry));
-        if (r != C3_GB_ITEM_OK) { item_refusal(ui, r); return 0; }
+        if (r != C3_GB_ITEM_OK) { item_refusal(ui, b, b->active[0][ui->position], r); return 0; }
         c->kind = 4; c->slot = (uint8_t)entry; c->target = b->active[0][ui->position];
         return 1;
     }
@@ -207,7 +209,7 @@ static int bag_use(C3GeneralUi *ui, const C3BattlePack *pack, const C3GeneralBat
         return 0;
     }
     /* No battle use (0x4261), or fn_80023DA8 / the Enigma Berry (0x44C6). */
-    item_refusal(ui, e->use == C3_GB_USE_NONE ? C3_GB_ITEM_NO_EFFECT : C3_GB_ITEM_CANT_USE);
+    item_refusal(ui, b, 255, e->use == C3_GB_USE_NONE ? C3_GB_ITEM_NO_EFFECT : C3_GB_ITEM_CANT_USE);
     return 0;
 }
 
@@ -467,7 +469,7 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             } else if (ui->action_cursor == C3_GUI_ITEMS) {
                 /* SubMain result 1: floor status 0x20 (the fight kind's
                  * useItem) clear refuses the bag with message 0x75F5. */
-                if (!b->info.use_item || b->link || b->info.cpu_side0) item_refusal(ui, C3_GB_ITEM_NOT_NOW);
+                if (!b->info.use_item || b->link || b->info.cpu_side0) item_refusal(ui, b, 255, C3_GB_ITEM_NOT_NOW);
                 else open_bag(ui);
             } else if (ui->action_cursor == C3_GUI_PKMN) {
                 ui->page = C3_GUI_SWITCH; ui->cursor = 0;
@@ -535,7 +537,7 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             unsigned entry = ui->bag_entry, party = ui->cursor % n;
             C3GeneralItemCheck r = c3_general_battle_item_check(b, ui->position, entry, party, 255, chosen_before(ui, 4, (int)entry));
             if (r == C3_GB_ITEM_NEED_MOVE) { ui->page = C3_GUI_BAG_MOVE; ui->target_cursor = party; ui->cursor = 0; }
-            else if (r != C3_GB_ITEM_OK) item_refusal(ui, r);
+            else if (r != C3_GB_ITEM_OK) item_refusal(ui, b, party, r);
             else { C3GeneralCommand *c = &ui->commands[ui->position];
                    c->kind = 4; c->slot = (uint8_t)entry; c->target = (uint8_t)party; submit = 1; }
         }
@@ -547,7 +549,7 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
         else if (pressed & C3_PAD_A) {
             unsigned entry = ui->bag_entry;
             C3GeneralItemCheck r = c3_general_battle_item_check(b, ui->position, entry, ui->target_cursor, ui->cursor, chosen_before(ui, 4, (int)entry));
-            if (r != C3_GB_ITEM_OK) item_refusal(ui, r);
+            if (r != C3_GB_ITEM_OK) item_refusal(ui, b, ui->target_cursor, r);
             else { C3GeneralCommand *c = &ui->commands[ui->position];
                    c->kind = 4; c->slot = (uint8_t)entry; c->target = (uint8_t)(ui->target_cursor | ui->cursor << 4); submit = 1; }
         }

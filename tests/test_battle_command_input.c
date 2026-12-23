@@ -394,7 +394,7 @@ int main(void)
     idle(&l, 30, 1);
     loop_frame(&l, C3_PAD_RIGHT, 1); loop_frame(&l, 0, 1);
     press(&l, C3_PAD_A, 1);
-    CHECK(l.ui.page == C3_GUI_ACTION && l.ui.action_cursor == C3_GUI_ITEMS && l.ui.error[0]);
+    CHECK(l.ui.page == C3_GUI_ACTION && l.ui.action_cursor == C3_GUI_ITEMS && !strcmp(l.ui.error, "This item can't be used now."));
 
     /* ITEMS opens the bag on its ITEMS pocket even with nothing in it; B
      * goes back to the action menu on ITEMS. */
@@ -430,7 +430,7 @@ int main(void)
     press(&l, C3_PAD_A, 1);
     CHECK(l.ui.page == C3_GUI_BAG && l.ui.bag_pocket == C3_GUI_BAG_BALLS); /* the pocket is kept */
     press(&l, C3_PAD_A, 1); press(&l, C3_PAD_A, 1);
-    CHECK(l.ui.page == C3_GUI_BAG && !l.ui.bag_confirm && l.ui.error[0] && l.ui.commands[1].kind == 0);
+    CHECK(l.ui.page == C3_GUI_BAG && !l.ui.bag_confirm && !strcmp(l.ui.error, "The SNAG MACHINE is charging\nafter use.\nIt can't be used again right away.") && l.ui.commands[1].kind == 0);
     press(&l, C3_PAD_B, 1);
     CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 1);
     b.balls[1] = 1;
@@ -510,17 +510,17 @@ int main(void)
     CHECK(l.ui.page == C3_GUI_BAG && !l.ui.bag_confirm && !l.ui.error[0]);
     loop_frame(&l, C3_PAD_UP, 1); loop_frame(&l, 0, 1);
     press(&l, C3_PAD_A, 1); press(&l, C3_PAD_A, 1);
-    CHECK(l.ui.page == C3_GUI_BAG && !l.ui.bag_confirm && l.ui.error[0] && l.ui.bag_entry == 2);
+    CHECK(l.ui.page == C3_GUI_BAG && !l.ui.bag_confirm && !strcmp(l.ui.error, "This item's use is forbidden in\nthe ORRE REGION.") && l.ui.bag_entry == 2);
     loop_frame(&l, C3_PAD_UP, 1); loop_frame(&l, 0, 1); loop_frame(&l, C3_PAD_UP, 1); loop_frame(&l, 0, 1);
     CHECK(l.ui.bag_cursor == 0);
     press(&l, C3_PAD_A, 1); press(&l, C3_PAD_A, 1);
     CHECK(l.ui.page == C3_GUI_BAG_PARTY && !l.ui.error[0]);
     press(&l, C3_PAD_A, 1);
-    CHECK(l.ui.page == C3_GUI_BAG_PARTY && l.ui.error[0] && l.ui.commands[0].kind == 0);
+    CHECK(l.ui.page == C3_GUI_BAG_PARTY && !strcmp(l.ui.error, "It's meaningless to use that item.") && l.ui.commands[0].kind == 0);
     b.party[0][1].hyper = 1; b.party[0][1].hp = 1;
     loop_frame(&l, C3_PAD_DOWN, 1); loop_frame(&l, 0, 1);
     press(&l, C3_PAD_A, 1);
-    CHECK(l.ui.page == C3_GUI_BAG_PARTY && l.ui.error[0] && l.ui.commands[0].kind == 0);
+    CHECK(l.ui.page == C3_GUI_BAG_PARTY && strstr(l.ui.error, " is in HYPER MODE.\nIt won't take an item.") && !strncmp(l.ui.error, b.party[0][1].name, strlen(b.party[0][1].name)) && b.party[0][1].name[0] && l.ui.commands[0].kind == 0);
     /* The Berries pocket (L from ITEMS wraps to BERRIES) lists the berry. */
     press(&l, C3_PAD_B, 1);
     press(&l, C3_PAD_L, 1);

@@ -906,6 +906,22 @@ static void check_items(void)
     it_bag(74, 0, 0, 0); CHECK(given(it_part2) == 74); snprintf(rx->name, sizeof rx->name, "EX"); it_play(); CHECK((e = it_line("Foe EX used\nDIRE HIT to hustle!")) && e->special == 0x1D && rx->focus_energy);
 }
 
+/* The hero's item is used before a trainer chooses: a foe that a potion
+ * takes out of reach is no knock-out (0x3B) any more. */
+static void check_after_item(void)
+{
+    unsigned hits[2] = {0, 0}, without[2] = {0, 0};
+    it_bag(0, 0, 0, 0); CHECK(given(it_nothing) == 0); rate_code(0x3B, 50); ry->hp = 1; rb.party[1][rb.active[1][1]].hp = 0;
+    rb.bag_count = 1; rb.bag[0].item = 21; rb.bag[0].count = 1; it_know(&rb.bag[0]);
+    const C3GeneralBattle from = rb;
+    for (uint32_t seed = 0; seed < 40; ++seed) for (unsigned k = 0; k < 2; ++k) {
+        rb = from; c3_battle_rng_init(&rb.rng, seed * 7919u); C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}}; if (k) { c[0].kind = 4; c[0].target = rb.active[0][0]; }
+        rb.party[1][rb.active[1][0]].stats[5] = 999; CHECK(c3_general_battle_turn(&rb, &pack, c, error));
+        for (uint32_t i = 0; i < rb.event_count; ++i) if (rb.events[i].kind == C3_GB_EVENT_MOVE && rb.events[i].actor == 2) { CHECK(rb.events[i].target < 2); ++(k ? hits : without)[rb.events[i].target]; break; }
+    }
+    CHECK(without[0] == 40 && !without[1] && hits[0] && hits[1] && hits[0] + hits[1] == 40);
+}
+
 int main(void)
 {
     uint8_t party[6][0x138];
@@ -2119,7 +2135,7 @@ int main(void)
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more(); check_statuses(); check_leaving(); check_kinds(); check_aims(); check_items();
+    check_ratings_more(); check_statuses(); check_leaving(); check_kinds(); check_aims(); check_items(); check_after_item();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;

@@ -4853,7 +4853,8 @@ uint8_t c3_general_bag_use_class(uint32_t f)
 int c3_general_bag_item_selects_move(const C3GeneralBagItem *e){return e&&(e->param[4]>>5&1u);}
 /* What fn_80144574 did to the Pokemon (its ItemUsePokemonLog types). */
 enum { IL_SLEEP=1u<<0, IL_POISON=1u<<1, IL_BURN=1u<<2, IL_FREEZE=1u<<3, IL_PARALYSIS=1u<<4,
-       IL_CONFUSION=1u<<5, IL_REVIVE=1u<<6, IL_HP=1u<<7, IL_PP=1u<<8, IL_STAGE=1u<<9, IL_CRITICAL=1u<<10 };
+       IL_CONFUSION=1u<<5, IL_REVIVE=1u<<6, IL_HP=1u<<7, IL_PP=1u<<8, IL_STAGE=1u<<9, IL_CRITICAL=1u<<10,
+       IL_LOVE=1u<<11, IL_GUARD=1u<<12 };
 typedef struct { unsigned mask, hp; int8_t stage[7]; } ItemLog;
 /* fn_80144574 for the effects a battle item has (itemParamGet* layout):
  * +0 bits 1-4 Attack up, bit 5 Dire Hit, bit 7 infatuation; +1 Defense
@@ -4863,13 +4864,14 @@ typedef struct { unsigned mask, hp; int8_t stage[7]; } ItemLog;
  * half; Revive only on a fainted Pokemon, the rest only on a living one);
  * +11 PP for the chosen move or all four (not Struggle or Shadow Rush).
  * Stages rise only on a Pokemon that is out, to +6. Returns whether
- * anything changed. Guard Spec and infatuation are not modelled, nor is a
- * Dire Hit of the hero's (item_unmodelled). */
-static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigned move,ItemLog *log)
+ * anything changed. Dire Hit, infatuation and Guard Spec (the side's Mist,
+ * `mist`, five turns) also need a Pokemon that is out. */
+static int item_effect(C3GeneralMon *y,int out,uint8_t *mist,const C3GeneralBagItem *e,unsigned move,ItemLog *log)
 {
     const uint8_t *q=e->param;
     memset(log,0,sizeof *log);
     if(out&&y->hp){
+        if((q[0]&0x80)&&y->love){y->love=0;log->mask|=IL_LOVE;}
         if((q[0]&0x20)&&!y->focus_energy){y->focus_energy=1;log->mask|=IL_CRITICAL;}   /* joutai 0x0F, Focus Energy's */
         static const uint8_t stage_of[5]={0,1,4,5,2};
         unsigned boost[5]={q[0]>>1&15u,q[1]>>4,q[1]&15u,q[2]>>4,q[2]&15u};
@@ -4877,6 +4879,7 @@ static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigne
             if(!boost[k]||s>=6)continue;
             int next=s+(int)boost[k];if(next>6)next=6;
             log->stage[stage_of[k]]=(int8_t)(next-s);y->stages[stage_of[k]]=(int8_t)next;log->mask|=IL_STAGE;}
+        if((q[3]&0x80)&&!*mist){*mist=5;log->mask|=IL_GUARD;}
     }
     if((q[3]&0x20)&&y->status==C3_GB_SLEEP){y->status=0;y->status_turns=0;log->mask|=IL_SLEEP;}
     if((q[3]&0x10)&&(y->status==C3_GB_POISON||y->status==C3_GB_TOXIC)){y->status=0;y->toxic_count=0;log->mask|=IL_POISON;}
@@ -4903,7 +4906,6 @@ static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigne
     }
     return log->mask!=0;
 }
-static int item_unmodelled(const C3GeneralBagItem *e){return (e->param[0]&0xA0u)||(e->param[3]&0x80u);}
 /* fightSeqGetItemType: 1 a Full Restore, 2 HP, 3 a cure, 4 a Dire Hit, 5 a
  * stage up, 6 a Guard Spec, 7 anything else. */
 static unsigned item_type(const C3GeneralBagItem *e)
@@ -4913,7 +4915,7 @@ static unsigned item_type(const C3GeneralBagItem *e)
 }
 /* itemUse2PokemonSimulation: it would do something to a Pokemon that is out. */
 static int item_helps(const C3GeneralMon *x,const C3GeneralBagItem *e)
-{C3GeneralMon copy=*x;ItemLog log;return e->use!=C3_GB_USE_NONE&&item_effect(&copy,1,e,0,&log);}
+{C3GeneralMon copy=*x;uint8_t mist=0;ItemLog log;return e->use!=C3_GB_USE_NONE&&item_effect(&copy,1,&mist,e,0,&log);}
 /* fn_80211E18 for a trainer's item (scripts lbl_80375E24 by its type): "<title>
  * <name> used <item>!" (0x769C), its special on the Pokemon, then the HP
  * and 0x76B7 (a Full Restore's too), a cure's line (table 0x80279E30: the
@@ -4929,7 +4931,7 @@ static int use_trainer_item(C3GeneralBattle *b,unsigned a,C3GeneralCommand c)
     const unsigned type=item_type(e);const uint32_t used=b->event_count+1u;
     if(!say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s\nused %s!",s?b->info.title:b->info.side0_title,s?b->info.trainer:b->info.side0_trainer,e->name))return 0;
     --e->count;++e->used;
-    if(!item_effect(y,1,e,0,&log))return 1;
+    if(!item_effect(y,1,&b->mist[s],e,0,&log))return 1;
     if(type==5){unsigned k=0;while(k<6&&!log.stage[k])++k;
         if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"Using %s, the %s\nof %s %srose!",e->name,stat[k],who(b,a),log.stage[k]>1?"sharply ":""))return 0;
         if(used<b->event_count){b->events[used].special=1;b->events[used].stat=(int8_t)k;b->events[used].stat_delta=log.stage[k];}
@@ -4962,20 +4964,18 @@ C3GeneralItemCheck c3_general_battle_item_check(const C3GeneralBattle *cb,unsign
     /* fn_80121ADC(pokemon, 0x3E): a Pokemon in Hyper Mode takes no item. */
     if(y->hyper)return C3_GB_ITEM_HYPER;
     if(c3_general_bag_item_selects_move(e)&&(move>3||!y->moves[move]))return C3_GB_ITEM_NEED_MOVE;
-    if(item_unmodelled(e))return C3_GB_ITEM_CANT_USE;
-    C3GeneralMon copy=*y;ItemLog log;
-    return item_effect(&copy,hero_position(b,party)!=NO_MON,e,move,&log)?C3_GB_ITEM_OK:C3_GB_ITEM_NO_EFFECT;
+    C3GeneralMon copy=*y;uint8_t mist=b->mist[0];ItemLog log;
+    return item_effect(&copy,hero_position(b,party)!=NO_MON,&mist,e,move,&log)?C3_GB_ITEM_OK:C3_GB_ITEM_NO_EFFECT;
 }
-/* fn_80211E18 for the hero's item: "<hero> used <item>!" (trainer name
- * control 0x13, item name 0x29), then what it did (fn_800216E8's choice,
- * table lbl_80266C7C: the first effect in the order sleep, poison, burn,
- * freeze, paralysis, confusion, Revive, HP, PP gives the line; a cure and
- * a second effect of another group give message 0x4201; X items use
- * lbl_80266D78). The item leaves the bag here, when the action runs, not
- * when it was chosen; a Pokemon that fainted first never runs it. */
+/* The hero's item. The original uses it in the bag as it is chosen, before
+ * a trainer's AI chooses (gs_title.c fn_80021B14, fn_80023B9C), and says
+ * there what it did; here "<hero> used <item>!" goes before that line. The
+ * line: an X item's from lbl_80266D78 (Mist, accuracy, Sp. Atk, Defense,
+ * Speed, Dire Hit, Attack), else fn_800216E8's from lbl_80266C7C, the first
+ * of sleep, poison, burn, freeze, paralysis, confusion, infatuation,
+ * Revive, HP, PP; a cure and a second effect of another group give 0x4201. */
 static int use_bag_item(C3GeneralBattle *b,unsigned a,C3GeneralCommand c)
 {
-    if(a/2u||b->info.cpu_side0)return use_trainer_item(b,a,c);
     if(c.slot>=b->bag_count)return 1;
     C3GeneralBagItem *e=&b->bag[c.slot];
     unsigned party=e->use==C3_GB_USE_BATTLE?b->active[0][a]:c.target&15u;
@@ -4984,29 +4984,34 @@ static int use_bag_item(C3GeneralBattle *b,unsigned a,C3GeneralCommand c)
     const char *w=b->side_name[0][0]?b->side_name[0]:"Player";
     if(!say(b,C3_GB_EVENT_MESSAGE,a,255,0,"%s used %s %s!",w,strchr("AEIOU",e->name[0])?"an":"a",e->name))return 0;
     unsigned pos=hero_position(b,party);ItemLog log;C3GeneralMon before=*y;
-    if(y->hyper||item_unmodelled(e)||!item_effect(y,pos!=NO_MON,e,c.target>>4,&log)){
-        *y=before;return say(b,C3_GB_EVENT_MESSAGE,a,255,0,"It won't have any effect.");}
+    if(y->hyper||!item_effect(y,pos!=NO_MON,&b->mist[0],e,c.target>>4,&log)){
+        *y=before;return say(b,C3_GB_EVENT_MESSAGE,a,255,0,"It's meaningless to use that item.");}
     --e->count;++e->used;
-    if(log.mask&IL_STAGE){
-        static const char *const rose[7]={"ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED","accuracy","evasiveness"};
-        for(unsigned s=0;s<7;++s)if(log.stage[s]){unsigned first=b->event_count;
-            if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s %srose!",y->name,rose[s],log.stage[s]>1?"sharply ":""))return 0;
-            if(b->event_count>first){b->events[first].stat=(int8_t)s;b->events[first].stat_delta=log.stage[s];}}
+    if(log.mask&IL_GUARD)return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"The allied team became shrouded\nin MIST!");
+    if(log.mask&(IL_STAGE|IL_CRITICAL)){
+        static const struct{uint8_t stat;const char *name;}rose[5]={{5,"ACCURACY"},{2,"SP. ATK"},{1,"DEFENSE"},{4,"SPEED"},{0,"ATTACK"}};
+        unsigned k=0;while(k<4&&!log.stage[rose[k].stat])++k;
+        if(k==4&&(log.mask&IL_CRITICAL))return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is getting pumped!",y->name);
+        const unsigned first=b->event_count;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s\nincreased!",y->name,rose[k].name))return 0;
+        if(b->event_count>first){b->events[first].stat=(int8_t)rose[k].stat;b->events[first].stat_delta=log.stage[rose[k].stat];}
+        return 1;
     }
-    static const struct { unsigned bit; int group; const char *text; } line[9]={
-        {IL_SLEEP,0," woke up!"},{IL_POISON,1," was cured of its poisoning."},{IL_BURN,2,"'s burn was healed."},
-        {IL_FREEZE,3," was thawed out."},{IL_PARALYSIS,4," was cured of paralysis."},
-        {IL_CONFUSION,5," snapped out of its confusion."},{IL_REVIVE,-1," was revived!"},
-        {IL_HP,7,"'s HP was restored."},{IL_PP,-1,"'s PP was restored."}};
+    static const struct { unsigned bit; int group; const char *text; } line[10]={
+        {IL_SLEEP,0," woke up."},{IL_POISON,1," was cured of its\npoisoning."},{IL_BURN,2,"'s burn was healed."},
+        {IL_FREEZE,3," was thawed out."},{IL_PARALYSIS,4," was cured of\nparalysis."},
+        {IL_CONFUSION,5," snapped out of its\nconfusion."},{IL_LOVE,6," got over its\ninfatuation."},{IL_REVIVE,-1," regained health."},
+        {IL_HP,7," regained health\nby "},{IL_PP,-1,"PP was restored."}};
     unsigned k=0;
-    while(k<9&&!(log.mask&line[k].bit))++k;
-    if(k==9)return 1;
-    const char *text=line[k].text;
-    if(line[k].group>=0)for(unsigned j=k+1;j<9;++j)
-        if((log.mask&line[j].bit)&&line[j].group>=0&&line[j].group!=line[k].group){text="'s HP and condition were restored.";break;}
+    while(k<10&&!(log.mask&line[k].bit))++k;
+    if(k==10)return 1;
+    const char *text=line[k].text;char by[32];
+    if(line[k].bit==IL_HP){snprintf(by,sizeof by,"%s%u!",text,log.hp);text=by;}
+    if(line[k].group>=0)for(unsigned j=k+1;j<10;++j)
+        if((log.mask&line[j].bit)&&line[j].group>=0&&line[j].group!=line[k].group){text=" became healthy.";break;}
     /* An HP change on a Pokemon that is out moves its gauge. */
     int gauge=pos!=NO_MON&&(log.mask&(IL_HP|IL_REVIVE));
-    return say(b,gauge?C3_GB_EVENT_HP:C3_GB_EVENT_MESSAGE,gauge?pos:a,gauge?pos:255,0,"%s%s",y->name,text);
+    return say(b,gauge?C3_GB_EVENT_HP:C3_GB_EVENT_MESSAGE,gauge?pos:a,gauge?pos:255,0,"%s%s",line[k].bit==IL_PP?"":y->name,text);
 }
 
 /* ---- turns --------------------------------------------------------------- */
@@ -5569,7 +5574,7 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);if(!enter_field(b,pos))return 0;
         }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
         else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!call_pokemon(b,p,pos))return 0;}
-        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
+        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if((pos/2u||b->info.cpu_side0)&&!use_trainer_item(b,pos,cmd[pos]))return 0;}
         else{if(!use_move(b,p,pos,cmd[pos],acted))return 0;
             if(b->passing){b->run=*r;return 1;}
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
@@ -5650,7 +5655,9 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 others+=nf;
                 cmd[pos].kind=0;cmd[pos].slot=(uint8_t)(m->rampage-1u);cmd[pos].target=255;
                 if(lm&&lm[3]==0&&others>=2)cmd[pos].target=m->lock_target;
-                else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
+                else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}
+        /* The hero's items act before a trainer chooses. */
+        if(human&&!link)for(unsigned pos=0;pos<b->active_count;++pos)if(alive(b,pos)&&cmd[pos].kind==4&&!use_bag_item(b,pos,cmd[pos]))goto failed;}
     if(!order_actors(b,p,cmd,1,run.order))goto failed;
     memcpy(b->acting,run.order,4);
     /* fn_80211A78, before the first action, a switch or an item too: in the

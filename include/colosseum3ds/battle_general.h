@@ -269,7 +269,8 @@ typedef struct C3GeneralTurnRun {
  * balls[] (the Snag Machine). use is the item row's battleUseFunc
  * (ItemDataBios +0x20), param its itemEffectParam row (16 bytes,
  * itemParamGet*), filled by c3_battle_story_prepare_bag. count drops and
- * used rises only when the item's action runs in the turn. */
+ * used rises when the item is used: the hero's at the turn's start, before
+ * a trainer chooses, a trainer's when its action runs. */
 #define C3_GB_BAG 66u
 #define C3_GB_TRAINER_BAG 8u
 enum {
@@ -291,7 +292,7 @@ typedef struct C3GeneralBagItem {
 typedef enum {
     C3_GB_ITEM_OK,
     C3_GB_ITEM_NOT_NOW,    /* floor status 0x20 (FightKindData useItem) clear: fight message 0x75F5 */
-    C3_GB_ITEM_CANT_USE,   /* no battle use, or one the engine does not model */
+    C3_GB_ITEM_CANT_USE,   /* no battle use */
     C3_GB_ITEM_HYPER,      /* the Pokemon is in Hyper Mode: P*DA message 0x424D */
     C3_GB_ITEM_NO_EFFECT,  /* message 0x4261 */
     C3_GB_ITEM_NONE_LEFT,  /* every one left is already chosen this turn */

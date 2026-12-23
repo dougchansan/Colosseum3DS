@@ -76,19 +76,19 @@ Converters need the HSD parser as an LF export of the pinned commit
   ball a turn, 0x426D), fn_80023DA8 refuses (0x44C6). Refusals: Hyper Mode
   (0x424D), no effect (0x4261). Effects follow fn_80144574 on the
   itemEffectParam row (HP 255 all / 254 half; Revive only on a fainted
-  Pokemon; cures; PP; stages to +6). Not modelled: Dire Hit, Guard Spec,
-  the flutes' infatuation cure and the Enigma Berry (refused as unusable),
+  Pokemon; cures, infatuation too; PP; stages to +6; Dire Hit; Guard Spec,
+  five turns of Mist). Not modelled: the Enigma Berry (refused as unusable),
   friendship changes, and the full-party/full-box ball refusal (0x4416).
-- Item turns: the action is in bracket 1 (lbl_80375BB8), before calls,
-  switches and moves. It shows "<hero> used <item>!" (fn_80211E18) and the
-  effect line (fn_800216E8, table lbl_80266C7C), and the item leaves the
-  bag then, so a Pokemon that fainted first keeps it. The original applies
-  a non-ball item in the bag menu itself and takes it out there
-  (gs_title.c fn_80023B9C, menuPokemon.c fn_80018594); only balls are
-  taken when the action runs (fight_range_80211A00.c fn_80211E18,
-  heroItemDecItemDataId when the use-slot flag is 0). Since items act
-  first, the outcome is the same; the port shows the effect line after the
-  "used" line instead of in the bag.
+- Item turns: the original uses a non-ball item in the bag menu itself as
+  it is chosen, says there what it did and takes it out (gs_title.c
+  fn_80023B9C and fn_80021B14, menuPokemon.c fn_80018594), so a trainer
+  chooses after it. The port does so at the turn's start, before the
+  trainer's AI: "<hero> used <item>!" (the port's own line), then the
+  original's effect line (fn_800216E8, table lbl_80266C7C; X items
+  lbl_80266D78). A ball's action is in bracket 1 (lbl_80375BB8), before
+  calls, switches and moves, and only then is it taken (fn_80211E18,
+  heroItemDecItemDataId when the use-slot flag is 0). A trainer's item is
+  used in bracket 1 too (battle-rules-lane.md).
 - Messages: the log is timed; only a held message (the partner's Shadow
   notice) shows "A: next".
 - A different species sent out swaps only that pack (about 0.4 s).

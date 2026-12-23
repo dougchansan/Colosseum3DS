@@ -976,10 +976,11 @@ static void bag_items(void)
         CHECK(c3_general_battle_item_check(&b, 0, HYPER_POTION, 0, 0, 0) == C3_GB_ITEM_OK);
         C3GeneralCommand c[2] = {{4, HYPER_POTION, 0}, tackle};
         CHECK(c3_general_battle_turn(&b, &pack, c, error));
-        uint32_t used = find_text(&b, "WES used a HYPER POTION!", 0), restored = find_text(&b, "HERO's HP was restored.", 0);
+        uint32_t used = find_text(&b, "WES used a HYPER POTION!", 0), restored = find_part(&b, "HERO regained health\nby ");
         CHECK(used != UINT32_MAX && restored == used + 1);
         CHECK(b.events[restored].kind == C3_GB_EVENT_HP && b.events[restored].actor == 0);
         CHECK(b.events[restored].hp[0] == (max < 210 ? max : 210));
+        char by[64]; snprintf(by, sizeof by, "HERO regained health\nby %u!", (max < 210 ? max : 210) - 10u); CHECK(!strcmp(b.events[restored].text, by));
         for (uint32_t i = 0; i < used; ++i) CHECK(b.events[i].kind != C3_GB_EVENT_MOVE);
         CHECK(b.bag[HYPER_POTION].count == 2 && b.bag[HYPER_POTION].used == 1);
         /* #120: an item instead of a move ends Fury Cutter's run
@@ -1004,7 +1005,7 @@ static void bag_items(void)
         CHECK(c3_general_battle_item_check(&b, 1, REVIVE, 2, 0, 0) == C3_GB_ITEM_OK);
         C3GeneralCommand c[2] = {tackle, {4, REVIVE, 2}};
         CHECK(c3_general_battle_turn(&b, &pack, c, error));
-        CHECK(find_text(&b, "WES used a REVIVE!", 0) != UINT32_MAX && find_text(&b, "HERO was revived!", 0) != UINT32_MAX);
+        CHECK(find_text(&b, "WES used a REVIVE!", 0) != UINT32_MAX && find_text(&b, "HERO regained health.", 0) != UINT32_MAX);
         CHECK(b.party[0][2].hp == b.party[0][2].max_hp / 2 && b.bag[REVIVE].count == 0 && b.bag[REVIVE].used == 1);
         /* None left: the bag entry can't be chosen again. */
         b.party[0][2].hp = 0;
@@ -1015,7 +1016,7 @@ static void bag_items(void)
         CHECK(c3_general_battle_item_check(&b, 0, ANTIDOTE, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT);
         C3GeneralCommand c[2] = {{4, ANTIDOTE, 1}, tackle};
         CHECK(c3_general_battle_turn(&b, &pack, c, error));
-        CHECK(find_text(&b, "HERO was cured of its poisoning.", 0) != UINT32_MAX);
+        CHECK(find_text(&b, "HERO was cured of its\npoisoning.", 0) != UINT32_MAX);
         CHECK(b.party[0][1].status == 0 && b.party[0][1].toxic_count == 0 && b.bag[ANTIDOTE].used == 1);
     }
     {   /* An Ether restores the chosen move only; without a move it asks for one. */
@@ -1024,13 +1025,13 @@ static void bag_items(void)
         CHECK(c3_general_battle_item_check(&b, 0, ETHER, 0, 3, 0) == C3_GB_ITEM_NEED_MOVE); /* an empty slot */
         C3GeneralCommand c[2] = {{4, ETHER, 0 | 1 << 4}, tackle};
         CHECK(c3_general_battle_turn(&b, &pack, c, error));
-        CHECK(b.party[0][0].pp[1] == 11 && b.party[0][0].pp[0] <= 1 && find_text(&b, "HERO's PP was restored.", 0) != UINT32_MAX);
+        CHECK(b.party[0][0].pp[1] == 11 && b.party[0][0].pp[0] <= 1 && find_text(&b, "PP was restored.", 0) != UINT32_MAX);
     }
     {   /* X Attack on the Pokemon choosing: Attack +1 with the stage event. */
         b = start;
         C3GeneralCommand c[2] = {{4, X_ATTACK, 5}, tackle}; /* the target is the user's own slot */
         CHECK(c3_general_battle_turn(&b, &pack, c, error));
-        uint32_t rose = find_text(&b, "HERO's ATTACK rose!", 0);
+        uint32_t rose = find_text(&b, "HERO's ATTACK\nincreased!", 0);
         CHECK(rose != UINT32_MAX && b.events[rose].stat == 0 && b.events[rose].stat_delta == 1 && b.party[0][0].stages[0] == 1);
         b = start; b.party[0][0].stages[0] = 6;
         CHECK(c3_general_battle_item_check(&b, 0, X_ATTACK, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT);
@@ -1053,7 +1054,6 @@ static void bag_items(void)
     {   /* Refusals. */
         b = start;
         b.party[0][0].hp = 10;
-        CHECK(c3_general_battle_item_check(&b, 0, DIRE_HIT, 0, 0, 0) == C3_GB_ITEM_CANT_USE);   /* not modelled */
         CHECK(c3_general_battle_item_check(&b, 0, POKE_DOLL, 0, 0, 0) == C3_GB_ITEM_CANT_USE);  /* fn_80023DA8 */
         CHECK(c3_general_battle_item_check(&b, 0, HP_UP, 0, 0, 0) == C3_GB_ITEM_CANT_USE);     /* no battleUseFunc */
         CHECK(c3_general_battle_item_check(&b, 0, 40, 0, 0, 0) == C3_GB_ITEM_INVALID);
@@ -1089,12 +1089,45 @@ static void bag_items(void)
         CHECK(c3_general_battle_turn(&b, &pack, item, error));
         CHECK(b.bag[HYPER_POTION].count == 3 && !b.bag[HYPER_POTION].used && find_part(&b, "WES used") == UINT32_MAX);
     }
+    {   /* What each item says (lbl_80266C7C and lbl_80266D78), and does. */
+        enum { NONE, LOVE = 1, CONFUSED = 2 };
+        static const struct { uint8_t at, value, at2, value2, status, other; uint8_t use; const char *line; } says[] = {
+            {3, 0x20, 0, 0, C3_GB_SLEEP, NONE, C3_GB_USE_MEDICINE, "HERO woke up."}, {3, 0x10, 0, 0, C3_GB_POISON, NONE, C3_GB_USE_MEDICINE, "HERO was cured of its\npoisoning."}, {3, 0x08, 0, 0, C3_GB_BURN, NONE, C3_GB_USE_MEDICINE, "HERO's burn was healed."},
+            {3, 0x04, 0, 0, C3_GB_FREEZE, NONE, C3_GB_USE_MEDICINE, "HERO was thawed out."}, {3, 0x02, 0, 0, C3_GB_PARALYSIS, NONE, C3_GB_USE_MEDICINE, "HERO was cured of\nparalysis."}, {3, 0x3F, 0, 0, 0, CONFUSED, C3_GB_USE_MEDICINE, "HERO snapped out of its\nconfusion."},
+            {0, 0x80, 0, 0, 0, LOVE, C3_GB_USE_MEDICINE, "HERO got over its\ninfatuation."}, {3, 0x3F, 0, 0, C3_GB_BURN, CONFUSED, C3_GB_USE_MEDICINE, "HERO became healthy."}, {3, 0x3F, 0, 0x80, 0, LOVE | CONFUSED, C3_GB_USE_MEDICINE, "HERO became healthy."},
+            {3, 0x3F, 10, 255, C3_GB_PARALYSIS, NONE, C3_GB_USE_MEDICINE, "HERO became healthy."}, {3, 0x3F, 11, 5, C3_GB_PARALYSIS, NONE, C3_GB_USE_MEDICINE, "HERO was cured of\nparalysis."},
+            {0, 0x20, 0, 0x20, 0, NONE, C3_GB_USE_BATTLE, "HERO is getting pumped!"}, {3, 0x80, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "The allied team became shrouded\nin MIST!"},
+            {1, 0x10, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "HERO's DEFENSE\nincreased!"}, {1, 0x01, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "HERO's SPEED\nincreased!"}, {2, 0x10, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "HERO's ACCURACY\nincreased!"}, {2, 0x01, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "HERO's SP. ATK\nincreased!"},
+            /* Two at once: the table's order. */
+            {0, 0x22, 0, 0x22, 0, NONE, C3_GB_USE_BATTLE, "HERO is getting pumped!"}, {0, 0x20, 1, 0x01, 0, NONE, C3_GB_USE_BATTLE, "HERO's SPEED\nincreased!"}, {2, 0x11, 0, 0, 0, NONE, C3_GB_USE_BATTLE, "HERO's ACCURACY\nincreased!"}, {3, 0x80, 2, 0x10, 0, NONE, C3_GB_USE_BATTLE, "The allied team became shrouded\nin MIST!"}};
+        for (unsigned i = 0; i < sizeof says / sizeof *says; ++i) {
+            b = start; put_bag(&b, 8, 90, 2, says[i].use, "ODD ITEM", says[i].at, says[i].value); if (says[i].value2) b.bag[8].param[says[i].at2] = says[i].value2;
+            C3GeneralMon *m = &b.party[0][0]; m->hp = m->max_hp / 2; m->pp[0] = 1; m->status = says[i].status; m->status_turns = says[i].status == C3_GB_SLEEP ? 3 : 0; m->confusion = says[i].other & CONFUSED ? 3 : 0; m->love = says[i].other & LOVE ? 3 : 0;
+            CHECK(c3_general_battle_item_check(&b, 0, 8, 0, 0, 0) == C3_GB_ITEM_OK && b.mist[0] == 0 && !m->focus_energy && m->status == says[i].status);
+            C3GeneralCommand c[2] = {{4, 8, 0}, tackle}; CHECK(c3_general_battle_turn(&b, &pack, c, error));
+            if (strcmp(b.events[0].text, "WES used an ODD ITEM!") || strcmp(b.events[1].text, says[i].line)) fprintf(stderr, "case says %u: [%s] [%s]\n", i, b.events[0].text, b.events[1].text);
+            CHECK(!strcmp(b.events[0].text, "WES used an ODD ITEM!") && !strcmp(b.events[1].text, says[i].line) && b.bag[8].count == 1 && b.bag[8].used == 1);
+            CHECK(find_part(&b, "ncreased") == (strstr(says[i].line, "ncreased") ? 1u : UINT32_MAX));
+            CHECK(!m->love && m->focus_energy == ((b.bag[8].param[0] & 0x20) != 0) && b.mist[0] == (b.bag[8].param[3] & 0x80 ? 4 : 0) && !b.mist[1]);
+        }
+        /* None of these when it is so already, or for one in reserve. */
+        b = start; put_bag(&b, 8, 73, 1, C3_GB_USE_BATTLE, "GUARD SPEC.", 3, 0x80); b.mist[0] = 1;
+        CHECK(c3_general_battle_item_check(&b, 0, 8, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT); b.mist[0] = 0; b.mist[1] = 3; CHECK(c3_general_battle_item_check(&b, 0, 8, 0, 0, 0) == C3_GB_ITEM_OK);
+        CHECK(c3_general_battle_item_check(&b, 0, DIRE_HIT, 0, 0, 0) == C3_GB_ITEM_OK); b.party[0][0].focus_energy = 1; CHECK(c3_general_battle_item_check(&b, 0, DIRE_HIT, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT);
+        put_bag(&b, 8, 41, 1, C3_GB_USE_MEDICINE, "RED FLUTE", 0, 0x80); CHECK(c3_general_battle_item_check(&b, 0, 8, 0, 0, 0) == C3_GB_ITEM_NO_EFFECT);
+        b.party[0][2].love = 3; CHECK(c3_general_battle_item_check(&b, 0, 8, 2, 0, 0) == C3_GB_ITEM_NO_EFFECT);
+        {   /* Another item leaves an infatuation. */
+            b = start; b.party[0][0].love = 3; b.party[1][b.active[1][0]].hp = b.party[1][b.active[1][0]].max_hp = 900; C3GeneralCommand x[2] = {{4, X_ATTACK, 0}, tackle}; CHECK(c3_general_battle_turn(&b, &pack, x, error) && b.party[0][0].love == 3); }
+        /* Both give the one potion's worth to the same Pokemon: the second does nothing and stays. */
+        b = start; b.party[0][0].hp = max - 1; C3GeneralCommand c[2] = {{4, HYPER_POTION, 0}, {4, HYPER_POTION, 0}}; CHECK(c3_general_battle_turn(&b, &pack, c, error));
+        CHECK(!strcmp(b.events[1].text, "HERO regained health\nby 1!") && !strcmp(b.events[3].text, "It's meaningless to use that item.") && b.bag[HYPER_POTION].count == 2 && b.bag[HYPER_POTION].used == 1);
+    }
     {   /* Link battles take no item. */
         b = start; b.party[0][0].hp = 10; b.link = 1;
         CHECK(c3_general_battle_item_check(&b, 0, HYPER_POTION, 0, 0, 0) == C3_GB_ITEM_INVALID);
     }
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-general: bag items (Hyper Potion, Revive, Antidote, Ether, X Attack, refusals, ball #49) ok");
+    puts("battle-general: bag items (Hyper Potion, Revive, Antidote, Ether, X Attack, Dire Hit, Guard Spec, lines, refusals, ball #49) ok");
 }
 
 /* Defect #93: a hit that knocks a Pokemon out tells its effectiveness
