@@ -8055,6 +8055,107 @@ static void check_held_items(C3GeneralBattle *b)
         CHECK(hits >= 100 && least == top * 85u / 100u && most == top && kept);
     }
 }
+/* LEFTOVERS, SHELL BELL, KING'S ROCK, and what a fainted foe pays. */
+static uint16_t ki_item; static unsigned ki_hp, ki_foe_hp; static uint8_t ki_ability, ki_off;
+static void ki_user(C3GeneralBattle *b)
+{
+    hi_bare(b); lead(b)->held_item = ki_item; lead(b)->hp = (uint16_t)ki_hp; lead(b)->knocked_off = ki_off; mark(b)->hp = (uint16_t)ki_foe_hp; mark(b)->ability = ki_ability;
+    strcpy(lead(b)->item_name, ki_item == 219 ? "SHELL BELL" : ki_item == 200 ? "LEFTOVERS" : "");
+}
+static uint16_t xp_item[4]; static uint8_t xp_met, xp_level[4], xp_foreign[4], xp_shadow, xp_bonus, xp_down; static uint16_t xp_evs[6];
+static uint32_t xp_was[4];
+static void xp_turn(C3GeneralBattle *b)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, 7, sp, 4); lead(b)->moves[0] = 153; b->party[1][b->active[1][1]].hp = 0; b->party[1][b->active[1][1]].paid = 1;
+    b->info.get_exp = 1; b->info.exp_bonus = xp_bonus; mark(b)->hp = 1; mark(b)->participated = xp_met; mark(b)->base_exp = 151; mark(b)->level = 33;
+    for (unsigned i = 0; i < 4; ++i) { C3GeneralMon *m = &b->party[0][i]; m->held_item = xp_item[i]; m->level = xp_level[i]; m->foreign = xp_foreign[i]; memcpy(m->evs, xp_evs, sizeof m->evs); if (xp_down >> i & 1u) m->hp = 0; xp_was[i] = m->exp; }
+    if (xp_shadow) { C3GeneralMon *m = &b->party[0][1]; m->shadow = 1; m->dp_max = 100; m->dp = xp_shadow; }
+    foes_use(b, 150); C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    b->party[0][1].moves[1] = 150;
+    CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!mark(b)->hp);
+}
+static unsigned xp_got(const C3GeneralBattle *b, unsigned i) { return b->party[0][i].exp - xp_was[i]; }
+static int xp_is(const C3GeneralBattle *b, unsigned p, unsigned q, unsigned r, unsigned s)
+{ return xp_got(b, 0) == p && xp_got(b, 1) == q && xp_got(b, 2) == r && xp_got(b, 3) == s; }
+static void check_kept_items(C3GeneralBattle *b)
+{
+    uint8_t *rows = pack.bytes + 128;
+    typed_row(150, 85, 0, 0, 5, 0);
+    /* Shell Bell: an eighth of the HP the strike took, at least 1; the bar,
+     * then the line; not to a full user, a lost item or for a miss. */
+    ki_item = 219; ki_hp = 500; ki_foe_hp = 900; ki_ability = 0; ki_off = 0; typed_row(153, 0, 120, 1, 0, 0);
+    for (uint32_t k = 0; k < 8; ++k) {
+        const unsigned v = hit_with(b, spread(k), 153, ki_user); const int at = text_at(b, "HERO's SHELL BELL\nrestored its HP a little!");
+        CHECK(v > 40 && at > 0 && b->events[at - 1].kind == C3_GB_EVENT_HP && b->events[at - 1].hp[0] == 500 + v / 8 && b->events[at - 1].target == 0);
+    }
+    ki_foe_hp = 5; hit_with(b, 1, 153, ki_user); { const int at = text_at(b, "SHELL BELL"); CHECK(at > text_at(b, "fainted!") && text_at(b, "fainted!") > 0 && b->events[at - 1].hp[0] == 501); }
+    ki_foe_hp = 900; ki_hp = 999; hit_with(b, 1, 153, ki_user); CHECK(text_at(b, "SHELL BELL") < 0);
+    ki_hp = 500; ki_off = 1; hit_with(b, 1, 153, ki_user); CHECK(text_at(b, "SHELL BELL") < 0); ki_off = 0;
+    ki_hp = 998; hit_with(b, 1, 153, ki_user); { const int at = text_at(b, "SHELL BELL"); CHECK(at > 0 && b->events[at - 1].hp[0] == 999); }
+    ki_hp = 500; typed_row(154, 44, 40, 1, 0, 0); hit_with(b, 1, 154, ki_user); CHECK(count_text(b, "SHELL BELL", 0) == 2 && text_at(b, "time(s)!") > text_at(b, "SHELL BELL"));
+    typed_row(155, 0, 40, 1, 0, 1); { unsigned miss = 0; for (uint32_t k = 0; k < 6; ++k) { const unsigned v = hit_with(b, spread(k), 155, ki_user); CHECK((text_at(b, "SHELL BELL") > 0) == (v > 0)); miss += !v; } CHECK(miss); }
+    /* Recoil that downs the user first: the bell is silent. */
+    typed_row(156, 48, 120, 1, 0, 0); ki_hp = 1; hit_with(b, 1, 156, ki_user); CHECK(!b->party[0][0].hp && text_at(b, "HERO fainted!") > 0 && text_at(b, "SHELL BELL") < 0);
+    /* King's Rock: one draw for a marked move that took HP, 10 in 100 that
+     * the target does not act; Inner Focus and Shield Dust stop it. */
+    ki_item = 187; ki_hp = 999; typed_row(153, 0, 40, 1, 0, 0);
+    {   unsigned n[4] = {0}, two = 0;
+        for (uint32_t k = 0; k < 300; ++k) {
+            rows[153 * 56 + 11] = 0; ki_ability = 0; hit_with(b, spread(k), 153, ki_user); const unsigned long long none = b->rng.draws; n[0] += text_at(b, "flinched!") > 0;
+            rows[153 * 56 + 11] = 1; hit_with(b, spread(k), 153, ki_user); const int f = text_at(b, "Foe FOE flinched!") > 0; n[1] += (unsigned)f; CHECK(f || b->rng.draws == none + 1);
+            ki_ability = 0x27; hit_with(b, spread(k), 153, ki_user); n[2] += text_at(b, "flinched!") > 0; CHECK(b->rng.draws == none + 1 && text_at(b, "prevents") < 0);
+            ki_ability = 0x13; hit_with(b, spread(k), 153, ki_user); n[3] += text_at(b, "flinched!") > 0;
+            ki_ability = 0; ki_off = 1; hit_with(b, spread(k), 153, ki_user); CHECK(b->rng.draws == none && text_at(b, "flinched!") < 0); ki_off = 0;
+        }
+        CHECK(!n[0] && n[1] >= 14 && n[1] <= 48 && !n[2] && !n[3]);
+        /* Nothing taken (False Swipe on 1 HP): no draw. */
+        typed_row(157, 101, 40, 1, 0, 0); ki_foe_hp = 1; hit_with(b, 3, 157, ki_user); two = (unsigned)b->rng.draws; rows[157 * 56 + 11] = 1; hit_with(b, 3, 157, ki_user); CHECK(b->rng.draws == two && mark(b)->hp == 1); ki_foe_hp = 900;
+        /* A double strike asks at each and once more. */
+        rows[154 * 56 + 11] = 0; ki_ability = 0x27; hit_with(b, 3, 154, ki_user); two = (unsigned)b->rng.draws; rows[154 * 56 + 11] = 1; hit_with(b, 3, 154, ki_user); CHECK(b->rng.draws == two + 3u);
+        rows[153 * 56 + 11] = rows[154 * 56 + 11] = 0;
+    }
+    /* Leftovers: max HP/16 (62 of 999), before Leech Seed and poison. */
+    ki_item = 200; ki_ability = 0;
+    static const struct { uint16_t hp, to; } eats[] = {{500, 562}, {990, 999}, {999, 0}};
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned sp[4] = {90, 1, 2, 3}; setup(b, 5, sp, 2); lead(b)->moves[0] = 150; foes_use(b, 150);
+        ki_hp = eats[i].hp; ki_foe_hp = 900; ki_user(b); lead(b)->status = C3_GB_POISON; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; b->party[0][b->active[0][1]].moves[1] = 150;
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); const int at = text_at(b, "HERO's LEFTOVERS\nrestored its HP a little!");
+        CHECK(eats[i].to ? at > 0 && b->events[at - 1].kind == C3_GB_EVENT_HP && b->events[at - 1].hp[0] == eats[i].to && text_at(b, "hurt by its poison") > at && lead(b)->held_item == 200 : at < 0);
+    }
+    /* EXP. Points: 151 * 33 / 7 = 711. */
+    typed_row(153, 0, 120, 1, 0, 0);
+    memset(xp_item, 0, sizeof xp_item); memset(xp_foreign, 0, sizeof xp_foreign); memset(xp_level, 40, sizeof xp_level); xp_shadow = xp_bonus = xp_down = 0; xp_met = 3;
+    xp_turn(b); CHECK(xp_is(b, 355, 355, 0, 0) && text_at(b, "HERO gained\n355 EXP. Points!") > 0);
+    xp_bonus = 1; xp_turn(b); CHECK(xp_is(b, 532, 532, 0, 0));
+    xp_met = 1; xp_turn(b); CHECK(xp_is(b, 1066, 0, 0, 0)); xp_bonus = 0;
+    xp_met = 7; xp_turn(b); CHECK(xp_is(b, 237, 237, 237, 0)); xp_down = 4; xp_turn(b); CHECK(xp_is(b, 355, 355, 0, 0)); xp_down = 0; xp_met = 3;
+    /* A share on the bench, two of them, one that also fought, a fainted one. */
+    xp_item[3] = 182; xp_turn(b); CHECK(xp_is(b, 177, 177, 0, 355));
+    {   /* Paid once: the turns after, with the foe still in its place, give nothing. */
+        const unsigned sp[4] = {90, 1, 2, 3}; setup(b, 8, sp, 4); lead(b)->moves[0] = 150; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); mark(b)->hp = 0; mark(b)->participated = 3; b->info.get_exp = 1; b->party[0][3].held_item = 182;
+        C3GeneralCommand c[2] = {{0, 0, 3}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); const uint32_t once = b->party[0][3].exp; CHECK(count_text(b, "EXP. Points!", -1) == 3);
+        c[0].slot = 0; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(b->party[0][3].exp == once && count_text(b, "EXP. Points!", -1) == 0 && b->outcome == C3_GB_RUNNING);
+    }
+    xp_down = 8; xp_turn(b); CHECK(xp_is(b, 355, 355, 0, 0)); xp_down = 0;
+    xp_item[2] = 182; xp_turn(b); CHECK(xp_is(b, 177, 177, 177, 177)); xp_item[2] = 0; xp_item[0] = 182; xp_turn(b); CHECK(xp_is(b, 177 + 177, 177, 0, 177));
+    xp_met = 0; xp_turn(b); CHECK(xp_is(b, 177, 0, 0, 177)); xp_met = 3; xp_item[0] = xp_item[3] = 0;
+    /* A Lucky Egg, another trainer's, and both with the trainer's x1.5. */
+    xp_item[0] = 197; xp_foreign[1] = 1; xp_turn(b); CHECK(xp_is(b, 532, 532, 0, 0) && count_text(b, "gained a boosted\n532 EXP", -1) == 1);
+    xp_foreign[0] = 1; xp_bonus = 1; xp_turn(b); CHECK(xp_is(b, 1197, 798, 0, 0)); xp_foreign[0] = xp_foreign[1] = 0; xp_bonus = 0;
+    /* Effort: 2 Speed (the fixture's), twice with a Macho Brace, and to a
+     * share's holder; level 100 takes nothing but still counts. */
+    xp_item[0] = 181; xp_item[2] = 182; xp_level[1] = 100; xp_turn(b);
+    CHECK(xp_is(b, 177, 0, 355, 0) && b->party[0][0].ev_gain[5] == 4 && b->party[0][1].ev_gain[5] == 0 && b->party[0][2].ev_gain[5] == 2 && b->party[0][3].ev_gain[5] == 0);
+    xp_item[0] = xp_item[2] = 0; xp_level[1] = 40;
+    static const struct { uint16_t speed, attack, defense, got; } caps[] = {{253, 0, 0, 2}, {254, 0, 0, 1}, {255, 0, 0, 0}, {0, 255, 253, 2}, {0, 255, 254, 1}, {0, 255, 255, 0}};
+    for (unsigned i = 0; i < 6; ++i) { xp_evs[5] = caps[i].speed; xp_evs[1] = caps[i].attack; xp_evs[2] = caps[i].defense; xp_turn(b); CHECK(b->party[0][0].ev_gain[5] == caps[i].got); }
+    memset(xp_evs, 0, sizeof xp_evs);
+    /* A Shadow Pokemon stores it silently, or loses it with a full gauge. */
+    xp_shadow = 59; xp_turn(b); CHECK(xp_is(b, 355, 355, 0, 0) && count_text(b, "EXP. Points!", -1) == 1 && !b->party[0][1].ev_gain[5]);
+    xp_shadow = 60; xp_turn(b); CHECK(xp_is(b, 355, 0, 0, 0) && count_text(b, "EXP. Points!", -1) == 1); xp_shadow = 0;
+}
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -8231,7 +8332,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b); check_kept_items(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

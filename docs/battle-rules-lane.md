@@ -56,9 +56,15 @@ branches on it. The 3D and bottom-screen scenes run the battle without input.
   Stick raise the critical stage; BrightPowder and Lax Incense lower the
   accuracy; Focus Band (10 in 100, drawn at every hit) leaves 1 HP, as Endure
   does. The AI's estimate and a confused blow at oneself use the same formula.
-- **Not ported:** Choice Band (its bonus and its hold on the move), King's
-  Rock, Shell Bell, Leftovers, the berries, White Herb and Mental Herb in
-  battle, EXP. Share and Lucky Egg.
+- **After a hit and at the turn's end** (`fn_8022BB84`, `fn_8022BE2C`): King's
+  Rock (10 in 100, moves marked at row +0xB) and Shell Bell (1/8 of the HP
+  taken) come last in the exchange, at every strike; Leftovers (max HP/16)
+  before Leech Seed.
+- **EXP. Points** (`fn_802232F4`): shared among those that faced the foe, half
+  of it among EXP. SHARE holders; x1.5 each for a Lucky Egg, a trainer's
+  Pokemon and one from another trainer. Macho Brace doubles the effort.
+- **Not ported:** Choice Band (its bonus and its hold on the move), the
+  berries, White Herb and Mental Herb in battle.
 
 ## Trainer AI (`fn_802342CC`, `fn_8023A308`, `fn_8023A740`)
 

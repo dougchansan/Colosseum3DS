@@ -70,6 +70,7 @@ typedef struct C3BattleEncounterInfo {
      * darkpokemonHypermode. */
     uint8_t back_save, use_item, can_run, get_exp, get_money, money_pool, critical, hyper_mode;
     uint8_t soul_dew; /* the kind lets Soul Dew work (+0x10) */
+    uint8_t exp_bonus; /* EXP. Points x1.5 (+0x11): every trainer */
     /* Kind byte 0x13 (floor status 0x2F, fn_8020E2C0): with it set (every
      * story, colosseum and Mt. Battle kind) only the hero's Pokemon take
      * an item with Thief or Covet. */
@@ -101,6 +102,8 @@ typedef struct C3GeneralMon {
     uint8_t pp[4], pp_max[4];
     uint8_t level, types[2], growth, status, status_turns, toxic_count;
     uint8_t confusion, flinch, protect, recharge, shadow, participated;
+    uint8_t paid;    /* a fainted opponent whose EXP. Points were shared out */
+    uint8_t foreign; /* caught by another trainer (c3_battle_story_prepare): EXP. Points x1.5 */
     int8_t stages[7]; /* Atk Def SpA SpD Spe Acc Eva */
     uint8_t ivs[6];
     uint16_t evs[6];

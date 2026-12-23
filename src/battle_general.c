@@ -162,7 +162,7 @@ int c3_battle_pack_info(const C3BattlePack *p,uint32_t id,C3BattleEncounterInfo 
     i.intro_wzx=be32(enc+20);if(!i.intro_wzx)i.intro_wzx=be32(floor+8);
     i.environment_sound=be32(floor+16);i.terrain=floor[0];
     {const uint8_t *k=r+88;i.back_save=k[0];i.use_item=k[4];i.can_run=k[6];i.draws=k[7];i.get_exp=k[8];i.get_money=k[9];
-     i.money_pool=k[10];i.critical=k[14];i.soul_dew=k[16];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
+     i.money_pool=k[10];i.critical=k[14];i.soul_dew=k[16];i.exp_bonus=k[17];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
     for(unsigned k=0;k<i.party_count;++k){const uint8_t *m=r+192+k*TRAINER_MON;
         i.species[k]=be16(m+10);i.levels[k]=m[4];i.shadow_count=(uint8_t)(i.shadow_count+(m[3]!=0));}
     const uint8_t *names=p->bytes+p->names_at+(p->species+p->moves+2u*id)*C3_GB_NAME;
@@ -714,6 +714,11 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_DEEP_SEA_TOOTH 192u
 #define ITEM_DEEP_SEA_SCALE 193u
 #define ITEM_FOCUS_BAND 196u
+#define ITEM_EXP_SHARE 182u
+#define ITEM_KINGS_ROCK 187u
+#define ITEM_LUCKY_EGG 197u
+#define ITEM_LEFTOVERS 200u
+#define ITEM_SHELL_BELL 219u
 #define ITEM_SCOPE_LENS 198u
 #define ITEM_LIGHT_BALL 202u
 #define ITEM_LUCKY_PUNCH 222u
@@ -1318,6 +1323,30 @@ static int stands(C3GeneralBattle *b,unsigned a,unsigned d,int how)
     else snprintf(s,sizeof s,"%s hung on by\nusing its %s!",who(b,d),y->item_name[0]?y->item_name:"FOCUS BAND");
     return tells(b,a,d,s);
 }
+/* Script 0x80379B61: a held item's few HP, the bar before 0x76BA. */
+static int item_heals(C3GeneralBattle *b,unsigned pos,unsigned v,const char *name)
+{
+    C3GeneralMon *m=at(b,pos);
+    return set_hp(b,pos,m->hp+(v?v:1u))&&
+        say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s\nrestored its HP a little!",who(b,pos),m->item_name[0]?m->item_name:name);
+}
+/* fn_8022BB84, moveend case 9, last of all. King's Rock (soubi 0x1E, 10 in
+ * 100): a move marked for it (row +0xB) that has taken HP in this action
+ * makes the target flinch; the draw comes before whether it is still up.
+ * Its flinch is a side effect like any other (fn_802249B8 state 8): Shield
+ * Dust and Inner Focus stop it silently; on one that has acted it is gone
+ * at the turn's end. Shell Bell (0x3E): an eighth of the HP this strike
+ * took, at least 1, not to a full user. */
+static int item_after_hit(C3GeneralBattle *b,unsigned a,unsigned d,const uint8_t *mv,unsigned lost,unsigned dealt)
+{
+    C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r;
+    if(!x||!y||!mv)return 1;
+    if(live_item(x)==ITEM_KINGS_ROCK&&dealt&&mv[11]==1){
+        if(!roll(b,100,&r))return 0;
+        if(r<10&&y->hp&&y->ability!=AB_SHIELD_DUST&&y->ability!=AB_INNER_FOCUS)y->flinch=1;}
+    if(live_item(x)==ITEM_SHELL_BELL&&lost&&a!=d&&x->hp&&x->hp<x->max_hp)return item_heals(b,a,lost/8u,"SHELL BELL");
+    return 1;
+}
 /* fn_8022D20C / fn_8022D2CC: Synchronize (0x1C) passes the poison, burn or
  * paralysis its holder just took to the other Pokemon of the exchange; bad
  * poison goes as plain poison. */
@@ -1376,9 +1405,10 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned
 }
 /* The end of a move's exchange, in the original's order: the target's
  * Synchronize, the abilities a strike sets off, the user's Synchronize.
- * contact: a strike of a contact move that took HP; hue: hue_of. */
-static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned hue)
-{return synchronize(b,d,a)&&touched(b,a,d,contact,hue)&&synchronize(b,a,d);}
+ * contact: a strike of a contact move that took HP; hue: hue_of; lost: the
+ * HP it took; dealt: what the whole move has so far. */
+static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned hue,const uint8_t *mv,unsigned lost,unsigned dealt)
+{return synchronize(b,d,a)&&touched(b,a,d,contact,hue)&&synchronize(b,a,d)&&item_after_hit(b,a,d,mv,lost,dealt);}
 /* fn_801F349C(0,6): the first Pokemon out with Damp, whoever's. */
 static unsigned damp_holder(const C3GeneralBattle *b)
 {
@@ -1576,32 +1606,47 @@ static void check_outcome(C3GeneralBattle *b)
      * only a kind that allows a draw keeps both (#120). */
     b->outcome=left[0]?(left[1]?C3_GB_RUNNING:C3_GB_WON):left[1]||(!b->link&&!b->info.draws)?C3_GB_LOST:C3_GB_DRAW;
 }
-/* Experience owed for a fainted foe, shared among the hero's Pokemon that
- * faced it (fn_802232F4 shape: giveExp * level / 7, trainer bonus x1.5). */
+/* Experience owed for a fainted foe (fn_802232F4): giveExp * level / 7,
+ * shared among the hero's Pokemon up that faced it; when any of them up holds
+ * an EXP. SHARE (soubi 0x19), half of it, and the other half among the
+ * holders, who may have a part of both. Then x1.5 each for a Lucky Egg
+ * (0x28), a trainer's Pokemon and one from another trainer. A Shadow
+ * Pokemon keeps its part from gauge level 3 down, without a line. */
 static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
 {
     C3GeneralMon *foe=&b->party[1][foe_index];
-    unsigned count=0;
+    unsigned met=0,shares=0;
+    if(foe->paid)return;
+    foe->paid=1;
     if(!b->info.get_exp){foe->participated=0;return;} /* fightFloorGetStatus 0x24 */
-    for(unsigned i=0;i<b->party_count[0];++i)count+=(foe->participated>>i&1u)&&b->party[0][i].hp;
-    if(!count)return;
-    uint32_t gain=(uint32_t)foe->base_exp*foe->level/7u*3u/2u/count;
-    if(!gain)gain=1;
+    for(unsigned i=0;i<b->party_count[0];++i)if(b->party[0][i].hp){
+        met+=foe->participated>>i&1u;shares+=live_item(&b->party[0][i])==ITEM_EXP_SHARE;}
+    if(!met&&!shares)return;
+    uint32_t each=(uint32_t)foe->base_exp*foe->level/7u,held=0;
+    if(shares){each/=2u;held=each/shares;if(!held)held=1;}
+    if(met){each/=met;if(!each)each=1;}
     const uint8_t *fs=species_row(p,foe->species);
     for(unsigned i=0;i<b->party_count[0];++i){C3GeneralMon *m=&b->party[0][i];
-        if(!(foe->participated>>i&1u)||!m->hp)continue;
-        /* Effort: the foe species' giveEffort (+0x90) to every non-Shadow
-         * Pokemon that faced it, capped at 255 a stat and 510 in all. */
+        const unsigned item=live_item(m);uint32_t gain=0;
+        if(!m->hp||m->level>=100)continue;
+        if(foe->participated>>i&1u)gain=each;
+        if(item==ITEM_EXP_SHARE)gain+=held;
+        if(!gain)continue;
+        if(item==ITEM_LUCKY_EGG)gain=gain*150u/100u;
+        if(b->info.exp_bonus)gain=gain*150u/100u;
+        if(m->foreign)gain=gain*150u/100u;
+        if(m->shadow&&m->dp_max>0){if(c3_general_dark_level(m)>=3){m->exp+=gain;m->participated=1;}continue;}
+        /* Effort (pokemonGetEffortFromPokemon): the foe species' giveEffort
+         * (+0x90), twice with a Macho Brace, capped at 255 a stat and 510
+         * in all; not to a Shadow Pokemon. */
         if(fs&&!m->shadow){unsigned total=0;
             for(unsigned j=0;j<6;++j)total+=m->evs[j]+m->ev_gain[j];
-            for(unsigned j=0;j<6;++j){unsigned y=be16(fs+0x90+2*j),have=m->evs[j]+m->ev_gain[j];
+            for(unsigned j=0;j<6;++j){unsigned y=be16(fs+0x90+2*j)*(item==ITEM_MACHO_BRACE?2u:1u),have=m->evs[j]+m->ev_gain[j];
                 if(have+y>255u)y=have<255u?255u-have:0;
                 if(total+y>510u)y=total<510u?510u-total:0;
                 m->ev_gain[j]=(uint16_t)(m->ev_gain[j]+y);total+=y;}}
-        if(m->level>=100)continue;
-        if(m->shadow&&m->dp_max>0&&c3_general_dark_level(m)<3)continue; /* fn_802232F4: discarded above 60% */
         m->exp+=gain;m->participated=1;
-        say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s gained %lu EXP. Points!",m->name,(unsigned long)gain);
+        say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s gained%s\n%lu EXP. Points!",m->name,m->foreign?" a boosted":"",(unsigned long)gain);
     }
     foe->participated=0;
 }
@@ -2874,9 +2919,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     uint32_t dealt_total=0;
     /* The target whose exchange (after_hit) is still to end, and whether
      * the hit made contact: it ends after the move's own effects. */
-    unsigned met=NO_MON,hue=0;int contact=0,struck=0,taken=0,passed=0,dozing=x->status==C3_GB_SLEEP;   /* Snore, or a move of Sleep Talk's */
+    unsigned met=NO_MON,hue=0,lost=0,dealt=0;int contact=0,struck=0,taken=0,passed=0,dozing=x->status==C3_GB_SLEEP;   /* Snore, or a move of Sleep Talk's */
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
-        if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact,hue))return 0;met=NO_MON;contact=0;struck=0;hue=0;}
+        if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact,hue,mv,lost,dealt))return 0;met=NO_MON;contact=0;struck=0;hue=0;}
         /* A user taken by Destiny Bond still strikes its other targets. */
         if(!x->hp&&!taken)break;
         if(!y||!y->hp)continue;
@@ -3041,7 +3086,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
                 if(!(down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged)))return 0;
                 if(down==2){taken=1;break;}
-                if(!rage_builds(b,a,d)||!after_hit(b,a,d,0,hue_of(b,id,mv,before>y->hp)))return 0;
+                if(!rage_builds(b,a,d)||!after_hit(b,a,d,0,hue_of(b,id,mv,before>y->hp),mv,before-y->hp,before-y->hp))return 0;
                 move_landed(b,p,a,d,chosen,id,mv[2]);}
             if(!strikes&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
             continue;}
@@ -3304,7 +3349,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * the series. */
         int triple=effect==E_TRIPLE_KICK;
         if(triple)hits=3;
-        unsigned landed=0;
+        unsigned landed=0,took=0;
         /* The bond mark (hitmarker 0x40): a foe's move; Explosion's user is
          * already down in the original. */
         int bound=y->bond&&a/2!=d/2&&effect!=E_EXPLOSION;
@@ -3332,11 +3377,14 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              else if(ty>=10&&ty<18){y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);}}
             if(hits>1&&before>y->hp&&!rage_builds(b,a,d))return 0;
             if(hits==1)struck=before>y->hp;
-            if(hits>1&&!after_hit(b,a,d,mv[6]&&before>y->hp,hue_of(b,id,mv,before>y->hp)))return 0; /* each strike touches */
+            took+=before-y->hp;
+            if(hits>1&&!after_hit(b,a,d,mv[6]&&before>y->hp,hue_of(b,id,mv,before>y->hp),mv,before-y->hp,took))return 0; /* each strike touches */
             /* Endure's mark ends the series (0x803764DB), the band's does not. */
             if(how==1)break;
         }
-        if(landed){met=d;contact=struck&&mv[6]&&a!=d;hue=hue_of(b,id,mv,struck);}
+        /* A series has rung the bell at each strike; the King's Rock is asked
+         * once more after it (0x80376588: moveend from case 4). */
+        if(landed){met=d;contact=struck&&mv[6]&&a!=d;hue=hue_of(b,id,mv,struck);dealt=took;lost=hits>1?0u:took;}
         /* The result message (op 0F) comes before the count (0x8037652D). */
         if(landed&&!stands(b,a,d,how))return 0;
         if(effect==E_OHKO&&!y->hp&&!tells(b,a,d,"It's a one-hit KO!"))return 0;
@@ -3476,7 +3524,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_RECHARGE&&x->hp&&dealt_total)x->recharge=1;
     if(effect==E_OVERHEAT&&x->hp&&dealt_total&&!change_stage(b,a,2,-2))return 0;
     if(effect==E_SUPERPOWER&&x->hp&&dealt_total&&(!change_stage(b,a,0,-1)||!change_stage(b,a,1,-1)))return 0;
-    return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact,hue));
+    return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact,hue,mv,lost,dealt));
 }
 
 /* fn_802128D0 with the end of fn_80211B94 (fight_seq.c:513): whoever has just
@@ -5211,13 +5259,12 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(num<den&&!tells(b,q,pos,"It's not very effective..."))return 0;
         if(!y->hp){if(!faint_message(b,pos))return 0;
             if(pos/2u==1u&&!b->link){uint8_t i=b->active[1][pos%2u];if(i!=NO_MON&&!b->caught[i])award(p,b,i);}}
-        if(!after_hit(b,q,pos,mv[6]&&before>y->hp,hue_of(b,MOVE_PURSUIT,mv,before>y->hp)))return 0;
+        if(!after_hit(b,q,pos,mv[6]&&before>y->hp,hue_of(b,MOVE_PURSUIT,mv,before>y->hp),mv,before-y->hp,before-y->hp))return 0;
     }
     return 1;
 }
 /* Each fainted foe's experience (fn_802232F4, opcode 0x23 of the faint
- * script) is shared out before anyone is replaced. award is a no-op once
- * paid (it clears the foe's participants). */
+ * script) is shared out before anyone is replaced, once (paid). */
 static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b)
 {
     for(unsigned a=0;a<b->active_count;++a){uint8_t i=b->active[1][a];
@@ -5450,6 +5497,8 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(b->event_count>before){b->events[before].stat=4;b->events[before].stat_delta=1;}}
         /* Truant (fn_8022DCB8 case 0x36), asleep or not, with no line. */
         if(m->ability==AB_TRUANT)m->loafing=!m->loafing;
+        /* Leftovers (fn_8022BE2C soubi 0x2B): max HP/16, not used up. */
+        if(live_item(m)==ITEM_LEFTOVERS&&m->hp<m->max_hp&&!item_heals(b,pos,m->max_hp/16u,"LEFTOVERS"))return 0;
         /* Leech Seed (80211A00 ~7189, after the abilities and items, before
          * poison): max HP/8 (at least 1) to whoever stands at the planter's
          * position, if it is out; Liquid Ooze (0x40) hurts it instead. */

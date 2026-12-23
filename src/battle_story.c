@@ -34,6 +34,20 @@ int c3_battle_story_prepare(const C3GameState *state, C3GeneralBattle *battle)
             snprintf(battle->partner_name, sizeof battle->partner_name, "%.15s", summary.partner);
         battle->shadow_named = c3_game_state_get_flag(state, 0x9a0u, &named) && named;
     }
+    /* heroIsMinePokemon: the trainer's ID (+0x14) and name (+0x18) of each
+     * of the hero's Pokemon against the hero's own. */
+    {
+        size_t bytes = 0; const uint8_t *body = c3_game_state_body(state, &bytes);
+        for (unsigned i = 0; !battle->link && !battle->info.cpu_side0 && body && bytes >= 0x70u + 0x30u && i < battle->party_count[0]; ++i) {
+            uint8_t r[C3_GB_POKEMON_SIZE]; C3GeneralMon *m = &battle->party[0][i];
+            if (!c3_game_state_pokemon(state, m->party_slot, r)) return 0;
+            m->foreign = rd32(r + 0x14) != rd32(body + 0x70 + 0x2c);
+            for (unsigned k = 0; k < 0x16u && !m->foreign; k += 2) {
+                if (rd16(r + 0x18 + k) != rd16(body + 0x70 + k)) m->foreign = 1;
+                if (!rd16(r + 0x18 + k)) break;
+            }
+        }
+    }
     c3_general_battle_appear_checks(battle);
     return 1;
 }
