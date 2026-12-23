@@ -483,6 +483,7 @@ enum {
     E_NATURE_POWER=173,E_SECRET_POWER=197,E_BATON_PASS=127,
     E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,E_SPIKES=112,E_SNATCH=195,
     E_BELLY_DRUM=142,E_STOCKPILE=160,E_SPIT_UP=161,E_SWALLOW=162,
+    E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -497,6 +498,7 @@ enum {
 #define MOVE_ZAP_CANNON 192u
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
+#define MOVE_HEAL_BELL 215u
 #define MOVE_RAGE 99u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
@@ -598,7 +600,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
     case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:
     case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:case E_SNATCH:
-    case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:return 1;
+    case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
+    case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:return 1;
     default:return 0;
     }
 }
@@ -970,6 +973,15 @@ static void heal(C3GeneralBattle *b,unsigned pos,unsigned amount)
     unsigned v=m->hp+amount;m->hp=(uint16_t)(v>m->max_hp?m->max_hp:v);
     say(b,C3_GB_EVENT_HP,pos,pos,0,"%s regained health.",who(b,pos));
 }
+/* HP set outright (never to nothing), up to the maximum: the bar alone. */
+static int set_hp(C3GeneralBattle *b,unsigned pos,unsigned hp)
+{
+    C3GeneralMon *m=at(b,pos);unsigned was=m->hp,logged=b->event_count;
+    m->hp=(uint16_t)(hp>m->max_hp?m->max_hp:hp);
+    if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s",""))return 0;
+    if(b->event_count>logged&&m->hp<was)b->events[logged].damage=(uint16_t)(was-m->hp);
+    return 1;
+}
 /* fn_8022D20C / fn_8022D2CC: Synchronize (0x1C) passes the poison, burn or
  * paralysis its holder just took to the other Pokemon of the exchange; bad
  * poison goes as plain poison. */
@@ -1205,6 +1217,20 @@ static unsigned sport_power(C3GeneralBattle *b,unsigned type,unsigned power)
     for(unsigned q=0;q<4;++q){const C3GeneralMon *m=at(b,q);
         if(m&&m->hp&&((type==13&&m->mud_sport)||(type==10&&m->water_sport)))return power/2u;}
     return power;
+}
+/* The row of a move m uses. Hidden Power's (fn_80217018, then
+ * pokemonGetMezamerupower) has the type and power of m's IVs, taken in the
+ * order HP, Attack, Defense, Speed, Sp. Atk, Sp. Def: their second bits
+ * give 30..70, their first a type from Fighting to Dark, never Normal. */
+static const uint8_t *mon_row(const C3BattlePack *p,const C3GeneralMon *m,uint16_t id,uint8_t row[56])
+{
+    static const uint8_t order[6]={0,1,2,5,3,4};
+    const uint8_t *mv=move_row(p,id);unsigned odd=0,two=0,type;
+    if(!mv||be16(mv+26)!=E_HIDDEN_POWER)return mv;
+    for(unsigned i=0;i<6;++i){odd|=(m->ivs[order[i]]&1u)<<i;two|=(m->ivs[order[i]]>>1&1u)<<i;}
+    type=1u+odd*15u/63u;
+    memcpy(row,mv,56);row[2]=(uint8_t)(type>=9?type+1u:type);row[22]=0;row[23]=(uint8_t)(30u+two*40u/63u);
+    return row;
 }
 /* The type a move hits with (Weather Ball changes with the weather). */
 static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
@@ -1782,6 +1808,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+    uint8_t own_row[56];
+    if(effect==E_HIDDEN_POWER){mv=mon_row(p,x,id,own_row);power=be16(mv+22);}
     /* Snatch (fn_8022A504, in WS_HITCHECK): a move with row byte 9 goes to
      * whoever waits for it, foe or partner, in the order they acted: every
      * one of them has its line (0x75F0) and stops waiting, the last gets
@@ -1861,6 +1889,25 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!hurt_as(b,a,x->max_hp/2u,0,0)||
            !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s cut its own HP and\nlaid a CURSE on %s!",who(b,a),who(b,d)))return 0;
         return x->hp?1:faint_message(b,a);}
+    /* Memento (script 0x80377D42, fn_80216650): the user faints whatever
+     * stops the drops, Protect too, unless both stages are at their floor.
+     * No roll; a hidden target is reached. Its HP goes first, its faint is
+     * told last. A stage at the floor is passed over in silence, Mist and
+     * Clear Body speak once. The target's Mirror Move record is written
+     * after the faint has cleared it (read from the order of the code). */
+    if(effect==E_MEMENTO){uint8_t one[3];int k=targets_of(b,a,range,c.target,one);
+        if(k<0)return 0;
+        if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
+        unsigned d=one[0];C3GeneralMon *y=at(b,d);int guarded=y->protect==1&&mv[7];
+        if(!guarded&&y->stages[0]<=-6&&y->stages[2]<=-6)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        if(!hurt_as(b,a,x->hp,0,0))return 0;
+        if(guarded){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;}
+        else{int low0=at_floor(b,d,0),low2=at_floor(b,d,2);
+            if((!low0&&!lower_stage(b,d,0,-2,1))||
+               (!low2&&!lower_stage(b,d,2,-2,y->ability!=AB_CLEAR_BODY&&y->ability!=AB_WHITE_SMOKE&&!b->mist[d/2])))return 0;
+            const uint8_t *cm=move_row(p,chosen);
+            if(!low0&&!low2&&cm&&cm[10])y->mirror_move=chosen;}
+        return faint_message(b,a);}
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -1917,6 +1964,24 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             x->stockpile=0;
             if(x->hp>=x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's HP is full!",who(b,a));
             heal(b,a,amount?amount:1u);return 1;}
+        /* Refresh (fn_80216364, 0x75D8): poison, burn and paralysis only. */
+        case E_REFRESH:
+            if(!x->status||x->status==C3_GB_SLEEP||x->status==C3_GB_FREEZE)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            x->status=0;x->status_turns=0;x->toxic_count=0;
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's status returned\nto normal!",who(b,a));
+        /* Heal Bell and Aromatherapy (fn_8021847C, 0x765F / 0x75F4): the
+         * user's whole side, on the field and off, and never a failure. The
+         * bell passes over Soundproof: the present ability of those out,
+         * then the species' own of everyone, those out again included. */
+        case E_HEAL_BELL:{int bell=id==MOVE_HEAL_BELL;unsigned side=a/2u;
+            for(unsigned q=side*2u;q<side*2u+2u;++q){C3GeneralMon *m=at(b,q);
+                if(m&&m->hp&&!(bell&&m->ability==AB_SOUNDPROOF)){m->status=0;m->status_turns=0;m->toxic_count=0;}}
+            for(unsigned i=0;i<b->party_count[side];++i){C3GeneralMon *m=&b->party[side][i];
+                if(m->hp&&!(bell&&(m->own_ability?m->own_ability-1u:m->ability)==AB_SOUNDPROOF)){m->status=0;m->status_turns=0;m->toxic_count=0;}}
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,bell?"A bell chimed!":"A soothing aroma wafted through\nthe area!"))return 0;
+            for(unsigned j=0;bell&&j<2;++j){unsigned q=a^j;C3GeneralMon *m=at(b,q);
+                if(m&&m->hp&&m->ability==AB_SOUNDPROOF&&!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"%s's %s\nblocks %s!",who(b,q),ability_name(m->ability),name))return 0;}
+            return 1;}
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
         case E_INGRAIN:
@@ -2031,6 +2096,17 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * the move finds it hidden or not and draws no accuracy. Mean Look's
          * script asks for a target in sight all the same. */
         int sure=y->locked_by==a+1u;
+        /* Pain Split (0x80376E8D, fn_802195A0): half of both HP together,
+         * rounded down, to each, up to its maximum. No roll, no type; a
+         * hidden target fails it. The user's bar, the target's, one line.
+         * Bide stores the target's loss; Counter does not see it. */
+        if(effect==E_PAIN_SPLIT){
+            if(y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+            unsigned half=((unsigned)x->hp+y->hp)/2u;
+            if(y->hp>half)bide_store(y,y->hp-half,a);
+            if(!set_hp(b,a,half)||!set_hp(b,d,half)||
+               !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"The battlers shared their pain!"))return 0;
+            mirror_record(b,p,a,d,chosen);continue;}
         /* Role Play (WS_NARIKIRI) fails on a hidden target rather than miss. */
         if(effect==E_ROLE_PLAY&&y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
@@ -2578,8 +2654,10 @@ static unsigned ai_effect_code(const C3BattlePack *p,unsigned type,const C3Gener
  * hit; fixed-damage effects give their amount. */
 static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see)
 {
-    C3GeneralMon *x=at(b,a),*y=at(b,d);const uint8_t *mv=move_row(p,id);
+    C3GeneralMon *x=at(b,a),*y=at(b,d);uint8_t row[56];const uint8_t *mv=x?mon_row(p,x,id,row):NULL;
     if(!x||!y||!mv)return 0;
+    /* fightTrainerAiWazaDamage091: below nothing when it would heal. */
+    if(be16(mv+26)==E_PAIN_SPLIT)return y->hp-((unsigned)x->hp+y->hp)/2u;
     unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
     if(!power)return 0;
     if(!effectiveness(p,type,y,&num,&den))return 0;
@@ -2633,6 +2711,7 @@ static unsigned ai_moves(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,u
 }
 static unsigned ai_foes(C3GeneralBattle *b,unsigned pos,unsigned foes[2])
 {unsigned n=0,foe=1-pos/2;for(unsigned i=0;i<b->active_count;++i)if(alive(b,foe*2+i))foes[n++]=foe*2+i;return n;}
+static unsigned ai_type_against(const C3BattlePack *p,const uint8_t *ai,unsigned type,const C3GeneralMon *d,int power);
 /* fn_8023A740 without the final choice: scores[] per slot, each with its
  * jitter draw (2 x jit + 1 values) unless jit is negative. 0 when the RNG
  * fails. */
@@ -2642,13 +2721,14 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     C3GeneralMon *x=at(b,pos),*y=at(b,target);
     int32_t dmg[4]={0},diff[4]={0},metric[4]={0},max_dmg=-0xFFFF,max_metric=0;
     unsigned hp=y?y->hp:0;
-    for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
+    for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
         dmg[k]=ai[0xE]==1?(int32_t)ai_damage(b,p,pos,target,id,ai[5]==1):0;
         diff[k]=(int32_t)hp-dmg[k];
-        if(mv&&be16(mv+22)){if(max_dmg<dmg[k])max_dmg=dmg[k];
+        if(mv&&(be16(mv+22)||be16(mv+26)==E_PAIN_SPLIT)){if(max_dmg<dmg[k])max_dmg=dmg[k];
             if(diff[k]<=0){metric[k]=mv[4]?mv[4]:100;if(max_metric<metric[k])max_metric=metric[k];}}}
-    for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
-        int32_t sc=0;int damaging=mv&&be16(mv+22);
+    /* Pain Split is an attack (row byte 52), a Ghost's immunity included. */
+    for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
+        int32_t sc=0;int damaging=mv&&(be16(mv+22)||be16(mv+26)==E_PAIN_SPLIT);
         unsigned type=mv?ai_move_type(ai,id,mv):9;
         /* The sports and Ingrain: Hit201 / Hit210 / Hit181 give 0 when the
          * user has the same one (AI +0x15, and +5 to see it), else the
@@ -2766,12 +2846,34 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
             if(ai[0x15]==1&&y&&ai[0xC]==1&&y->ability==AB_WONDER_GUARD)can=0x3D;}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
-            for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
+            for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];uint8_t orow[56];const uint8_t *om=mon_row(p,x,o,orow);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
             if(spark)sc=ai_add(sc,ai_code(p,0x1D2));
             if(ai[5]==1&&x->charged)sc=ai_add(sc,ai_code(p,0x1D3));}
-        /* Destiny Bond (ValueMitizure): the user at 10, 30 or 50% HP. */
-        if(eff==E_DESTINY_BOND&&ai[0x13]==1){unsigned full=x->max_hp;
+        /* Hidden Power (ValueTokubetuYuusen, Hit135). */
+        if(eff==E_HIDDEN_POWER){
+            if(ai[0x13]==1)sc=ai_add(sc,ai_code(p,0x55));
+            if(ai[0x15]==1&&y&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;}
+        /* Pain Split (ValueItamiwake): the two shares of HP in percent. */
+        if(eff==E_PAIN_SPLIT&&ai[0x13]==1&&y){unsigned own=x->hp*100u/x->max_hp,its=y->hp*100u/y->max_hp;
+            sc=ai_add(sc,own*3u<=its?ai_code(p,0x17D):own*2u<=its?ai_code(p,0x17C):own>=its*3u?ai_code(p,0x17F):own>=its*2u?ai_code(p,0x17E):0);}
+        /* Refresh (ValueRihuressyu, Hit193) and the bells (ValueAroma,
+         * Hit102, which knows Soundproof; the value does not). */
+        if(eff==E_REFRESH){unsigned had=ai[5]==1?x->status:0;
+            if(ai[0x13]==1&&had)sc=ai_add(sc,ai_code(p,0x160));
+            if(ai[0x15]==1&&(!had||had==C3_GB_SLEEP||had==C3_GB_FREEZE))can=0x3D;}
+        if(eff==E_HEAL_BELL){int ill=0,cured=0;
+            for(unsigned i=0;ai[5]==1&&i<b->party_count[pos/2];++i){const C3GeneralMon *m=&b->party[pos/2][i];
+                if(!m->hp||!m->status)continue;
+                ill=1;cured|=!(id==MOVE_HEAL_BELL&&ai[0xC]==1&&(m->own_ability?m->own_ability-1u:m->ability)==AB_SOUNDPROOF);}
+            if(ai[0x13]==1&&ill)sc=ai_add(sc,ai_code(p,0x161));
+            if(ai[0x15]==1&&!cured)can=0x3D;}
+        /* Memento (Hit168): neither stage would drop. */
+        if(eff==E_MEMENTO&&ai[0x15]==1&&y){unsigned ab=ai[0xC]==1?y->ability:0;
+            if(b->mist[target/2]||ab==AB_CLEAR_BODY||ab==AB_WHITE_SMOKE||
+               ((y->stages[0]<=-6||ab==AB_HYPER_CUTTER)&&y->stages[2]<=-6))can=0x3D;}
+        /* Destiny Bond, Memento (ValueMitizure): the user at 10, 30 or 50% HP. */
+        if((eff==E_DESTINY_BOND||eff==E_MEMENTO)&&ai[0x13]==1){unsigned full=x->max_hp;
             sc=ai_add(sc,x->hp<=full/10u?ai_code(p,0x19B):x->hp<=full*3u/10u?ai_code(p,0x19A):x->hp<=full/2u?ai_code(p,0x199):0);}
         sc=ai_add(sc,ai_code(p,can));
         if(type!=9&&damaging&&y&&ai[0xB]==1){unsigned code=ai_effect_code(p,type,y);
@@ -2885,9 +2987,9 @@ static int32_t ai_type_score(const C3BattlePack *p,const uint8_t *ai,const C3Gen
 }
 static unsigned mon_moves(const C3BattlePack *p,const C3GeneralMon *m,uint16_t ids[4])
 {unsigned n=0;for(unsigned k=0;k<4;++k)if(m->moves[k]&&m->pp[k]&&m->moves[k]!=C3_SHADOW_HIDDEN_MOVE&&m->moves[k]!=0x163&&move_row(p,m->moves[k]))ids[n++]=m->moves[k];return n;}
-static int ai_can_hit(const C3BattlePack *p,const uint8_t *ai,uint16_t id,const C3GeneralMon *y)
+static int ai_can_hit(const C3BattlePack *p,const uint8_t *ai,uint16_t id,const C3GeneralMon *x,const C3GeneralMon *y)
 {
-    const uint8_t *mv=move_row(p,id);
+    uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
     if(ai[0x15]!=1)return 1;
     if(!mv||!be16(mv+22))return 1;
     return ai_type_against(p,ai,ai_move_type(ai,id,mv),y,(int16_t)be16(mv+22))!=0x43;
@@ -2922,7 +3024,7 @@ static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t
     unsigned range=ai[0x19];
     for(unsigned i=0;i<count;++i){
         const C3GeneralMon *m=&b->party[s][cand[i]];uint16_t mine[4],theirs[4];unsigned n=mon_moves(p,m,mine);int hit=0;
-        for(unsigned f=0;f<nf&&!hit;++f)for(unsigned k=0;k<n&&!hit;++k)if(mine[k]!=0x165&&ai_can_hit(p,ai,mine[k],foes[f]))hit=1;
+        for(unsigned f=0;f<nf&&!hit;++f)for(unsigned k=0;k<n&&!hit;++k)if(mine[k]!=0x165&&ai_can_hit(p,ai,mine[k],m,foes[f]))hit=1;
         int32_t v=values[i];unsigned kind=ai[4]==1?m->key_player:0;
         if(kind>=1&&kind<=3)v=ai_add(v,ai_code(p,0x19+kind));
         for(unsigned k=0;k<2;++k){unsigned t=ai[0x20+2*k];if(t!=9&&ai_has_type(ai,m,t))v=ai_add_scaled(v,ai[0x21+2*k],ai_code(p,0x1D));}
@@ -2930,11 +3032,11 @@ static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t
         if(!hit)v=ai_add(v,ai_code(p,0x1F));
         if(max_speed<=m->stats[5])v=ai_add(v,ai_code(p,0x21));
         if(max_score<=ai_type_score(p,ai,m))v=ai_add(v,ai_code(p,0x20));
-        for(unsigned f=0;f<nf;++f)for(unsigned k=0;k<n;++k){const uint8_t *mv=move_row(p,mine[k]);unsigned t=ai_move_type(ai,mine[k],mv);
+        for(unsigned f=0;f<nf;++f)for(unsigned k=0;k<n;++k){uint8_t row[56];const uint8_t *mv=mon_row(p,m,mine[k],row);unsigned t=ai_move_type(ai,mine[k],mv);
             if(t==9||!be16(mv+22))continue;
             if(ai_type_against(p,ai,t,foes[f],(int16_t)be16(mv+22))==0x41)v=ai_add(v,ai_code(p,0x22));}
         for(unsigned f=0;f<nf;++f){unsigned fn=mon_moves(p,foes[f],theirs);
-            for(unsigned k=0;k<fn;++k){const uint8_t *mv=move_row(p,theirs[k]);unsigned t=ai_move_type(ai,theirs[k],mv);
+            for(unsigned k=0;k<fn;++k){uint8_t row[56];const uint8_t *mv=mon_row(p,foes[f],theirs[k],row);unsigned t=ai_move_type(ai,theirs[k],mv);
                 if(t==9||!be16(mv+22))continue;
                 if(ai_type_against(p,ai,t,m,(int16_t)be16(mv+22))==0x41)v=ai_add(v,ai_code(p,0x23));}}
         if(ai[1]==1)for(unsigned t=0;t<18;++t){if(t==9||ai_type_against(p,ai,t,m,1)!=0x41)continue;
@@ -2967,7 +3069,7 @@ static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     C3GeneralMon *x=at(b,pos);int hittable=0,faster=0;int32_t value=0;
     /* fn_80235BE4: a Pokemon held by Mean Look does not switch (#120). */
     if(held(x))return 0;
-    for(unsigned i=0;i<nf;++i)for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
+    for(unsigned i=0;i<nf;++i)for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
         unsigned num,den;int hit=mv&&effectiveness(p,mv[2],at(b,foes[i]),&num,&den);
         if(hit)hittable=1;
         if(!mv||!be16(mv+22))continue;

@@ -42,7 +42,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x1AC, 20}, {0x1AD, 5}, {0x1AE, 10}, {0x1AF, 15}, {0x1C4, 15}, {0x1C5, 10}, {0x1C6, 5},
         {0x1A9, 20}, {0x1AA, 10}, {0x1AB, -30},
         {0x210, 30}, {0x211, 10}, {0x212, -30}, {0x213, -30}, {0x1D4, 10}, {0x1D5, 5}, {0x1D6, 2}, {0x147, 20}, {0x179, 10}, {0x17A, -10},
-        {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10}};
+        {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10},
+        {0x17C, 10}, {0x17D, 20}, {0x17E, -10}, {0x17F, -20}, {0x160, 20}, {0x161, 20}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -607,6 +608,122 @@ int main(void)
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
             }
             CHECK(picks == (i == 1 ? 30u : 0u));
+        }
+    }
+    {   /* Hidden Power, Pain Split, Memento, Refresh and the bells, each
+         * value code alone. foe: the target's types and ability. */
+        enum { H_BENCH = 1, H_DOWN = 2, H_BLIND = 4, H_MIST = 8, H_ATK = 16, H_SPA = 32, H_UNTYPED = 64, H_DARK = 128, H_DEAF = 256, H_DEAF_COPY = 512, H_FAINTED = 1024 };
+        static const struct { uint16_t move, only; uint8_t value, hit, see; uint16_t own, foe; uint8_t status, type, ability; uint16_t how; uint8_t want; } cases[] = {
+            {237, 0x55, 1, 1, 1, 100, 100, .want = 2}, {237, 0x55, 0, 1, 1, 100, 100, .want = 1}, {237, 0, 1, 1, 1, 100, 100, .want = 1},
+            {237, 0, 1, 1, 1, 100, 100, .type = 7, .want = 0}, {237, 0, 1, 0, 1, 100, 100, .type = 7, .want = 1}, {237, 0, 1, 1, 1, 100, 100, .type = 17, .how = H_DARK, .want = 1},
+            {237, 0, 1, 1, 1, 100, 100, .type = 7, .how = H_DARK, .want = 1}, {237, 0, 1, 1, 1, 100, 100, .type = 7, .how = H_UNTYPED, .want = 1},
+            {237, 0x40, 1, 0, 1, 100, 100, .type = 7, .want = 0}, {237, 0x40, 1, 0, 1, 100, 100, .type = 7, .how = H_DARK, .want = 1},
+            {220, 0x17D, 1, 1, 1, 30, 90, .want = 2}, {220, 0x17D, 1, 1, 1, 31, 90, .want = 1}, {220, 0x17D, 0, 1, 1, 30, 90, .want = 1}, {220, 0x17C, 1, 1, 1, 45, 90, .want = 2}, {220, 0x17C, 1, 1, 1, 46, 90, .want = 1}, {220, 0x17C, 1, 1, 1, 30, 90, .want = 1},
+            {220, 0x17F, 1, 1, 1, 90, 30, .want = 0}, {220, 0x17F, 1, 1, 1, 90, 31, .want = 1}, {220, 0x17E, 1, 1, 1, 90, 45, .want = 0}, {220, 0x17E, 1, 1, 1, 90, 46, .want = 1}, {220, 0x17E, 1, 1, 1, 90, 30, .want = 1},
+            {220, 0x44, 1, 1, 1, 100, 100, .want = 2}, {220, 0x40, 1, 1, 1, 100, 100, .type = 7, .want = 0}, {220, 0x40, 1, 1, 1, 100, 100, .want = 1},
+            {262, 0x199, 1, 1, 1, 50, 100, .want = 2}, {262, 0x199, 1, 1, 1, 51, 100, .want = 1}, {262, 0x19A, 1, 1, 1, 30, 100, .want = 2}, {262, 0x19B, 1, 1, 1, 10, 100, .want = 2}, {262, 0x19B, 1, 1, 1, 11, 100, .want = 1}, {262, 0x199, 0, 1, 1, 50, 100, .want = 1},
+            {262, 0, 1, 1, 1, 100, 100, .how = H_ATK | H_SPA, .want = 0}, {262, 0, 1, 0, 1, 100, 100, .how = H_ATK | H_SPA, .want = 1}, {262, 0, 1, 1, 1, 100, 100, .how = H_ATK, .want = 1}, {262, 0, 1, 1, 1, 100, 100, .how = H_SPA, .want = 1},
+            {262, 0, 1, 1, 1, 100, 100, .how = H_MIST, .want = 0}, {262, 0, 1, 1, 1, 100, 100, .ability = 0x1D, .want = 0}, {262, 0, 1, 1, 1, 100, 100, .ability = 0x49, .want = 0}, {262, 0, 1, 1, 1, 100, 100, .ability = 0x1D, .how = H_BLIND, .want = 1},
+            {262, 0, 1, 1, 1, 100, 100, .ability = 0x34, .want = 1}, {262, 0, 1, 1, 1, 100, 100, .ability = 0x34, .how = H_SPA, .want = 0}, {262, 0, 1, 1, 1, 100, 100, .ability = 0x34, .how = H_ATK, .want = 1},
+            {287, 0x160, 1, 1, 1, 100, 100, C3_GB_POISON, .want = 2}, {287, 0x160, 1, 1, 1, 100, 100, C3_GB_TOXIC, .want = 2}, {287, 0x160, 1, 1, 1, 100, 100, C3_GB_BURN, .want = 2}, {287, 0x160, 1, 1, 1, 100, 100, C3_GB_PARALYSIS, .want = 2},
+            {287, 0, 1, 1, 1, 100, 100, .want = 0}, {287, 0x160, 1, 1, 1, 100, 100, C3_GB_SLEEP, .want = 0}, {287, 0x160, 1, 1, 1, 100, 100, C3_GB_FREEZE, .want = 0}, {287, 0x160, 1, 0, 1, 100, 100, C3_GB_SLEEP, .want = 2}, {287, 0x160, 1, 0, 1, 100, 100, .want = 1},
+            {287, 0x160, 0, 1, 1, 100, 100, C3_GB_POISON, .want = 1}, {287, 0x160, 1, 1, 0, 100, 100, C3_GB_POISON, .want = 0},
+            {215, 0x161, 1, 1, 1, 100, 100, C3_GB_POISON, .want = 2}, {215, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH, .want = 2}, {215, 0, 1, 1, 1, 100, 100, .want = 0}, {215, 0, 1, 0, 1, 100, 100, .want = 1}, {215, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH | H_FAINTED, .want = 0},
+            {215, 0x161, 0, 1, 1, 100, 100, .how = H_BENCH, .want = 1}, {215, 0x161, 1, 1, 0, 100, 100, .how = H_BENCH, .want = 0},
+            {215, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH | H_DEAF, .want = 0}, {215, 0x161, 1, 0, 1, 100, 100, .how = H_BENCH | H_DEAF, .want = 2}, {215, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH | H_DEAF | H_BLIND, .want = 2}, {215, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH | H_DEAF_COPY, .want = 2},
+            {312, 0x161, 1, 1, 1, 100, 100, .how = H_BENCH | H_DEAF, .want = 2}, {312, 0x161, 1, 1, 1, 100, 100, C3_GB_SLEEP, .want = 2}, {312, 0, 1, 1, 1, 100, 100, .want = 0}};
+        static const uint16_t codes[] = {0x55, 0x17C, 0x17D, 0x17E, 0x17F, 0x199, 0x19A, 0x19B, 0x160, 0x161, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const struct { uint16_t id, effect, power; uint8_t range; } rows[] = {{237, 135, 1, 0}, {220, 91, 0, 0}, {262, 168, 0, 0}, {287, 193, 0, 5}, {215, 102, 0, 5}, {312, 102, 0, 5}, {6, 85, 0, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) if (codes[k] != cases[i].only) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = !(how & H_BLIND); row1[0xB] = !(how & H_UNTYPED); row1[0xF] = 44; row1[0x19] = 0; row1[0xE] = 1;
+            p16(pack.bytes + pack.types_at + 1 * 44 + 8 + 7 * 2, 0x43);   /* Fighting has no effect on a Ghost */
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = rows[k].range; m[4] = 100; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]], *o = &b.party[1][3]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                f->max_hp = y->max_hp = 100; f->hp = cases[i].own; y->hp = cases[i].foe; f->status = cases[i].status; f->ability = 0;
+                memset(f->ivs, how & H_DARK ? 31 : 0, 6);
+                y->types[0] = y->types[1] = cases[i].type; y->ability = cases[i].ability; y->stages[0] = how & H_ATK ? -6 : 0; y->stages[2] = how & H_SPA ? -6 : 0; b.mist[0] = how & H_MIST ? 5 : 0;
+                b.party_count[1] = 4; *o = *f; o->status = how & H_BENCH ? C3_GB_BURN : 0; o->hp = how & H_FAINTED ? 0 : 10; o->ability = how & (H_DEAF | H_DEAF_COPY) ? 0x2B : 0; o->own_ability = how & H_DEAF_COPY ? 1 : 0;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 92 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* The trainer knows what a Hidden Power is: its power in the estimate
+         * (against a Dark 50), its type for Charge, for switching out, and
+         * for the Pokemon it sends in (0x1F, 0x22 and the hero's, 0x23). */
+        static const uint8_t dark[6] = {31, 31, 31, 31, 31, 31}, fight[6] = {0}, fire[6] = {2, 2, 3, 2, 3, 2}, spark[6] = {23, 22, 22, 23, 23, 24};
+        static const uint16_t codes[] = {0x55, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47, 0x1D2, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24};
+        static const struct { uint8_t what; const uint8_t *ivs, *other; uint16_t only; int value; uint8_t want; } cases[] = {
+            {0, dark, fight, 0x44, 15, 2}, {0, fight, fight, 0x44, 15, 0}, {1, spark, fight, 0x1D2, 10, 2}, {1, fight, fight, 0x1D2, 10, 1},
+            {2, fight, fight, 0, 0, 2}, {2, dark, fight, 0, 0, 0}, {3, fire, fight, 0x22, 40, 2}, {3, fight, fight, 0x22, 40, 1}, {4, dark, fight, 0x1F, -40, 2}, {4, dark, dark, 0x1F, -40, 1},
+            {5, fire, fight, 0x23, -60, 2}, {5, fight, fight, 0x23, -60, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned what = cases[i].what;
+            load(1, 1, what == 2 ? 100 : 0);
+            uint8_t *r = pack.bytes + pack.entries_at, *row1 = pack.bytes + pack.ai_at + 40, *types = pack.bytes + pack.types_at;
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == cases[i].only ? (uint32_t)cases[i].value : 0);
+            row1[5] = row1[0xB] = row1[0xC] = row1[0x13] = row1[0x15] = row1[0xE] = 1; row1[0x19] = 0;
+            p16(types + 1 * 44 + 8 + 7 * 2, 0x43);
+            static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{237, 135, 1, 0, 0}, {5, 0, 50, 17, 0}, {268, 174, 0, 13, 5}};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = rows[k].range; m[4] = 100; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            if (what > 2) { r[2] = 3; memcpy(r + 192 + 2 * 80, r + 192, 80); }
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 40; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][0]; C3GeneralCommand k, c[2] = {{0, 0, 2}, {0}};
+                for (unsigned q = 0; q < b.party_count[1]; ++q) {C3GeneralMon *m = &b.party[1][q]; for (unsigned j = 1; j < 6; ++j) m->stats[j] = 300; m->types[0] = m->types[1] = 3; m->ability = 0;
+                    memset(m->moves, 0, sizeof m->moves); m->moves[0] = 237; m->pp[0] = 10; memcpy(m->ivs, cases[i].other, 6);}
+                y->hp = y->max_hp = 9999; y->types[0] = y->types[1] = what == 2 || what == 4 ? 7 : 0; y->ability = 0; y->stats[2] = y->stats[4] = 100;
+                if (what < 2) {
+                    memcpy(f->ivs, cases[i].ivs, 6); f->moves[what] = 237; f->pp[what] = 10; f->moves[1 - what] = what ? 268 : 5; f->pp[1 - what] = 10;
+                    CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+                } else if (what == 2) {
+                    const unsigned act = b.active[1][0]; memcpy(f->ivs, cases[i].ivs, 6); b.party[1][1 - act].moves[0] = 3;
+                    CHECK(c3_general_battle_turn(&b, &pack, c, error)); picks += b.active[1][0] != act;
+                } else {
+                    b.party[1][0].hp = 1; y->stats[5] = 999;
+                    if (what == 5) { memset(y->moves, 0, sizeof y->moves); y->moves[0] = 237; y->pp[0] = 10; memcpy(y->ivs, cases[i].ivs, 6); b.party[1][1].types[0] = b.party[1][1].types[1] = 0; }
+                    else memcpy(b.party[1][2].ivs, cases[i].ivs, 6);
+                    CHECK(c3_general_battle_turn(&b, &pack, c, error));
+                    CHECK(!b.party[1][0].hp && b.active[1][0] != 255);
+                    picks += b.active[1][0] == 2;
+                }
+            }
+            int ok = cases[i].want == (picks == 40 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "hidden power knowledge case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* Pain Split's estimate, what the target would lose, against a plain
+         * attack's: the greater alone has code 0x44, and it may be negative. */
+        static const struct { uint16_t own, foe; uint8_t want; } cases[] = {{1, 9999, 2}, {9999, 200, 0}, {200, 200, 0}};
+        for (unsigned i = 0; i < 3; ++i) {
+            load(1, 1, 0); unsigned picks = 0;
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40; row1[0x13] = row1[0x15] = 0; row1[0xE] = 1; row1[0x19] = 0;
+            for (unsigned k = 0x45; k <= 0x47; ++k) p32(pack.bytes + pack.ai_value_at + k * 4, 0);
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + (k ? 5 : 220) * 56; memset(m, 0, 56); m[1] = 10; m[4] = 100; p16(m + 22, k ? 50 : 0); p16(m + 26, k ? 0 : 91);}
+            for (uint32_t seed = 0; seed < 40; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 220; f->pp[0] = 10; f->moves[1] = 5; f->pp[1] = 10;
+                f->max_hp = y->max_hp = 9999; f->hp = cases[i].own; y->hp = cases[i].foe; y->types[0] = y->types[1] = 0;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+            }
+            CHECK(cases[i].want == (picks == 40 ? 2 : picks ? 1 : 0));
         }
     }
     {   /* Whom the trainer passes to: one draw among the first group with

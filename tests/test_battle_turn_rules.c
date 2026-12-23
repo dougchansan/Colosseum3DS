@@ -4768,6 +4768,181 @@ static void check_stock_and_aim(C3GeneralBattle *b)
     }
 }
 
+/* #120, nineteenth batch: Hidden Power (135), Pain Split (91), Memento
+ * (168), Refresh (193), Heal Bell and Aromatherapy (102). */
+static uint8_t h_ivs[6];
+static unsigned h_own, h_max, h_foe, h_foe_max, h_status;
+static int h_atk, h_spa, h_mist, h_guard;
+static Prep h_more;
+static void h_iv(C3GeneralBattle *b) { memcpy(lead(b)->ivs, h_ivs, 6); if (h_more) h_more(b); }
+static void h_level(C3GeneralBattle *b) { mark(b)->ability = 0x1A; }
+static void h_rain(C3GeneralBattle *b) { b->weather = 2; b->weather_turns = 5; }
+static void h_stab(C3GeneralBattle *b) { lead(b)->types[0] = 1; lead(b)->types[1] = 10; }
+static void h_burnt(C3GeneralBattle *b) { lead(b)->status = C3_GB_BURN; }
+static void h_hustle(C3GeneralBattle *b) { lead(b)->ability = 0x37; }
+static void h_mirror(C3GeneralBattle *b) { static const uint8_t foe[6] = {31, 31, 31, 31, 31, 31}; memcpy(mark(b)->ivs, foe, 6); lead(b)->mirror_move = lead(b)->moves[1]; }
+static void h_split(C3GeneralBattle *b)
+{
+    lead(b)->max_hp = (uint16_t)h_max; lead(b)->hp = (uint16_t)h_own; mark(b)->max_hp = (uint16_t)h_foe_max; mark(b)->hp = (uint16_t)h_foe;
+    if (h_more) h_more(b);
+}
+static void h_bide(C3GeneralBattle *b) { mark(b)->bide = 1; mark(b)->bide_count = 0; mark(b)->moves[0] = 117; }
+static void h_aim(C3GeneralBattle *b) { mark(b)->locked_by = 1; mark(b)->locked_turns = 2; mark(b)->vanish = 1; }
+static void h_gone(C3GeneralBattle *b) { mark(b)->vanish = 1; }
+static void h_memento(C3GeneralBattle *b)
+{
+    mark(b)->stages[0] = (int8_t)h_atk; mark(b)->stages[2] = (int8_t)h_spa; mark(b)->ability = guard; b->mist[1] = (uint8_t)h_mist;
+    if (h_guard) mark(b)->protect = 1;
+    if (h_more) h_more(b);
+}
+static void h_ill(C3GeneralBattle *b) { lead(b)->status = (uint8_t)h_status; lead(b)->toxic_count = 5; lead(b)->confusion = 0; lead(b)->yawn = 0; }
+static void h_ill_thief(C3GeneralBattle *b) { h_ill(b); mark(b)->status = C3_GB_POISON; }
+static void h_nap_thief(C3GeneralBattle *b) { lead(b)->snatch = 1; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 5; }
+/* Everyone is ill, a third hero too, a fourth has fainted. */
+static void h_ward(C3GeneralBattle *b)
+{
+    b->party_count[0] = 4; p_reserves(b);
+    for (unsigned i = 2; i < 4; ++i) { b->party[0][i] = b->party[0][0]; b->party[0][i].party_slot = (uint8_t)i; }
+    b->party[0][3].hp = 0;
+    for (unsigned s = 0; s < 2; ++s) for (unsigned i = 0; i < 4; ++i) { b->party[s][i].status = C3_GB_TOXIC; b->party[s][i].toxic_count = 3; }
+    lead(b)->status = C3_GB_BURN; partner(b)->status = C3_GB_SLEEP; partner(b)->status_turns = 5; bench(b, 0, 2)->status = C3_GB_FREEZE;
+    if (h_more) h_more(b);
+}
+static void h_deaf_lead(C3GeneralBattle *b) { lead(b)->ability = 0x2B; }
+static void h_deaf_partner(C3GeneralBattle *b) { partner(b)->ability = 0x2B; }
+static void h_deaf_bench(C3GeneralBattle *b) { bench(b, 0, 2)->ability = 0x2B; }
+static void h_deaf_copied(C3GeneralBattle *b) { partner(b)->ability = 0x2B; partner(b)->own_ability = 0x0C + 1; }
+static void h_deaf_lost(C3GeneralBattle *b) { partner(b)->ability = 0x0C; partner(b)->own_ability = 0x2B + 1; }
+static void check_shares_and_cures(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    static const uint16_t made[5] = {91, 102, 135, 168, 193};
+    for (unsigned i = 0; i < 5; ++i) CHECK(c3_general_effect_modelled(made[i]));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0);
+    flagged_row(237, 135, 1, 0, 0); flagged_row(220, 91, 0, 0, 0); flagged_row(262, 168, 0, 17, 0);
+    pack.bytes[128 + 237 * 56 + 7] = pack.bytes[128 + 220 * 56 + 7] = pack.bytes[128 + 262 * 56 + 7] = 1;
+    n_row(287, 193, 5); n_row(215, 102, 5); n_row(312, 102, 5);
+    typed_row(68, 89, 1, 1, 1, 100); typed_row(243, 144, 1, 14, 1, 100); typed_row(119, 9, 0, 2, 1, 0); typed_row(117, 26, 1, 0, 5, 100);
+    typed_row(289, 195, 0, 17, 1, 100); pack.bytes[128 + 289 * 56] = 4;
+    guard = 0; h_more = NULL;
+
+    {   /* Hidden Power is in all things the plain move its IVs make it. */
+        static const struct { uint8_t ivs[6], type, power; } sets[] = {   /* HP, Attack, Defense, Sp. Atk, Sp. Def, Speed */
+            {{0, 0, 0, 0, 0, 0}, 1, 30}, {{31, 31, 31, 31, 31, 31}, 17, 70}, {{1, 0, 1, 0, 1, 0}, 10, 30}, {{1, 0, 1, 0, 0, 0}, 2, 30},
+            {{3, 3, 3, 2, 2, 3}, 4, 70}, {{2, 2, 3, 2, 3, 2}, 10, 70}, {{23, 22, 22, 23, 23, 24}, 13, 64},
+            {{0, 0, 0, 0, 0, 1}, 2, 30}, {{0, 0, 0, 1, 0, 0}, 4, 30}, {{0, 0, 0, 0, 1, 0}, 8, 30}, {{0, 0, 0, 0, 0, 2}, 1, 35}, {{0, 0, 0, 2, 0, 0}, 1, 40}, {{0, 0, 0, 0, 2, 0}, 1, 50}, {{2, 0, 0, 0, 0, 0}, 1, 30}, {{0, 2, 0, 0, 0, 0}, 1, 31}, {{0, 0, 2, 0, 0, 0}, 1, 32}};
+        static const Prep preps[] = {NULL, p_ghost, h_level, p_volt, p_flash, p_water, h_rain, h_stab, h_burnt, p_thick, s_mud, s_charged, p_walls, h_hustle};
+        static const uint16_t foes[3] = {150, 68, 243};
+        uint8_t *chart = pack.bytes + 128 + MOVES * 56 + SPECIES * 284;
+        unsigned hits = 0, none = 0, back = 0;
+        p16(chart + 1 * 44 + 8 + 7 * 2, 0x43);    /* Fighting has no effect on a Ghost */
+        for (unsigned i = 0; i < sizeof sets / sizeof *sets; ++i) for (unsigned k = 0; k < sizeof preps / sizeof *preps; ++k) for (unsigned f = 0; f < 3; ++f) {
+            const uint32_t seed = spread(i * 100 + k * 3 + f);
+            flagged_row(33, 0, sets[i].power, sets[i].type, 0); pack.bytes[128 + 33 * 56 + 7] = 1;
+            memcpy(h_ivs, sets[i].ivs, 6); h_more = preps[k];
+            own_turn(&a, seed, 33, foes[f], h_iv, idle); own_turn(b, seed, 237, foes[f], h_iv, idle);
+            int same = a.rng.draws == b->rng.draws && a.event_count == b->event_count && lead(&a)->hp == lead(b)->hp && mark(&a)->hp == mark(b)->hp && mark(b)->flash_fire == mark(&a)->flash_fire;
+            for (uint32_t e = 0; same && e < a.event_count; ++e) same = a.events[e].kind == b->events[e].kind && a.events[e].damage == b->events[e].damage && (a.events[e].kind == C3_GB_EVENT_MOVE || !strcmp(a.events[e].text, b->events[e].text));
+            if (!same) fprintf(stderr, "hidden power set %u prep %u foe %u\n", i, k, f);
+            CHECK(same);
+            hits += mark(b)->hp < 999; none += count_text(b, "It doesn't affect", -1); back += f && lead(b)->hp < 999;
+        }
+        CHECK(hits > 300 && none > 20 && back > 150);
+        p16(chart + 1 * 44 + 8 + 7 * 2, 0x3f);
+        /* Called by Mirror Move it goes by its user's IVs. */
+        for (unsigned i = 0; i < 7; ++i) {
+            flagged_row(33, 0, sets[i].power, sets[i].type, 0); pack.bytes[128 + 33 * 56 + 7] = 1;
+            memcpy(h_ivs, sets[i].ivs, 6); h_more = h_mirror;
+            const unsigned sp[4] = {90, 1, 2, 3}; const C3GeneralCommand c[2] = {{0, 0, 2}, idle};
+            for (unsigned k = 0; k < 2; ++k) {C3GeneralBattle *w = k ? b : &a;
+                setup(w, 7000 + i, sp, 2); lead(w)->moves[0] = 119; lead(w)->moves[1] = k ? 237 : 33; foes_use(w, 150); w->party[1][w->active[1][1]].hp = 0; h_iv(w);
+                CHECK(c3_general_battle_turn(w, &pack, c, error));}
+            CHECK(mark(&a)->hp == mark(b)->hp && mark(b)->hp < 999 && a.rng.draws == b->rng.draws && moved_by(b, 0) == 2);
+        }
+        h_more = NULL;
+    }
+    {   /* Pain Split: half of both together, no roll, no type. */
+        static const struct { unsigned own, max, foe, foe_max, left, foe_left; } cases[] = {
+            {100, 999, 41, 999, 70, 70}, {41, 999, 100, 999, 70, 70}, {100, 120, 900, 999, 120, 500}, {900, 999, 100, 120, 500, 120}, {5, 999, 4, 999, 4, 4}, {1, 999, 1, 999, 1, 1}, {500, 999, 500, 999, 500, 500}, {1, 999, 999, 999, 500, 500}};
+        static const Prep preps[] = {NULL, p_ghost, p_dodgy};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (unsigned k = 0; k < 3; ++k) {
+            h_own = cases[i].own; h_max = cases[i].max; h_foe = cases[i].foe; h_foe_max = cases[i].foe_max; h_more = preps[k];
+            CHECK(own_draws(b, 7010 + i, 220, 150, h_split) == 0);
+            CHECK(lead(b)->hp == cases[i].left && mark(b)->hp == cases[i].foe_left && mark(b)->mirror_move == 220 && mark(b)->mirror_from[0] == 220);
+            int said = text_at(b, "The battlers shared their pain!"); CHECK(said > 1 && count_text(b, "The battlers shared", 2) == 1 && count_text(b, "regained", -1) == 0);
+            const C3GeneralEvent *u = &b->events[said - 2], *t = &b->events[said - 1];
+            CHECK(u->kind == C3_GB_EVENT_HP && u->target == 0 && t->kind == C3_GB_EVENT_HP && t->target == 2 && !u->text[0] && !t->text[0]);
+            CHECK(u->damage == (cases[i].own > cases[i].left ? cases[i].own - cases[i].left : 0) && t->damage == (cases[i].foe > cases[i].foe_left ? cases[i].foe - cases[i].foe_left : 0));
+        }
+        h_own = 100; h_max = 999; h_foe = 900; h_foe_max = 999;
+        h_more = k_shield; own_turn(b, 7020, 220, 150, h_split, idle); CHECK(lead(b)->hp == 100 && mark(b)->hp == 900 && count_text(b, "protected itself!", 2) == 1 && !mark(b)->mirror_move);
+        h_more = h_gone; own_turn(b, 7021, 220, 150, h_split, idle); CHECK(lead(b)->hp == 100 && mark(b)->hp == 900 && count_text(b, "But it failed!", 0) == 1 && count_text(b, "missed", -1) == 0 && !mark(b)->mirror_move);
+        h_more = h_aim; own_turn(b, 7022, 220, 150, h_split, idle); CHECK(lead(b)->hp == 500 && mark(b)->hp == 500);
+        /* Counter and Mirror Coat do not see it, Bide does; only a loss. */
+        h_more = NULL;
+        for (unsigned k = 0; k < 2; ++k) { own_turn(b, 7023, 220, k ? 243 : 68, h_split, idle); CHECK(lead(b)->hp == 500 && mark(b)->hp == 500 && count_text(b, "But it failed!", 2) == 1); }
+        h_more = h_bide; own_turn(b, 7024, 220, 117, h_split, idle); CHECK(mark(b)->hp == 500 && mark(b)->bide_damage == 400 && mark(b)->bide_by == 1);
+        h_own = 900; h_foe = 100; own_turn(b, 7025, 220, 117, h_split, idle); CHECK(mark(b)->hp == 500 && mark(b)->bide && mark(b)->bide_damage == 0);
+        h_more = NULL;
+    }
+    {   /* Memento: the user faints but when both stages are at their floor. */
+        static const struct { int atk, spa; uint8_t ability, mist, guard; Prep more; uint8_t lives; int atk_left, spa_left; uint8_t lines, record; const char *said; } cases[] = {
+            {0, 0, 0, 0, 0, NULL, 0, -2, -2, 2, 1, "ATTACK harshly fell!"}, {-5, 3, 0, 0, 0, NULL, 0, -6, 1, 2, 1, "SP. ATK harshly fell!"},
+            {-6, 0, 0, 0, 0, NULL, 0, -6, -2, 1, 0, "SP. ATK harshly fell!"}, {0, -6, 0, 0, 0, NULL, 0, -2, -6, 1, 0, "ATTACK harshly fell!"},
+            {-6, -6, 0, 0, 0, NULL, 1, -6, -6, 0, 0, "But it failed!"}, {-6, -6, 0x1D, 0, 0, NULL, 1, -6, -6, 0, 0, "But it failed!"}, {-6, -6, 0, 5, 0, NULL, 1, -6, -6, 0, 0, "But it failed!"},
+            {0, 0, 0, 0, 1, NULL, 0, 0, 0, 0, 0, "protected itself!"}, {-6, -6, 0, 0, 1, NULL, 0, -6, -6, 0, 0, "protected itself!"},
+            {0, 0, 0, 5, 0, NULL, 0, 0, 0, 0, 1, "is protected by MIST!"}, {0, 0, 0x1D, 0, 0, NULL, 0, 0, 0, 0, 1, "prevents stat loss!"}, {0, 0, 0x49, 0, 0, NULL, 0, 0, 0, 0, 1, "prevents stat loss!"},
+            {0, 0, 0x34, 0, 0, NULL, 0, 0, -2, 1, 1, "prevents ATTACK loss!"}, {0, 0, 0, 0, 0, h_gone, 0, -2, -2, 2, 1, "ATTACK harshly fell!"}, {0, 0, 0, 0, 0, p_dodgy, 0, -2, -2, 2, 1, "ATTACK harshly fell!"}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            h_atk = cases[i].atk; h_spa = cases[i].spa; guard = cases[i].ability; h_mist = cases[i].mist; h_guard = cases[i].guard; h_more = cases[i].more;
+            CHECK(own_draws(b, 7030 + i, 262, 150, h_memento) == 0);
+            int ok = !!b->party[0][0].hp == cases[i].lives && mark(b)->stages[0] == cases[i].atk_left && mark(b)->stages[2] == cases[i].spa_left && count_text(b, "harshly fell!", 2) == cases[i].lines &&
+                     count_text(b, cases[i].said, -1) == 1 && count_text(b, "won't go", -1) == 0 && count_text(b, "missed", -1) == 0 && count_text(b, "fainted!", 0) == !cases[i].lives &&
+                     mark(b)->mirror_move == (cases[i].record ? 262 : 0) && !mark(b)->mirror_from[0] && mark(b)->hp == 999;
+            if (!ok) fprintf(stderr, "memento case %u\n", i);
+            CHECK(ok);
+            if (cases[i].lives) continue;
+            /* Its bar, the lines, then its faint. */
+            int said = text_at(b, cases[i].said), faint = text_at(b, "HERO fainted!"), bar = -1;
+            for (uint32_t e = 0; e < b->event_count && bar < 0; ++e) if (b->events[e].kind == C3_GB_EVENT_HP && b->events[e].target == 0) bar = (int)e;
+            CHECK(bar > 0 && b->events[bar - 1].kind == C3_GB_EVENT_MOVE && b->events[bar].damage == 999 && bar < said && said < faint && b->events[faint].kind == C3_GB_EVENT_FAINT);
+        }
+        h_atk = h_spa = h_mist = h_guard = 0; guard = 0; h_more = p_alone;
+        own_turn(b, 7050, 262, 150, h_memento, idle); CHECK(b->outcome == C3_GB_LOST);
+        own_turn(b, 7051, 150, 262, NULL, idle); CHECK(b->outcome == C3_GB_WON && !b->party[1][0].hp + !b->party[1][1].hp == 2 && lead(b)->stages[0] + partner(b)->stages[0] == -2);
+        h_more = NULL;
+    }
+    {   /* Refresh: poison, burn and paralysis, the thief's own if stolen. */
+        static const struct { uint8_t status, cured; } cases[] = {{C3_GB_POISON, 1}, {C3_GB_TOXIC, 1}, {C3_GB_BURN, 1}, {C3_GB_PARALYSIS, 1}, {0, 0}};
+        for (unsigned i = 0; i < 5; ++i) {
+            uint32_t seed = 7060; h_status = cases[i].status;
+            do own_turn(b, ++seed, 287, 150, h_ill, idle); while (count_text(b, "is paralyzed!", 0));   /* one in four cannot move */
+            CHECK(!lead(b)->status && count_text(b, "HERO's status returned\nto normal!", 0) == cases[i].cured && count_text(b, "But it failed!", 0) == !cases[i].cured && lead(b)->hp == 999);
+            CHECK(lead(b)->toxic_count == (cases[i].cured ? 0 : 5));
+        }
+        h_status = C3_GB_BURN; own_turn(b, 7070, 289, 287, h_ill_thief, idle); CHECK(!lead(b)->status && mark(b)->status == C3_GB_POISON && count_text(b, "status returned", 0) == 1);
+        h_status = 0; own_turn(b, 7071, 289, 287, h_ill_thief, idle); CHECK(mark(b)->status == C3_GB_POISON && count_text(b, "But it failed!", 0) == 1);
+        own_turn(b, 7072, 150, 287, h_nap_thief, idle); CHECK(lead(b)->status == C3_GB_SLEEP && count_text(b, "But it failed!", 0) == 1);
+    }
+    {   /* The bells: the whole side, and Soundproof for Heal Bell alone. */
+        static const struct { uint16_t move; Prep more; uint8_t left, lead_says, partner_says; } cases[] = {   /* left: bits of who stays ill */
+            {215, NULL, 0, 0, 0}, {312, NULL, 0, 0, 0}, {215, h_deaf_lead, 1, 1, 0}, {215, h_deaf_partner, 2, 0, 1}, {215, h_deaf_bench, 4, 0, 0},
+            {312, h_deaf_lead, 0, 0, 0}, {312, h_deaf_partner, 0, 0, 0}, {312, h_deaf_bench, 0, 0, 0}, {215, h_deaf_copied, 0, 0, 1}, {215, h_deaf_lost, 0, 0, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            h_more = cases[i].more; CHECK(own_draws(b, 7080 + i, cases[i].move, 150, h_ward) == 0);
+            const C3GeneralMon *m[3] = {lead(b), partner(b), bench(b, 0, 2)}; unsigned left = 0;
+            for (unsigned k = 0; k < 3; ++k) { left |= (unsigned)!!m[k]->status << k; CHECK(m[k]->status || (!m[k]->toxic_count && !m[k]->status_turns)); }
+            const char *line = cases[i].move == 215 ? "A bell chimed!" : "A soothing aroma wafted through\nthe area!";
+            if (left != cases[i].left) fprintf(stderr, "bell case %u: %u\n", i, left);
+            CHECK(left == cases[i].left && count_text(b, line, 0) == 1 && bench(b, 0, 3)->status == C3_GB_TOXIC);
+            CHECK(count_text(b, "'s Soundproof\nblocks", 0) == cases[i].lead_says && count_text(b, "'s Soundproof\nblocks", 1) == cases[i].partner_says);
+            for (unsigned k = 0; k < 4; ++k) CHECK(b->party[1][k].status == C3_GB_TOXIC || !b->party[1][k].hp);
+        }
+        h_more = NULL;
+        own_turn(b, 7095, 215, 150, NULL, idle); CHECK(count_text(b, "A bell chimed!", 0) == 1 && count_text(b, "failed", -1) == 0);
+        own_turn(b, 7096, 289, 215, h_ward, idle); CHECK(!lead(b)->status && !partner(b)->status && !bench(b, 0, 2)->status && mark(b)->status == C3_GB_TOXIC && count_text(b, "A bell chimed!", 0) == 1);
+    }
+}
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -4926,7 +5101,8 @@ int main(void)
     check_spikes(&b);
     check_snatch(&b);
     check_stock_and_aim(&b);
+    check_shares_and_cures(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures ok");
     return 0;
 }
