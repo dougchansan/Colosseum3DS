@@ -161,6 +161,12 @@ typedef struct C3GeneralMon {
      * rooted: Ingrain (joutai 0x25) (#120). */
     uint16_t mirror_move, mirror_from[2], called_move;
     uint8_t rooted;
+    /* Conversion 2: the last move that landed on it since its own last action
+     * (status 0xF3: the one carried out, a called one as itself), 0 none,
+     * 0xFFFF when the last one aimed at it did not; that hit's type (0xF4)
+     * and its user's battle position + 1 (0xF2). */
+    uint16_t landed_move;
+    uint8_t landed_type, landed_by;
     /* cursed: a Ghost's Curse (joutai 0x18). knocked_off: Knock Off (joutai
      * 0x3D of the fight record) switched its item off for the whole battle,
      * on the bench too; held_item stays, and the Pokemon has it afterwards. */

@@ -495,7 +495,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -617,7 +617,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:return 1;
     default:return 0;
     }
 }
@@ -910,7 +910,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
     if(m){memset(m->stages,0,sizeof m->stages);m->confusion=0;m->charge=0;m->vanish=0;m->flash_fire=0;
         m->trapped_by=0;m->focus_energy=0;m->curled=0;m->minimized=0;m->identified=0;
         m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
-        m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;
+        m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;m->landed_move=0;m->landed_type=0;m->landed_by=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
@@ -936,6 +936,14 @@ static void own_traits_back(C3GeneralMon *m)
     if(m->own_ability){m->ability=(uint8_t)(m->own_ability-1u);m->own_ability=0;}
     if(m->retyped){memcpy(m->types,m->own_types,sizeof m->types);m->retyped=0;}
 }
+/* Camouflage, Conversion 2 (0x7574): both types, until it leaves. */
+static int retype(C3GeneralBattle *b,unsigned pos,uint8_t type)
+{
+    C3GeneralMon *m=at(b,pos);
+    if(!m->retyped){memcpy(m->own_types,m->types,sizeof m->own_types);m->retyped=1;}
+    m->types[0]=m->types[1]=type;
+    return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s transformed into\nthe %s type!",who(b,pos),type_names[type]);
+}
 /* The slot holding move id, or -1 (none, 0xFFFF and Struggle never are). */
 static int slot_of(const C3GeneralMon *m,uint16_t id)
 {
@@ -956,15 +964,49 @@ static int sealed(const C3GeneralBattle *b,unsigned pos,uint16_t id)
 static int held(const C3GeneralMon *m){return m->trapped_by||m->bound_by||m->rooted;}
 /* The move a lock on this slot holds: a called one, else the slot's own. */
 static uint16_t lock_move(const C3GeneralMon *m,unsigned slot){return m->called_move?m->called_move:m->moves[slot&3u];}
-/* Moveend case 15 (fight_range_8021FAD4.c:353): the move as chosen, not one
- * it called, is kept for d's Mirror Move if row byte 10 allows it (byte 11
- * is King's Rock's). Only a move that counts as a hit is: a miss, "But it
- * failed!", "It doesn't affect" and a stage already at its floor do not. */
-static void mirror_record(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id)
+/* Moveend case 14 (fight_range_8021FAD4.c:319), for Conversion 2: every
+ * target of an action whose user is still up afterwards remembers the move
+ * that landed on it, or that none did. The entry is wiped before the target
+ * is tried and written by move_landed; `at` is the one being tried, whose old
+ * entry comes back when the user falls. guess: at is only the target the
+ * action was built with (fn_802128D0). a: the user as the action ends, a
+ * Magic Coat's holder for what it sent back. */
+typedef struct Landing {C3GeneralMon *m;unsigned a,at;uint16_t move;uint8_t type,by,guess;} Landing;
+static void landing_undo(Landing *l)
 {
-    C3GeneralMon *y=at(b,d);const uint8_t *mv=move_row(p,id);
+    if(l->m&&l->m->hp){l->m->landed_move=l->move;l->m->landed_type=l->type;l->m->landed_by=l->by;}
+    l->m=NULL;l->at=NO_MON;
+}
+static void landing_end(C3GeneralBattle *b,Landing *l){if(!alive(b,l->a))landing_undo(l);l->m=NULL;l->at=NO_MON;}
+static void landing_start(C3GeneralBattle *b,Landing *l,unsigned d)
+{
+    if(l->at==d&&l->m){l->guess=0;return;}
+    if(l->guess)landing_undo(l);else landing_end(b,l);
+    l->guess=0;l->m=at(b,d);
+    if(!l->m)return;
+    l->at=d;l->move=l->m->landed_move;l->type=l->m->landed_type;l->by=l->m->landed_by;l->m->landed_move=0xFFFFu;
+}
+/* The target an action has before its move starts, by the move's range. */
+static void landing_guess(C3GeneralBattle *b,Landing *l,unsigned range,unsigned target)
+{
+    unsigned foe=(1u-l->a/2u)*2u;
+    if(range==2||range==5)return;
+    if((range!=0&&range!=3)||target>=4||target==l->a||!alive(b,target))target=alive(b,foe)?foe:foe+1u;
+    if(alive(b,target)){landing_start(b,l,target);l->guess=1;}
+}
+/* A move id of this type, chosen as `as`, has landed on d. Moveend case 15
+ * (:353): the move as chosen, not one it called, is kept for d's Mirror Move
+ * if row byte 10 allows it (byte 11 is King's Rock's). Only a move that
+ * counts as a hit is: a miss, "But it failed!", "It doesn't affect" and a
+ * stage already at its floor do not. Explosion's user is down before its
+ * targets are struck, and leaves no entry of the first kind. */
+static void move_landed(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t as,uint16_t id,unsigned type)
+{
+    C3GeneralMon *y=at(b,d);const uint8_t *mv=move_row(p,as);
+    const uint8_t *used=move_row(p,id);
+    if(y&&y->hp&&used&&be16(used+26)!=E_EXPLOSION){y->landed_move=id;y->landed_type=(uint8_t)type;y->landed_by=(uint8_t)(a+1u);}
     if(a==d||!y||!y->hp||!alive(b,a)||!mv||!mv[10])return;
-    y->mirror_move=id;if(a/2!=d/2)y->mirror_from[a%2]=id;
+    y->mirror_move=as;if(a/2!=d/2)y->mirror_from[a%2]=as;
 }
 /* The foes' own records, asked when the last one is gone. */
 static unsigned mirror_list(const C3GeneralMon *m,uint16_t out[2])
@@ -1756,7 +1798,7 @@ static void missed_lock(C3GeneralMon *x,unsigned effect,unsigned locked,unsigned
 }
 static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side);
 static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass);
-static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4])
+static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4],Landing *land)
 {
     C3GeneralMon *x=at(b,a);unsigned r;
     if(!x||!x->hp)return 1;
@@ -1767,7 +1809,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* A move stopped before it starts leaves no last move (#120). */
     const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
     x->last_move=0xFFFFu;
-    if(x->recharge){x->recharge=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
+    if(x->recharge){x->recharge=0;landing_guess(b,land,0,c.target);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
     /* The attack turn of a two-turn move (#102) runs the stored move at its
      * stored target, with no PP and no Hyper Mode check. The hidden state
      * ends as the Pokemon acts: sleep, a flinch, confusion or paralysis
@@ -1790,6 +1832,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(c.target>=4||c.target/2==a/2||!alive(b,c.target)){unsigned foe=(1u-a/2u)*2u;
             c.target=(uint8_t)(alive(b,foe)?foe:foe+1u);}
     }
+    {const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],c.target);}
     /* Canceller case 1: during an uproar a sleeper wakes at once (0x759F)
      * and goes on to its move. */
     if(x->status==C3_GB_SLEEP&&kept_awake(b,x)){x->status=0;x->status_turns=0;
@@ -1935,6 +1978,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+    landing_undo(land);if(c.target!=a)landing_guess(b,land,range,c.target);   /* a called move's; a's own Curse has none */
     uint8_t own_row[56];
     if(effect==E_HIDDEN_POWER){mv=mon_row(p,x,id,own_row);power=be16(mv+22);}
     /* Snatch (fn_8022A504, in WS_HITCHECK): a move with row byte 9 goes to
@@ -1952,6 +1996,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
         if(thief!=NO_MON){
             if(range==5)x->last_move=before_last;
+            /* The same swap leaves the thief as the victim's target. */
+            {C3GeneralMon *m=at(b,thief);m->landed_move=id;m->landed_type=mv[2];m->landed_by=(uint8_t)(a+1u);}
             c.target=(uint8_t)(range==5?thief:a);a=thief;x=at(b,a);}}
     /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
      * effect at the row's chance, stopped silently by whatever stops it. */
@@ -1976,6 +2022,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             else if(id==MOVE_BOUNCE)ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sprang up!",n);
             else ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flew up high!",n);
         }
+        /* Its script passes the hit check and ends as a hit's does (0x80375FBF):
+         * the target has met this move already. */
+        if(land->m)move_landed(b,p,a,land->at,chosen,id,mv[2]);
         return ok;
     }
     /* Helping Hand (0x75DC, priority +5, no Protect, no accuracy): the
@@ -1989,6 +2038,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         for(unsigned q=0;q<4;++q)later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);
         if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         x->coat=1;c3_battle_pack_move_name(p,id,mn);
+        {unsigned foe=(1u-a/2u)*2u;move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);}
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s shrouded itself\nin %s!",who(b,a),mn);}
     /* Snatch (fn_80214DB0): fails only when nobody who is out has still to
      * act; no draw. It counts as a hit on the first foe for Mirror Move. */
@@ -1998,7 +2048,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);}
         if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         x->snatch=(uint8_t)(last+1u);
-        mirror_record(b,p,a,alive(b,foe)?foe:foe+1u,chosen);
+        move_landed(b,p,a,alive(b,foe)?foe:foe+1u,chosen,id,mv[2]);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s waits for its target\nto make a move!",who(b,a));}
     /* Fake Out (WS_NEKODAMASHI): only while the user's first-turn count
      * (0xED) is up; else 0x7647 after the attack string, no accuracy roll. */
@@ -2018,9 +2068,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
         unsigned d=one[0];C3GeneralMon *y=at(b,d);
         if(!y||(y->vanish&&y->locked_by!=a+1u)||y->cursed)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-        y->cursed=1;
+        landing_start(b,land,d);y->cursed=1;
         if(!hurt_as(b,a,x->max_hp/2u,0,0)||
            !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s cut its own HP and\nlaid a CURSE on %s!",who(b,a),who(b,d)))return 0;
+        move_landed(b,p,a,d,chosen,id,mv[2]);
         return x->hp?1:faint_message(b,a);}
     /* Memento (script 0x80377D42, fn_80216650): the user faints whatever
      * stops the drops, Protect too, unless both stages are at their floor.
@@ -2049,6 +2100,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_TEETER_DANCE){static const uint8_t turn[4]={0,2,1,3};
         for(unsigned k=0;k<4;++k){unsigned d=turn[k];C3GeneralMon *y=at(b,d);int hit,immune,go;
             if(d==a||!alive(b,d))continue;
+            landing_start(b,land,d);
             if(!(go=status_move_checks(b,p,d,E_CONFUSE,mv[2])))return 0;
             if(go!=1)continue;
             if(y->protect==1&&mv[7]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;continue;}
@@ -2057,7 +2109,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!hit){if(!miss_line(b,p,a,d,id,mv,&immune))return 0;continue;}
             if(b->safeguard[d/2]){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;continue;}
             if(!roll(b,4,&r))return 0;
-            y->confusion=(uint8_t)(2+r);
+            y->confusion=(uint8_t)(2+r);move_landed(b,p,a,d,chosen,id,mv[2]);
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s became confused!",who(b,d)))return 0;}
         return 1;}
     /* Future Sight, Doom Desire (0x80377848, fn_80216D9C): only what will
@@ -2071,6 +2123,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(b->future[d])return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         if(!damage(b,p,a,d,id,mv,power,0,&v,NULL,NULL,NULL))return 0;
         b->future[d]=3;b->future_by[d]=(uint8_t)a;b->future_move[d]=id;b->future_damage[d]=v;
+        move_landed(b,p,a,d,chosen,id,mv[2]);
         return id==MOVE_DOOM_DESIRE?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s chose\n%s as its destiny!",who(b,a),name):
                                     say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s foresaw an attack!",who(b,a));}
     /* Self / side moves. */
@@ -2096,7 +2149,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * to three; no roll, nobody need be there. 0x75C4. */
         case E_SPIKES:{unsigned o=1u-a/2u;
             if(b->spikes[o]>=3)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-            ++b->spikes[o];return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s\nteam had SPIKES scattered around it!",side_word(b,o));}
+            ++b->spikes[o];move_landed(b,p,a,alive(b,o*2u)?o*2u:o*2u+1u,chosen,id,mv[2]);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s\nteam had SPIKES scattered around it!",side_word(b,o));}
         /* Perish Song (fn_80218018): everyone out, the user and its partner
          * too, but for those already counting and the Soundproof; it fails
          * only when that leaves nobody. No roll; Protect does not stop it.
@@ -2182,9 +2235,20 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * fails it. No roll. */
         case E_CAMOUFLAGE:{uint8_t ty=terrain_table[terrain_of(b)].type;
             if(x->types[0]==ty||x->types[1]==ty)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-            if(!x->retyped){memcpy(x->own_types,x->types,sizeof x->own_types);x->retyped=1;}
-            x->types[0]=x->types[1]=ty;
-            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s transformed into\nthe %s type!",who(b,a),type_names[ty]);}
+            return retype(b,a,ty);}
+        /* Conversion 2 (0x80376F2C, fn_80219354): both types become one that
+         * the last move to land on it is weak against (0x42) or cannot touch
+         * (0x43), not one it has now; one draw, for a single one too. Shadow
+         * Rush does not count, nor a two-turn move or Bide while whoever
+         * stands where its user stood is locked. */
+        case E_CONVERSION2:{uint16_t lm=x->landed_move;const uint8_t *lv=lm!=0xFFFFu&&lm!=SHADOW_RUSH?move_row(p,lm):NULL;
+            const C3GeneralMon *q=x->landed_by?at(b,x->landed_by-1u):NULL;uint8_t fit[18];unsigned k=0;
+            if(lv&&q&&(two_turn(be16(lv+26))||be16(lv+26)==E_BIDE)&&(q->charge||q->bide||q->rampage))lv=NULL;
+            for(unsigned ty=0;lv&&ty<18;++ty){unsigned code=x->landed_type<18?be16(p->bytes+p->types_at+x->landed_type*TYPE_ROW+8+ty*2u):0;
+                if((code==0x42||code==0x43)&&ty!=x->types[0]&&ty!=x->types[1])fit[k++]=(uint8_t)ty;}
+            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!roll(b,k,&r))return 0;
+            return retype(b,a,fit[r]);}
         /* Defense Curl (WS_MARUKUNARU, 0x1A) and Minimize (WS_CHIISAKUNARU,
          * 0x23): the flag stays set even when the stage won't go higher. */
         case E_DEFENSE_CURL:x->curled=1;return change_stage(b,a,1,1);
@@ -2257,6 +2321,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* A user taken by Destiny Bond still strikes its other targets. */
         if(!x->hp&&!taken)break;
         if(!y||!y->hp)continue;
+        if(effect==E_EXPLOSION)landing_undo(land);else landing_start(b,land,d);
         /* Endeavor (fn_80215808): a target with no more HP than the user
          * fails before the accuracy roll (0x7647). */
         if(effect==E_ENDEAVOR&&y->hp<=x->hp){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
@@ -2276,6 +2341,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c3_battle_pack_move_name(p,id,bn);y->coat=0;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
             if(!passed)x->last_move=before_last;   /* as with Snatch */
+            land->a=d;
             a=d;x=y;x->last_move=chosen=id;
             list[0]=(uint8_t)back;n=1;
             if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
@@ -2286,7 +2352,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * Protect. No flag marks it a miss, so Mirror Move learns it. */
         if(effect==E_DREAM_EATER&&y->status!=C3_GB_SLEEP){
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s wasn't affected!",who(b,d)))return 0;
-            mirror_record(b,p,a,d,chosen);continue;}
+            move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
             /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
             /* A locked turn blocked so still spends its PP (the cancel comes
@@ -2301,7 +2367,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(effect==E_CRASH&&!crash(b,p,a,d,id,mv,power))return 0;
             continue;}
         if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;
-            if(go==3)mirror_record(b,p,a,d,chosen);
+            if(go==3)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
             if(go!=1)continue;}
         /* This user has locked on to the target (fn_80228DAC, after Protect):
          * the move finds it hidden or not and draws no accuracy. Mean Look's
@@ -2317,7 +2383,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(y->hp>half)bide_store(y,y->hp-half,a);
             if(!set_hp(b,a,half)||!set_hp(b,d,half)||
                !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"The battlers shared their pain!"))return 0;
-            mirror_record(b,p,a,d,chosen);continue;}
+            move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));continue;}
         /* Role Play (WS_NARIKIRI) and Skill Swap fail on a hidden target
          * rather than miss. */
         if((effect==E_ROLE_PLAY||effect==E_SKILL_SWAP)&&y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
@@ -2362,7 +2428,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!power){
             if(is_stat&&!self){int kept=!at_floor(b,d,effect_stage[s]);
                 if(!lower_stage(b,d,effect_stage[s],delta,1))return 0;
-                if(kept)mirror_record(b,p,a,d,chosen);
+                if(kept)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
                 continue;}
             /* Safeguard on the target's side: the status moves' scripts jump
              * to 0x80378B44, fight_common 0x757D (#120). */
@@ -2514,7 +2580,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 break;
             default:if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But nothing happened!"))return 0;
             }
-            if(kept)mirror_record(b,p,a,d,chosen);
+            if(kept)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
             continue;
         }
         /* Brick Break (fn_80214450): after the accuracy check and before the
@@ -2667,7 +2733,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             *x=was;x->hp=0;taken=1;met=NO_MON;contact=0;struck=0;
             continue;}
         if(landed&&!y->hp&&!faint_message(b,d))return 0;
-        if(landed)mirror_record(b,p,a,d,chosen);
+        if(landed)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
         /* fn_80224820: Serene Grace (0x20) doubles the chance, which is met
@@ -2770,6 +2836,17 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_OVERHEAT&&x->hp&&dealt_total&&!change_stage(b,a,2,-2))return 0;
     if(effect==E_SUPERPOWER&&x->hp&&dealt_total&&(!change_stage(b,a,0,-1)||!change_stage(b,a,1,-1)))return 0;
     return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact));
+}
+
+/* fn_802128D0 with the end of fn_80211B94 (fight_seq.c:513): whoever has just
+ * acted, or been kept from it, forgets what landed on it before. */
+static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand c,const uint8_t acted[4])
+{
+    Landing l={NULL,a,NO_MON,0,0,0,0};
+    if(!run_move(b,p,a,c,acted,&l))return 0;
+    landing_end(b,&l);
+    C3GeneralMon *m=at(b,l.a);if(m)m->landed_move=0;
+    return 1;
 }
 
 /* ---- turns --------------------------------------------------------------- */
@@ -3196,6 +3273,7 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x15]==1&&y&&ai[0xC]==1&&y->ability==AB_WONDER_GUARD)can=0x3D;}
         /* Camouflage: the same draw; not with the terrain's type (Hit213,
          * fn_80237DBC). */
+        if(eff==E_CONVERSION2&&ai[0x13]==1){unsigned r;if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}   /* never refused */
         if(eff==E_CAMOUFLAGE){unsigned r;uint8_t ty=terrain_table[terrain_of(b)].type;
             if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
             if(ai[0x15]==1&&ai[0xB]==1&&(x->types[0]==ty||x->types[1]==ty))can=0x3D;}
@@ -4167,9 +4245,9 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
             switch_out(b,pos);
             r->came_in|=(uint8_t)(1u<<pos);b->active[pos/2][pos%2]=cmd[pos].slot;b->party[pos/2][cmd[pos].slot].fresh=2;mark_faced(b);sent_out(b,p,pos/2,cmd[pos].slot);
             announce_send(b,pos/2,pos%2,&b->party[pos/2][cmd[pos].slot]);if(!enter_field(b,pos))return 0;
-        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
-        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!call_pokemon(b,p,pos))return 0;}
-        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
+        }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
+        else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!call_pokemon(b,p,pos))return 0;}
+        else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!use_bag_item(b,pos,cmd[pos]))return 0;}
         else{if(!use_move(b,p,pos,cmd[pos],acted))return 0;
             if(b->passing){b->run=*r;return 1;}
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
@@ -4316,7 +4394,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[34]=m->cursed;buf[35]=m->knocked_off;
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
-        buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];n=51;MIX(n);
+        buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;n=55;MIX(n);
     }
 #undef MIX
     return h;
@@ -4338,6 +4417,7 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
         if(m->hit_special_by)m->hit_special_by=(uint8_t)(flip(m->hit_special_by-1u)+1u);
         if(m->bound_by)m->bound_by=(uint8_t)(flip(m->bound_by-1u)+1u);
         if(m->bide_by)m->bide_by=(uint8_t)(flip(m->bide_by-1u)+1u);
+        if(m->landed_by)m->landed_by=(uint8_t)(flip(m->landed_by-1u)+1u);
         if(m->rampage)m->lock_target=(uint8_t)flip(m->lock_target);}
     {uint8_t q=out->safeguard[0];out->safeguard[0]=out->safeguard[1];out->safeguard[1]=q;
      q=out->mist[0];out->mist[0]=out->mist[1];out->mist[1]=q;

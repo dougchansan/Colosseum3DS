@@ -5954,9 +5954,192 @@ static void check_grudge_and_camouflage(C3GeneralBattle *b)
     CHECK(c3_general_battle_hash(b) == h); c3_general_battle_mirror(b, &m); c3_general_battle_mirror(&m, &m); CHECK(c3_general_battle_hash(&m) == h);
 }
 
-int main(void)
+static struct { uint16_t move; uint8_t type, by, types[2]; } cv;
+static void cv_hit(C3GeneralBattle *b)
 {
-    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
+    p_alone(b); C3GeneralMon *l = lead(b);
+    l->landed_move = cv.move; l->landed_type = cv.type; l->landed_by = cv.by; l->types[0] = cv.types[0]; l->types[1] = cv.types[1];
+}
+static void cv_locked(C3GeneralBattle *b) { cv_hit(b); mark(b)->charge = 1; }
+static void cv_biding(C3GeneralBattle *b) { cv_hit(b); mark(b)->bide = 1; }
+static void cv_rolling(C3GeneralBattle *b) { cv_hit(b); mark(b)->rampage = 1; mark(b)->rampage_turns = 3; }
+/* Both foes out, the one at 3 first: `cv_first`, then the lead foe's move. */
+enum { V_GHOST = 1, V_FRAIL = 2, V_FLOOR = 4, V_ASLEEP = 8, V_RAIN = 16, V_FIRE = 32, V_ROUGH = 64, V_RECHARGE = 128, V_WALL = 256, V_BOTH = 512, V_COAT = 1024 };
+static uint16_t cv_first; static unsigned cv_how;
+static void cv_pair(C3GeneralBattle *b)
+{
+    static const uint8_t fire[6] = {2, 2, 3, 2, 3, 2};
+    C3GeneralMon *o = other_foe(b), *m = mark(b), *l = lead(b);
+    if (cv_how & V_BOTH) partner(b)->stats[5] = 80; else p_alone(b);
+    o->hp = 999; o->moves[0] = cv_first; o->pp[0] = 30; m->ability = o->ability = l->ability = 0; b->info.terrain = 2;
+    if (cv_how & V_GHOST) m->types[0] = m->types[1] = 7;
+    if (cv_how & V_FRAIL) m->hp = 1;
+    if (cv_how & V_FLOOR) l->stages[0] = -6;
+    if (cv_how & V_ASLEEP) { m->status = C3_GB_SLEEP; m->status_turns = 4; }
+    if (cv_how & V_RAIN) { b->weather = 2; b->weather_turns = 5; }
+    if (cv_how & V_FIRE) memcpy(m->ivs, fire, 6);
+    if (cv_how & V_ROUGH) { l->ability = 0x18; m->hp = 1; }
+    if (cv_how & V_RECHARGE) m->recharge = 1;
+    if (cv_how & V_WALL) l->types[0] = l->types[1] = 7;
+    if (cv_how & V_COAT) { m->stats[5] = 200; l->stats[5] = 1; }
+}
+/* The hero's action at target 3, after both quick foes have had theirs. */
+static void cv_aim(C3GeneralBattle *b, uint32_t seed, uint16_t move, Prep prep, uint8_t target)
+{
+    const unsigned sp[4] = {10, 1, 200, 190};
+    setup(b, seed, sp, 2); foes_use(b, 150); p_alone(b); lead(b)->moves[0] = move;
+    if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, target}, idle}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static void cv_slept(C3GeneralBattle *b) { lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; }
+static void cv_slept_one(C3GeneralBattle *b) { cv_slept(b); other_foe(b)->hp = 0; }
+static void cv_spent(C3GeneralBattle *b) { lead(b)->recharge = 1; }
+static void cv_haunted(C3GeneralBattle *b) { lead(b)->types[0] = 7; }
+static void cv_dizzy(C3GeneralBattle *b) { cv_pair(b); partner(b)->confusion = 5; }
+static void cv_helped(C3GeneralBattle *b) { cv_pair(b); other_foe(b)->moves[1] = 14; }
+static void check_conversion_2(C3GeneralBattle *b)
+{
+    static uint8_t was[18 * 44]; uint8_t *chart = pack.bytes + pack.types_at, *rows = pack.bytes + 128; memcpy(was, chart, sizeof was);
+    static C3GeneralBattle m; const C3GeneralCommand rest = {0, 1, 0};
+    CHECK(c3_general_effect_modelled(93));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(176, 93, 0, 0, 5, 100); typed_row(1, 0, 40, 0, 0, 100); rows[1 * 56 + 7] = 1; rows[1 * 56 + 6] = 1;
+    typed_row(130, 145, 100, 0, 0, 100); typed_row(13, 39, 80, 0, 4, 100); typed_row(143, 75, 140, 2, 0, 100); typed_row(76, 151, 120, 12, 0, 100); typed_row(19, 155, 40, 2, 0, 100); typed_row(117, 26, 0, 0, 5, 100);
+    typed_row(205, 117, 30, 5, 0, 100); typed_row(109, 49, 0, 7, 0, 0);
+    for (unsigned d = 0; d < 18; ++d) { p16(chart + 1 * 44 + 8 + d * 2, d == 2 || d == 3 || d == 14 ? 0x42 : d == 7 ? 0x43 : d == 13 || d == 0 ? 0x41 : 0x3F); p16(chart + 5 * 44 + 8 + d * 2, 0x3F); }
+
+    {   /* One draw among the types that resist it or that it cannot touch, in id order. */
+        static const uint8_t fit[4] = {2, 3, 7, 14}; static const uint8_t with[4][2] = {{0, 0}, {3, 0}, {0, 14}, {2, 3}}; unsigned seen = 0;
+        for (unsigned w = 0; w < 4; ++w) for (uint32_t seed = 0; seed < 40; ++seed) {
+            uint8_t left[4]; unsigned n = 0; char line[96];
+            for (unsigned k = 0; k < 4; ++k) if (fit[k] != with[w][0] && fit[k] != with[w][1]) left[n++] = fit[k];
+            cv.move = 1; cv.type = 1; cv.by = 3; cv.types[0] = with[w][0]; cv.types[1] = with[w][1];
+            CHECK(own_draws(b, spread(seed), 176, 150, cv_hit) == 1);
+            const unsigned got = lead(b)->types[0]; unsigned at = 0;
+            while (at < n && left[at] != got) ++at;
+            CHECK(at < n && lead(b)->types[1] == got && lead(b)->retyped && lead(b)->own_types[0] == with[w][0] && lead(b)->own_types[1] == with[w][1] && lead(b)->pp[0] == 29 && !lead(b)->landed_move);
+            snprintf(line, sizeof line, "HERO transformed into\nthe %s type!", got == 2 ? "FLYING" : got == 3 ? "POISON" : got == 7 ? "GHOST" : "PSYCHC"); CHECK(count_text(b, line, 0) == 1 && count_text(b, "fail", -1) == 0);
+            if (!w) {   /* The place is the draw itself: Confuse Ray's length, less the turn gone. */
+                static C3GeneralBattle a; seen |= 1u << at;
+                own_turn(&a, spread(seed), 109, 150, cv_hit, idle); CHECK(mark(&a)->confusion == at + 1);
+            }
+            /* The same draw over the same number of others takes the same place. */
+            for (unsigned k = 0; k < 4; ++k) p16(chart + 6 * 44 + 8 + k * 2, 0x3F);
+            for (unsigned d = 0; d < 18; ++d) p16(chart + 6 * 44 + 8 + d * 2, d >= 18 - n ? 0x42 : 0x3F);
+            cv.type = 6; cv.types[0] = cv.types[1] = 0; own_turn(b, spread(seed), 176, 150, cv_hit, idle); CHECK(lead(b)->types[0] == 18 - n + at);
+        }
+        CHECK(seen == 15);
+        p16(chart + 1 * 44 + 8 + 14 * 2, 0x3F); p16(chart + 1 * 44 + 8 + 7 * 2, 0x3F);   /* One left: a draw all the same. */
+        cv.type = 1; cv.types[0] = 2; CHECK(own_draws(b, 8100, 176, 150, cv_hit) == 1 && lead(b)->types[0] == 3);
+        cv.types[1] = 3; CHECK(own_draws(b, 8100, 176, 150, cv_hit) == 0 && count_text(b, "But it failed!", 0) == 1 && lead(b)->types[0] == 2 && lead(b)->types[1] == 3 && !lead(b)->retyped && lead(b)->pp[0] == 29);
+    }
+    cv.types[0] = cv.types[1] = 0; cv.type = 5; own_turn(b, 8101, 176, 150, cv_hit, idle); CHECK(count_text(b, "But it failed!", 0) == 1);   /* Nothing resists it. */
+    cv.type = 1;
+    {   static const uint16_t none[3] = {0, 0xFFFFu, 0x164};
+        typed_row(0x164, 48, 90, 0, 0, 0);
+        for (unsigned k = 0; k < 3; ++k) { cv.move = none[k]; CHECK(own_draws(b, 8102, 176, 150, cv_hit) == 0 && count_text(b, "But it failed!", 0) == 1 && !lead(b)->retyped && !lead(b)->landed_move); }
+        cv.move = 165; typed_row(165, 48, 50, 0, 0, 100); own_turn(b, 8102, 176, 150, cv_hit, idle); CHECK(count_text(b, "transformed", 0) == 1); }
+    {   /* A two-turn move or Bide while whoever stands there is locked. */
+        static const uint16_t two[6] = {130, 13, 143, 76, 19, 117}; static const Prep lock[3] = {cv_locked, cv_biding, cv_rolling};
+        for (unsigned k = 0; k < 6; ++k) for (unsigned j = 0; j < 4; ++j) {
+            cv.move = two[k]; cv.by = 3; own_turn(b, 8103, 176, 150, j < 3 ? lock[j] : cv_hit, idle);
+            CHECK(count_text(b, "transformed", 0) == (j == 3) && count_text(b, "But it failed!", 0) == (j != 3));
+            cv.by = 4; own_turn(b, 8103, 176, 150, j < 3 ? lock[j] : cv_hit, idle); CHECK(count_text(b, "transformed", 0) == 1);
+            cv.by = 3; cv.move = 1; own_turn(b, 8103, 176, 150, j < 3 ? lock[j] : cv_hit, idle); CHECK(count_text(b, "transformed", 0) == 1);
+        }
+    }
+    memcpy(chart, was, sizeof was);
+
+    {   /* What an action leaves with its target: 1 from position 3, then this. */
+        typed_row(60, 0, 40, 6, 0, 1); typed_row(191, 112, 0, 4, 7, 0); typed_row(298, 199, 0, 0, 6, 100); typed_row(277, 183, 0, 14, 1, 100); rows[277 * 56] = 0; typed_row(289, 195, 0, 17, 1, 100); rows[289 * 56] = 0;   /* no priority: by speed */
+        typed_row(153, 7, 100, 0, 4, 100); typed_row(36, 48, 40, 0, 0, 100); typed_row(248, 148, 80, 14, 0, 100); typed_row(174, 109, 0, 9, 1, 0); typed_row(237, 135, 1, 0, 0, 100); typed_row(311, 203, 50, 0, 0, 100);
+        typed_row(45, 18, 0, 3, 4, 100); typed_row(63, 80, 90, 0, 0, 100); typed_row(274, 180, 0, 0, 1, 100); typed_row(119, 9, 0, 0, 1, 0); typed_row(4, 0, 40, 5, 4, 100);
+        static const struct { uint16_t first, then, how, want; uint8_t type, by; } cases[] = {
+            {1, 150, 0, 1, 0, 4}, {150, 1, 0, 1, 0, 3}, {1, 60, 0, 0xFFFFu, 0, 0}, {1, 1, V_WALL, 0xFFFFu, 0, 0}, {1, 1, V_ASLEEP, 0xFFFFu, 0, 0}, {1, 150, V_ASLEEP, 1, 0, 4}, {1, 63, V_RECHARGE, 0xFFFFu, 0, 0},
+            {1, 45, 0, 45, 3, 3}, {1, 45, V_FLOOR, 0xFFFFu, 0, 0}, {1, 4, 0, 4, 5, 3}, {1, 191, 0, 191, 4, 3}, {1, 298, 0, 298, 0, 3}, {298, 298, 0, 0xFFFFu, 0, 0}, {277, 150, 0, 277, 14, 4}, {1, 277, 0, 0xFFFFu, 0, 0}, {289, 150, 0, 289, 17, 4}, {1, 289, 0, 0xFFFFu, 0, 0},
+            {1, 153, 0, 1, 0, 4}, {1, 36, V_FRAIL, 1, 0, 4}, {1, 1, V_ROUGH, 1, 0, 4}, {1, 248, 0, 248, 14, 3}, {248, 248, 0, 0xFFFFu, 0, 0}, {1, 174, V_GHOST, 174, 9, 3}, {1, 174, 0, 1, 0, 4}, {1, 174, V_ASLEEP, 1, 0, 4}, {1, 174, V_GHOST | V_ASLEEP, 0xFFFFu, 0, 0},
+            {1, 237, V_FIRE, 237, 10, 3}, {1, 311, V_RAIN, 311, 11, 3}, {1, 311, 0, 311, 0, 3}, {1, 19, 0, 19, 2, 3}, {1, 13, 0, 13, 0, 3}, {1, 119, 0, 0xFFFFu, 0, 0}, {1, 274, 0, 0xFFFFu, 0, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            cv_first = cases[i].first; cv_how = cases[i].how;
+            own_turn(b, 8110 + i, 150, cases[i].then, cv_pair, idle);
+            const C3GeneralMon *l = lead(b); const int ok = l->landed_move == cases[i].want && (cases[i].want == 0xFFFFu || (l->landed_type == cases[i].type && l->landed_by == cases[i].by));
+            if (!ok) { fprintf(stderr, "conversion 2 case %u: %u then %u: %u type %u by %u\n", i, cases[i].first, cases[i].then, l->landed_move, l->landed_type, l->landed_by);
+                for (uint32_t e = 0; e < b->event_count; ++e) fprintf(stderr, "case ev %u>%u %s\n", b->events[e].actor, b->events[e].target, b->events[e].text); }
+            CHECK(ok);
+        }
+    }
+    cv_first = 150; cv_how = 0; own_turn(b, 8160, 150, 150, cv_pair, idle); CHECK(!lead(b)->landed_move && !mark(b)->landed_move);
+    typed_row(182, 111, 0, 0, 5, 0); rows[182 * 56] = 3; own_turn(b, 8161, 182, 1, p_alone, idle); CHECK(count_text(b, "protected itself!", 0) && hp_lost(b, 0) == 0 && lead(b)->landed_move == 0xFFFFu);
+    own_turn(b, 8162, 1, 150, p_alone, idle); CHECK(!mark(b)->landed_move && hp_lost(b, 2) > 0);   /* It has acted since. */
+    own_turn(b, 8163, 1, 1, p_alone, idle); CHECK(lead(b)->landed_move == 1 && lead(b)->landed_by == 3 && !mark(b)->landed_move);
+    {   /* Everyone a spread move strikes, one it misses too; the partner's Teeter Dance. */
+        cv_how = V_BOTH; cv_first = 150; own_turn(b, 8164, 150, 4, cv_pair, rest); CHECK(lead(b)->landed_move == 4 && partner(b)->landed_move == 4);
+        own_turn(b, 8165, 150, 298, cv_pair, rest); CHECK(lead(b)->landed_move == 298 && partner(b)->landed_move == 298 && other_foe(b)->landed_move == 298 && other_foe(b)->landed_by == 3);
+        cv_how = V_BOTH | V_WALL; own_turn(b, 8166, 150, 4, cv_pair, rest); CHECK(lead(b)->landed_move == 4);
+        typed_row(4, 0, 40, 0, 4, 100); own_turn(b, 8166, 150, 4, cv_pair, rest); CHECK(lead(b)->landed_move == 0xFFFFu && partner(b)->landed_move == 4);
+        cv_how = V_BOTH; cv_first = 4; own_turn(b, 8167, 150, 153, cv_pair, rest); CHECK(!b->party[1][0].hp && hp_lost(b, 1) > 0 && partner(b)->landed_move == 4 && lead(b)->landed_move == 4);
+        cv_first = 150; own_turn(b, 8168, 150, 298, cv_dizzy, rest); CHECK(lead(b)->landed_move == 298 && partner(b)->landed_move == 0xFFFFu && other_foe(b)->landed_move == 298);
+        unsigned who = 0; typed_row(37, 27, 40, 0, 3, 100); cv_first = 4;   /* A random target: the other keeps its own. */
+        for (uint32_t seed = 0; seed < 24; ++seed) {
+            own_turn(b, spread(seed), 150, 37, cv_pair, rest); const int one = lead(b)->landed_move == 37; who |= 1u << one;
+            CHECK(uses_of(b, 2, 37) == 1 && (one ? lead(b) : partner(b))->landed_move == 37 && (one ? partner(b) : lead(b))->landed_move == 4);
+        }
+        CHECK(who == 3);
+    }
+    {   /* Stopped before its move, the target is the command's or, for a spread move or one gone, the first foe up. */
+        typed_row(1, 0, 40, 0, 0, 100);
+        cv_aim(b, 8190, 1, cv_slept, 3); CHECK(!mark(b)->landed_move && other_foe(b)->landed_move == 0xFFFFu);
+        cv_aim(b, 8190, 4, cv_slept, 3); CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move);
+        cv_aim(b, 8190, 1, cv_slept_one, 3); CHECK(mark(b)->landed_move == 0xFFFFu);
+        cv_aim(b, 8190, 150, cv_slept, 3); CHECK(!mark(b)->landed_move && !other_foe(b)->landed_move);
+        cv_aim(b, 8190, 1, cv_spent, 3); CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move);   /* no command of its own */
+        cv_aim(b, 8190, 1, cv_slept, 0); CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move);
+        cv_aim(b, 8190, 174, cv_haunted, 3); CHECK(other_foe(b)->cursed && !mark(b)->landed_move && other_foe(b)->landed_move == 174 && other_foe(b)->landed_by == 1);
+        /* A called move for its own user leaves the foes alone. */
+        typed_row(14, 50, 0, 6, 5, 0); rows[14 * 56 + 14] = 1; cv_how = 0; cv_first = 1; own_turn(b, 8191, 150, 274, cv_helped, idle);
+        CHECK(uses_of(b, 2, 14) == 1 && mark(b)->stages[0] == 2 && lead(b)->landed_move == 1 && lead(b)->landed_by == 4); rows[14 * 56 + 14] = 0;
+    }    {   /* A called move as itself; Mirror Move keeps the caller's caller. */
+        cv_how = 0; cv_first = 150; typed_row(267, 173, 0, 0, 1, 95); typed_row(89, 0, 40, 4, 0, 100); typed_row(75, 0, 40, 12, 0, 100); typed_row(92, 0, 40, 3, 0, 100);
+        for (unsigned g = 0; g < 10; ++g) typed_row((const uint16_t[]){78, 75, 89, 56, 57, 61, 157, 247, 129, 129}[g], 0, 40, g + 1, 0, 0);
+        own_turn(b, 8170, 150, 267, cv_pair, idle); CHECK(lead(b)->landed_move == 89 && lead(b)->landed_type == 3 && lead(b)->landed_by == 3 && !lead(b)->mirror_move);
+        rows[267 * 56 + 10] = 1; own_turn(b, 8170, 150, 267, cv_pair, idle); CHECK(lead(b)->landed_move == 89 && lead(b)->mirror_move == 267); rows[267 * 56 + 10] = 0;
+    }
+    rows[277 * 56] = rows[289 * 56] = 4;
+    {   /* Sent back by Magic Coat: its holder's, on whoever used it. */
+        typed_row(92, 33, 0, 3, 0, 100); rows[92 * 56 + 8] = 1; own_turn(b, 8171, 277, 92, p_alone, idle);
+        CHECK(count_text(b, "bounced back", 0) == 1 && b->party[1][0].status == C3_GB_TOXIC && mark(b)->landed_move == 92 && mark(b)->landed_type == 3 && mark(b)->landed_by == 1 && !lead(b)->landed_move);
+    }
+    {   /* Snatched: the thief is left as the victim's target. */
+        typed_row(14, 50, 0, 6, 5, 0); rows[14 * 56 + 9] = 1; own_turn(b, 8172, 289, 14, p_alone, idle);
+        CHECK(lead(b)->stages[0] == 2 && lead(b)->landed_move == 14 && lead(b)->landed_type == 6 && lead(b)->landed_by == 3 && !mark(b)->landed_move);
+    }
+    {   /* The charge turn has met its target already, for Mirror Move as well. */
+        rows[19 * 56 + 10] = 1; cv_first = 150; own_turn(b, 8173, 150, 19, cv_pair, idle); CHECK(mark(b)->charge && mark(b)->vanish && lead(b)->hp == 999 && lead(b)->landed_move == 19 && lead(b)->mirror_move == 19 && lead(b)->mirror_from[0] == 19);
+        lead(b)->moves[0] = 176; C3GeneralCommand c[2] = {{0, 0, 2}, idle}; p16(chart + 2 * 44 + 8 + 13 * 2, 0x42);
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && count_text(b, "But it failed!", 0) == 1 && !lead(b)->retyped && lead(b)->hp < 999 && lead(b)->landed_move == 19);
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && count_text(b, "transformed into\nthe ELECTR type!", 0) == 1 && lead(b)->types[0] == 13);
+        memcpy(chart, was, sizeof was);
+    }
+    {   /* A ball, a call or an item forgets it; so does leaving the field. */
+        for (unsigned kind = 2; kind < 5; ++kind) {
+            const unsigned sp[4] = {90, 1, 2, 3};
+            setup(b, 8180, sp, 2); foes_use(b, 150); b->party[1][b->active[1][1]].hp = 0;
+            b->snag = 1; b->balls[4] = 5; b->party[1][0].shadow = 1; lead(b)->landed_move = 1;
+            b->bag_count = 1; b->bag[0].item = 14; b->bag[0].count = 5; b->bag[0].use = C3_GB_USE_MEDICINE; b->bag[0].param[3] = 0x10; lead(b)->status = C3_GB_POISON;   /* an Antidote */
+            C3GeneralCommand c[2] = {{(uint8_t)kind, kind == 2 ? 4 : 0, kind == 2 ? 2 : kind == 4 ? b->active[0][0] : 0}, {0, 1, 2}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error) && !lead(b)->landed_move && !(kind == 4 && lead(b)->status));
+        }
+        chase_setup(b, 8181); for (unsigned i = 0; i < b->party_count[1]; ++i) { b->party[1][i].moves[1] = 150; b->party[1][i].pp[1] = 30; }
+        b->party[0][0].landed_move = 1; b->party[0][0].landed_type = 4; b->party[0][0].landed_by = 3; b->party[0][2].landed_move = 1;
+        chase_turn(b, go2, rest, rest, rest); CHECK(b->active[0][0] == 2 && !b->party[0][0].landed_move && !b->party[0][0].landed_type && !b->party[0][0].landed_by);
+    }
+    own_turn(b, 8182, 150, 1, p_alone, idle); C3GeneralMon *l = lead(b); const uint32_t h = c3_general_battle_hash(b);
+    ++l->landed_move; CHECK(c3_general_battle_hash(b) != h); --l->landed_move; ++l->landed_type; CHECK(c3_general_battle_hash(b) != h); --l->landed_type; ++l->landed_by; CHECK(c3_general_battle_hash(b) != h); --l->landed_by;
+    CHECK(c3_general_battle_hash(b) == h); c3_general_battle_mirror(b, &m); CHECK(m.party[1][0].landed_by == 1 && m.party[1][0].landed_move == 1); c3_general_battle_mirror(&m, &m); CHECK(c3_general_battle_hash(&m) == h);
+    memcpy(chart, was, sizeof was);
+}
+
+int main(void)
+{    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
     move_row(1, 0, 0, 1);    /* TACKLE stand-in: power 1 so nobody faints */
     move_row(2, 0, 0, 1);
@@ -6120,6 +6303,7 @@ int main(void)
     check_teeter_and_focus(&b);
     check_wish_and_future(&b);
     check_grudge_and_camouflage(&b);
+    check_conversion_2(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;

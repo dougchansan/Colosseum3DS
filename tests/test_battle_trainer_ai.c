@@ -877,6 +877,30 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Conversion 2: Role Play's draw, and never refused, whatever landed. */
+        static const struct { uint8_t value, hit; uint16_t only, landed, want; } cases[] = {{1, 1, 0x1CB, 0, 3}, {1, 1, 0x1CB, 1, 3}, {0, 1, 0x1CB, 0, 1}, {1, 1, 0, 0, 1}, {1, 1, 0x3D, 0, 1}, {1, 1, 0x3D, 0xFFFFu, 1}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42, 0x1CB};
+        static const struct { uint16_t id, effect; } rows[] = {{176, 93}, {6, 85}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] != cases[i].only ? 0 : codes[k] == 0x3D ? (uint32_t)-200 : 20);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = row1[0xC] = row1[0xB] = 1; row1[0x19] = 0; row1[0xE] = 1;
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = 5; m[4] = 100; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0; uint64_t draws = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 176; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; f->landed_move = cases[i].landed;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0; draws += b.rng.draws;
+            }
+            int ok = cases[i].want == 3 ? picks > 50 && picks < 60 : picks && picks < 45;
+            if (!ok) fprintf(stderr, "round 100 score case %u: %u\n", i, picks);
+            CHECK(ok && draws);
+        }
+    }
     {   /* The trainer knows what a Hidden Power is: its power in the estimate
          * (against a Dark 50), its type for Charge, for switching out, and
          * for the Pokemon it sends in (0x1F, 0x22 and the hero's, 0x23). */
