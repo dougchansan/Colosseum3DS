@@ -5283,6 +5283,111 @@ static void check_magic_coat(C3GeneralBattle *b)
     }
 }
 
+/* Dream Eater (8, 0x80376202), SmellingSalt (171, 0x80377E4A), Revenge (185,
+ * fn_80215954), and Absorb's two lines (3, 0x80376091) (#120). */
+static uint8_t w_status, w_first; static uint16_t w_other;
+static void w_state(C3GeneralBattle *b)
+{
+    p_alone(b); mark(b)->status = w_status; mark(b)->status_turns = w_status == C3_GB_SLEEP ? 5 : 0; mark(b)->minimized = 1;
+    if (h_more) h_more(b);
+}
+static void w_paid(C3GeneralBattle *b)
+{
+    p_alone(b); mark(b)->minimized = 1; C3GeneralMon *o = other_foe(b);
+    if (w_other) { o->hp = 999; o->moves[0] = w_other; }
+    if (w_first) mark(b)->stats[5] = 50;
+}
+static void w_faint(C3GeneralBattle *b) { mark(b)->hp = 1; }
+static void w_floor(C3GeneralBattle *b) { lead(b)->stages[5] = -6; mark(b)->stages[6] = 6; }
+static void w_dark(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 17; }
+static void w_hurt(C3GeneralBattle *b) { lead(b)->hp = 500; }
+static void w_ooze(C3GeneralBattle *b) { lead(b)->hp = 500; mark(b)->ability = 0x40; }
+static void w_ooze_last(C3GeneralBattle *b) { lead(b)->hp = 1; mark(b)->hp = 1; mark(b)->ability = 0x40; }
+static void w_grain(C3GeneralBattle *b) { lead(b)->hp = 500; mark(b)->hp = 1; }
+static int gain_of(C3GeneralBattle *b) { return (int)lead(b)->hp - 500; }
+static void check_dream_eater_and_payback(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    uint8_t *rows = pack.bytes + 128;
+    CHECK(c3_general_effect_modelled(8) && c3_general_effect_modelled(171) && c3_general_effect_modelled(185));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0);
+    h_more = NULL; guard = 0;
+
+    {   /* SmellingSalt: a plain hit, twice as hard on a paralysed target (as
+         * Stomp is on a small one), which it cures. */
+        flagged_row(33, 0, 60, 0, 0); flagged_row(23, 150, 60, 0, 0); flagged_row(265, 171, 60, 0, 0); rows[33 * 56 + 7] = rows[265 * 56 + 7] = 1;
+        static const uint8_t others[] = {0, C3_GB_POISON, C3_GB_BURN};
+        for (uint32_t k = 0; k < 60; ++k) {
+            w_status = others[k % 3];
+            own_turn(&a, spread(k), 33, 150, w_state, idle); own_turn(b, spread(k), 265, 150, w_state, idle);
+            CHECK(same_turn(&a, b) && mark(b)->status == w_status);
+            w_status = C3_GB_PARALYSIS; h_more = k % 3 == 1 ? q_dust : k % 3 == 2 ? q_veil : NULL;
+            own_turn(&a, spread(k), 23, 150, w_state, idle); own_turn(b, spread(k), 265, 150, w_state, idle); h_more = NULL;
+            const int cured = text_at(b, "Foe FOE was healed of\nparalysis!");
+            CHECK(first_damage(b) > 60 && first_damage(b) == first_damage(&a) && !mark(b)->status && mark(&a)->status == C3_GB_PARALYSIS && cured > 0 && b->events[cured].target == 2);
+        }
+        static const struct { Prep more; int hurt; const char *said; } not[] = {{q_shield, 0, "protected itself!"}, {p_ghost, 0, "It doesn't affect"}, {h_gone, 0, "missed!"}, {w_floor, 0, "missed!"}, {w_faint, 1, "Foe FOE fainted!"}};
+        for (unsigned i = 0; i < 5; ++i) {
+            h_more = not[i].more; own_turn(b, 7731, 265, 150, w_state, idle);
+            CHECK(count_text(b, "was healed of", -1) == 0 && count_text(b, not[i].said, -1) == 1 && !first_damage(b) == !not[i].hurt);
+        }
+        h_more = NULL;
+    }
+    {   /* Revenge: twice as hard on the position that hit its user last, by
+         * either kind of move. */
+        flagged_row(279, 185, 60, 1, 0); flagged_row(23, 150, 60, 1, 0); flagged_row(33, 0, 60, 1, 0); flagged_row(44, 0, 40, 0, 0); flagged_row(52, 0, 40, 10, 0);
+        rows[279 * 56] = rows[23 * 56] = rows[33 * 56] = 0xfc;
+        /* The target's move, the other foe's, and whether the target goes first. */
+        static const struct { uint16_t its, other; uint8_t first, twice; } cases[] = {{150, 0, 0, 0}, {44, 0, 0, 1}, {52, 0, 0, 1}, {150, 44, 0, 0}, {150, 52, 0, 0}, {44, 44, 0, 1}, {44, 44, 1, 0}, {52, 52, 0, 1}, {52, 52, 1, 0}, {44, 52, 1, 1}, {52, 44, 1, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (uint32_t k = 0; k < 8; ++k) {
+            w_other = cases[i].other; w_first = cases[i].first;
+            own_turn(&a, spread(k), cases[i].twice ? 23 : 33, cases[i].its, w_paid, idle); own_turn(b, spread(k), 279, cases[i].its, w_paid, idle);
+            if (first_damage(&a) != first_damage(b)) fprintf(stderr, "revenge case %u: %u for %u\n", i, first_damage(b), first_damage(&a));
+            CHECK(first_damage(b) && first_damage(&a) == first_damage(b));
+        }
+        w_other = 0; w_first = 0;
+        for (unsigned i = 0; i < 2; ++i) for (uint32_t k = 0; k < 8; ++k) {   /* the foe's own move does it, and only for that turn */
+            own_turn(&a, spread(k), 23, i ? 52 : 44, w_paid, idle); own_turn(b, spread(k), 279, i ? 52 : 44, w_paid, idle);
+            CHECK(lead(b)->hp < 999 && first_damage(b) == first_damage(&a) && first_damage(b) > 45);
+            mark(b)->moves[0] = 150; vol_again(b, 0); CHECK(first_damage(b) && first_damage(b) < 30);
+        }
+    }
+    {   /* Dream Eater: a plain hit on a sleeper, half of it given back. */
+        flagged_row(33, 0, 100, 14, 0); flagged_row(138, 8, 100, 14, 0); rows[33 * 56 + 7] = rows[138 * 56 + 7] = 1; w_status = C3_GB_SLEEP;
+        for (uint32_t k = 0; k < 40; ++k) {
+            h_more = w_hurt; own_turn(&a, spread(k), 33, 150, w_state, idle); own_turn(b, spread(k), 138, 150, w_state, idle);
+            CHECK(first_damage(b) && first_damage(b) == first_damage(&a) && a.rng.draws == b->rng.draws && gain_of(b) == (int)first_damage(b) / 2 && gain_of(&a) == 0);
+            const int line = text_at(b, "Foe FOE's dream was eaten!"); CHECK(line > 0 && b->events[line - 1].kind == C3_GB_EVENT_HP && b->events[line - 1].target == 0 && !b->events[line - 1].text[0]);
+        }
+        h_more = NULL; own_turn(b, 7740, 138, 150, w_state, idle); CHECK(count_text(b, "dream was eaten!", -1) == 1 && lead(b)->hp == lead(b)->max_hp);
+        h_more = w_ooze; own_turn(b, 7741, 138, 150, w_state, idle); CHECK(gain_of(b) > 10 && count_text(b, "LIQUID OOZE", -1) == 0);
+        h_more = w_grain; own_turn(b, 7742, 138, 150, w_state, idle);
+        CHECK(lead(b)->hp == 501 && text_at(b, "dream was eaten!") > 0 && text_at(b, "dream was eaten!") < text_at(b, "Foe FOE fainted!"));
+        uint8_t *dark = pack.bytes + pack.types_at + 14 * 44 + 8 + 17 * 2; const uint8_t was[2] = {dark[0], dark[1]}; dark[0] = 0; dark[1] = 0x43;
+        h_more = w_dark; own_turn(b, 7743, 138, 150, w_state, idle); CHECK(count_text(b, "It doesn't affect", -1) == 1 && count_text(b, "dream", -1) == 0);
+        dark[0] = was[0]; dark[1] = was[1];
+        h_more = q_shield; own_turn(b, 7744, 138, 150, w_state, idle); CHECK(count_text(b, "protected itself!", 2) == 1 && count_text(b, "dream", -1) == 0);
+        /* Awake: no draw, whatever hides or guards it, and Mirror Move has it. */
+        static const Prep guards[] = {NULL, q_shield, h_gone, w_dark, w_floor};
+        for (unsigned i = 0; i < 5; ++i) for (unsigned s = 0; s < 2; ++s) {
+            w_status = s ? C3_GB_PARALYSIS : 0; h_more = guards[i];
+            CHECK(own_draws(b, 7745 + i, 138, 150, w_state) == 0);
+            CHECK(count_text(b, "Foe FOE wasn't affected!", 2) == 1 && !first_damage(b) && lead(b)->pp[0] == 29 && mark(b)->mirror_move == 138 && count_text(b, "missed", -1) + count_text(b, "protected itself", -1) == 0);
+        }
+        h_more = NULL;
+    }
+    {   /* Absorb: its own line, and Liquid Ooze turns it round. */
+        flagged_row(71, 3, 40, 12, 0); w_status = 0;
+        h_more = w_hurt; own_turn(&a, 7750, 71, 150, w_state, idle); h_more = w_ooze; own_turn(b, 7750, 71, 150, w_state, idle);
+        CHECK(gain_of(&a) == (int)first_damage(&a) / 2 && gain_of(&a) > 3 && gain_of(b) == -gain_of(&a) && a.rng.draws == b->rng.draws);
+        CHECK(count_text(&a, "Foe FOE had its energy\ndrained!", 2) == 1 && count_text(&a, "LIQUID OOZE", -1) == 0 && count_text(&a, "regained health", -1) == 0);
+        const int suck = text_at(b, "It sucked up the LIQUID OOZE!"); CHECK(suck > 0 && b->events[suck - 1].kind == C3_GB_EVENT_HP && b->events[suck - 1].target == 0 && count_text(b, "drained!", -1) == 0);
+        h_more = w_ooze_last; own_turn(b, 7751, 71, 150, w_state, idle);
+        const int own = text_at(b, "HERO fainted!"), foe = text_at(b, "Foe FOE fainted!"); CHECK(own > text_at(b, "LIQUID OOZE!") && foe > own && count_text(b, "fainted!", -1) == 2);
+        h_more = NULL; own_turn(b, 7752, 71, 150, w_state, idle); CHECK(count_text(b, "drained!", 2) == 1 && lead(b)->hp == lead(b)->max_hp);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5444,7 +5549,8 @@ int main(void)
     check_shares_and_cures(&b);
     check_sleep_and_seals(&b);
     check_magic_coat(&b);
+    check_dream_eater_and_payback(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt ok");
     return 0;
 }

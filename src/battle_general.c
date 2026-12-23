@@ -485,6 +485,8 @@ enum {
     E_BELLY_DRUM=142,E_STOCKPILE=160,E_SPIT_UP=161,E_SWALLOW=162,
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
     E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,E_MAGIC_COAT=183,
+    E_DREAM_EATER=8,E_SMELLING_SALT=171,E_REVENGE=185,
+    E_FOCUS_PUNCH=170,   /* named for the AI alone: not modelled yet */
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -604,7 +606,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:case E_SNATCH:
     case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
-    case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:return 1;
+    case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
+    case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:return 1;
     default:return 0;
     }
 }
@@ -1337,8 +1340,13 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
      * the critical one: Gust / Twister on a Pokemon in the air, Earthquake /
      * Magnitude underground, Surf / Whirlpool underwater, and Stomp,
      * Astonish, Needle Arm, Extrasensory on one that used Minimize (0x23);
-     * Pursuit on a Pokemon switching out. */
-    {unsigned eff=be16(mv+26);if(doubled_on(y->vanish,id,eff)||(eff==E_STOMP&&y->minimized)||b->pursuing)v*=2u;}
+     * Pursuit on a Pokemon switching out; SmellingSalt on a paralysed one
+     * (0x80377E5A); Revenge when the target's position was the last to hit
+     * its user this turn, physically or specially (fn_80215954). */
+    {unsigned eff=be16(mv+26);
+     int repaid=eff==E_REVENGE&&((x->hit_physical&&x->hit_physical_by==d+1u)||(x->hit_special&&x->hit_special_by==d+1u));
+     if(doubled_on(y->vanish,id,eff)||(eff==E_STOMP&&y->minimized)||b->pursuing||
+        (eff==E_SMELLING_SALT&&y->status==C3_GB_PARALYSIS)||repaid)v*=2u;}
     /* fightSeqDamageCalc then doubles a charged user's Electric damage
      * (0x24) and gives Helping Hand's x15/10. */
     if(x->charged&&type==13)v*=2u;
@@ -2146,6 +2154,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             t=-1;continue;}
         /* Snore by a Pokemon that is awake, or woke up to use it. */
         if(effect==E_SNORE&&x->status!=C3_GB_SLEEP){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+        /* Dream Eater (0x80376202) on a target that is awake: no draw, before
+         * Protect. No flag marks it a miss, so Mirror Move learns it. */
+        if(effect==E_DREAM_EATER&&y->status!=C3_GB_SLEEP){
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s wasn't affected!",who(b,d)))return 0;
+            mirror_record(b,p,a,d,chosen);continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
             /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
             /* A locked turn blocked so still spends its PP (the cancel comes
@@ -2488,7 +2501,19 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(effect==E_OHKO&&!y->hp&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's a one-hit KO!"))return 0;
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's super effective!"))return 0;
         if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's not very effective..."))return 0;
-        if(effect==E_ABSORB&&x->hp&&landed)heal(b,a,dealt_total/2u?dealt_total/2u:1u);
+        /* fn_8021C0F4: half the HP taken, at least 1, a full user's too: its
+         * bar, then the line. Absorb's script (0x803760BE) turns it round for
+         * Liquid Ooze; Dream Eater's (0x80376243) does not ask. */
+        if((effect==E_ABSORB||effect==E_DREAM_EATER)&&x->hp&&landed){unsigned share=dealt_total/2u?dealt_total/2u:1u;
+            int ooze=effect==E_ABSORB&&y->ability==AB_LIQUID_OOZE;
+            if(!(ooze?hurt_as(b,a,share,0,0):set_hp(b,a,x->hp+share)))return 0;
+            if(!(ooze?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It sucked up the LIQUID OOZE!"):
+                 say(b,C3_GB_EVENT_MESSAGE,a,d,0,effect==E_ABSORB?"%s had its energy\ndrained!":"%s's dream was eaten!",who(b,d))))return 0;
+            if(!x->hp&&!faint_message(b,a))return 0;}
+        /* SmellingSalt's side effect (0xA4) is certain: no draw, and neither
+         * Shield Dust nor Safeguard stops it. */
+        if(effect==E_SMELLING_SALT&&landed&&y->hp&&y->status==C3_GB_PARALYSIS){y->status=0;
+            if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was healed of\nparalysis!",who(b,d)))return 0;}
         /* The row's chance is 100: one draw, always met. */
         if(effect==E_THIEF){if(!roll(b,100,&r)||!steal_item(b,p,a,d,x,y,id))return 0;}
         if(effect==E_KNOCK_OFF){if(!roll(b,100,&r)||!knock_off_item(b,p,a,d,y,id))return 0;}
@@ -2788,7 +2813,17 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     /* fightTrainerAiWazaDamage161: Spit Up by the stock, one when unseen. */
     if(effect==E_SPIT_UP&&see&&x->stockpile)v*=x->stockpile;
     /* fightTrainerAiWazaDamage128: Pursuit always counts double. */
+    /* fightTrainerAiWazaDamage171: SmellingSalt doubles on a paralysis it sees. */
+    if(effect==E_SMELLING_SALT&&see&&y->status==C3_GB_PARALYSIS)return v*num/den*2u;
     return effect==E_PURSUIT?v*num/den*2u:v*num/den;
+}
+/* wazaIsWazaTypeId 1 (row bytes 52..54): what the AI counts as an attack.
+ * The moves with power, but for the one-hit KO ones and Focus Punch (class
+ * 8) and Counter, Bide and Mirror Coat (10); and Pain Split. */
+static int ai_attack(const uint8_t *mv)
+{
+    unsigned eff=mv?be16(mv+26):0u;
+    return mv&&(eff==E_PAIN_SPLIT||(be16(mv+22)&&eff!=E_OHKO&&eff!=E_FOCUS_PUNCH&&eff!=E_COUNTER&&eff!=E_MIRROR_COAT&&eff!=E_BIDE));
 }
 /* fn_802367CC: the usable moves (PP left) as slots; 0 when only Struggle. */
 static unsigned ai_moves(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,uint8_t slots[4])
@@ -2812,11 +2847,10 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
         dmg[k]=ai[0xE]==1?(int32_t)ai_damage(b,p,pos,target,id,ai[5]==1):0;
         diff[k]=(int32_t)hp-dmg[k];
-        if(mv&&(be16(mv+22)||be16(mv+26)==E_PAIN_SPLIT)){if(max_dmg<dmg[k])max_dmg=dmg[k];
+        if(ai_attack(mv)){if(max_dmg<dmg[k])max_dmg=dmg[k];
             if(diff[k]<=0){metric[k]=mv[4]?mv[4]:100;if(max_metric<metric[k])max_metric=metric[k];}}}
-    /* Pain Split is an attack (row byte 52), a Ghost's immunity included. */
     for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
-        int32_t sc=0;int damaging=mv&&(be16(mv+22)||be16(mv+26)==E_PAIN_SPLIT);
+        int32_t sc=0;int damaging=ai_attack(mv);
         unsigned type=mv?ai_move_type(ai,id,mv):9;
         /* The sports and Ingrain: Hit201 / Hit210 / Hit181 give 0 when the
          * user has the same one (AI +0x15, and +5 to see it), else the
@@ -2856,6 +2890,31 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x13]==1&&(x->ability==AB_TRUANT||x->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E0));
             if(ai[0x13]==1&&(y->ability==AB_TRUANT||y->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E1));
             if(ai[0x15]==1&&(x->ability==AB_WONDER_GUARD||y->ability==AB_WONDER_GUARD))can=0x3D;}
+        /* Dream Eater (ValueYumekui, Hit008): what it would give back, in
+         * percent of the user's HP, over 0x223; its Helping Hand part 0x224 is
+         * not ported. SmellingSalt (ValueKituke), Revenge (ValueRibenji: the
+         * target last used an attack), the one-hit KO moves
+         * (ValueItigekihissatu, Hit038), Counter and Mirror Coat (ValueKauntaa,
+         * ValueMiraakooto: a foe out whose species has the more Attack, or
+         * Sp. Atk; a last move of that kind). None hits what its type cannot. */
+        if(y&&(eff==E_DREAM_EATER||eff==E_SMELLING_SALT||eff==E_REVENGE||eff==E_OHKO||eff==E_COUNTER||eff==E_MIRROR_COAT||
+               eff==E_BIDE||eff==E_FOCUS_PUNCH)){
+            uint16_t lm=y->last_move;uint8_t lrow[56];
+            const uint8_t *lv=lm&&lm!=0xFFFFu&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163?mon_row(p,y,lm,lrow):NULL;
+            if(ai[0x13]==1){
+                if(eff==E_DREAM_EATER){int32_t by=ai_code(p,0x223);if(by&&x->hp)sc=ai_add(sc,dmg[k]/2*100/x->hp/by);}
+                if(eff==E_SMELLING_SALT&&ai[5]==1&&y->status==C3_GB_PARALYSIS)sc=ai_add(sc,ai_code(p,0x143));
+                if(eff==E_REVENGE){if(ai_attack(lv))sc=ai_add(sc,ai_code(p,0x56));sc=ai_add(sc,ai_code(p,0x57));}
+                if(eff==E_OHKO)sc=ai_add(sc,ai_code(p,0x135));
+                if(eff==E_COUNTER||eff==E_MIRROR_COAT){unsigned sp=eff==E_MIRROR_COAT,lt=lv?ai_move_type(ai,lm,lv):9u;int strong=0;
+                    for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);
+                        const uint8_t *fs=f&&f->hp?species_row(p,f->species):NULL;
+                        strong|=fs&&(sp?be16(fs+0x86)<be16(fs+0x8A):be16(fs+0x86)>be16(fs+0x8A));}
+                    if(strong)sc=ai_add(sc,ai_code(p,sp?0x164:0x162));
+                    if(lv&&(sp?lt>=10&&lt<18:lt<9))sc=ai_add(sc,ai_code(p,sp?0x165:0x163));}}
+            if(ai[0x15]==1&&(ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43||
+                (eff==E_DREAM_EATER&&!(ai[5]==1&&y->status==C3_GB_SLEEP))||
+                (eff==E_OHKO&&(x->level<y->level||(ai[0xC]==1&&y->ability==AB_STURDY)))))can=0x3D;}
         /* Magic Coat (ValueMajikkukooto): on its user's first turn out. */
         if(eff==E_MAGIC_COAT&&ai[0x13]==1&&x->fresh)sc=ai_add(sc,ai_code(p,0x166));
         /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
