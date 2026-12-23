@@ -37,6 +37,9 @@ typedef struct C3BattlePack {
     uint32_t ai_at, ai_count, ai_value_at, ai_value_count;
     /* version 3: nature rows (40 bytes) and heart gauge filter values (s8). */
     uint32_t nature_at, nature_count, dp_filter_at, dp_filter_count;
+    /* version 3, last and optional: how much each part (trainer record +6)
+     * makes of each kind of move, 12 bytes a part (0x80 nothing). */
+    uint32_t part_at, part_count;
     /* PokemonSeikakuRateData {kake, waru} rows (common REL 0x13E430), which
      * the pack does not carry: the caller supplies them from the P*DA pack
      * (entry 18/0) with c3_battle_pack_set_nature_rates after loading. With

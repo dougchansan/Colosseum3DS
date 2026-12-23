@@ -16,8 +16,11 @@ unchanged from the pinned common REL:
 | AI value codes | `fightTrainerAiValueAddsubDataBiosGetPtr`, REL 0x118E4C (value +0) | 553 |
 | Natures | `pokemonSeikakuDataBiosGetPtr`, REL 0x121614 | 25 x 40 |
 | Heart gauge filters | `pokemonDpFilterDataBiosGetPtr`, REL 0x1219FC | 6 |
+| Parts (optional) | `fightTrainerPokemonPartDataBiosGetPtr`, REL 0x11B980 (WazaTypeRevise +8) | 79 x 12 |
 
-The prepared pack is 572,564 bytes. Older packs still load: with one, 525
+The prepared pack is 573,516 bytes. A build from before the parts section
+refuses it, and link play needs the same pack on both consoles. A version 3
+pack without the parts loads; the AI then skips code 0x41. Older packs still load: with one, 525
 stays refused, the opponent picks moves at random, and Hyper Mode is off.
 
 ## Encounter 525
@@ -62,19 +65,25 @@ The score adds these AI codes, clamped to ±200:
 
 - 0x3C: the move can hit.
 - 0x3F / 0x40: resisted / no effect.
-- 0x42: one of the AI row's preferred types.
+- 0x41: what the Pokémon's part (trainer record +6) makes of the move's kinds.
+- 0x42 / 0x43: one of the AI row's preferred types / kinds.
 - 0x44: the highest damage estimate.
 - 0x45 / 0x46 / 0x47: knocks the target out.
+- 0x49: accurate enough (AI +0x16).
 - 0x4A: a both-foes move against two.
+- 0x4B / 0x4C: little PP left (AI +0x18) / a move with a risk (AI +0x17).
 
 Retail jitter is on (`lbl_8047882E` = 1), and the best score wins with random
 ties (`fightTrainerAiGetValueAryMaxBanme`). The switch value adds code 6 when
 no move affects a foe and code 7 when a move would knock one out.
 
-**Not ported:** the per-move `fightTrainerAiWazaValue/Hit/Damage` functions.
-The damage estimate is the engine's formula at the full roll. Also not ported:
-codes 0x41, 0x43, 0x48, 0x49, 0x4B and 0x4C, the special cases of the scored
-target choice, and switch codes 1–5 and 8.
+The per-move value and hit functions are ported for the moves the trainers
+use, and the switch value weighs codes 1-7 and the conditions. The damage
+estimate is the engine's formula at the full roll.
+
+**Not ported:** the scored target choice (`fn_8023B498`, codes 0x33-0x3B; the
+port takes the foe whose best move scores highest), and codes 8 and 0x48,
+which are worth 0.
 
 ## Forget-a-move prompt (`evolutionWazaLearn`)
 

@@ -23,6 +23,9 @@
 #define SIDE0_ROW 580u     /* id, count, trainer 52, kind 12, 6 records, 2 names */
 #define AI_ROW 40u         /* FightTrainerAiData */
 #define NATURE_ROW 40u     /* PokemonSeikakuData */
+#define PART_ROW 12u       /* FightTrainerPokemonPartData +8, WazaTypeRevise */
+#define MOVE_KINDS 0x34u   /* move row: up to three kinds of move (1 an attack), 0 none */
+#define MOVE_RISK 0x13u
 #define SHADOW_RUSH 0x164u
 
 static uint16_t be16(const uint8_t *p){return (uint16_t)((unsigned)p[0]<<8|p[1]);}
@@ -77,12 +80,15 @@ int c3_battle_pack_decode(C3BattlePack *out,const void *bytes,size_t size,char *
         k.nature_count=be32(p+at);k.nature_at=(uint32_t)at+4u;at+=4u+(uint64_t)k.nature_count*NATURE_ROW;
         if(k.nature_count>64||at+4u>size)return fail(e,"Story-battle pack sections do not match its size.");
         k.dp_filter_count=be32(p+at);k.dp_filter_at=(uint32_t)at+4u;
-        if(k.dp_filter_count>64)return fail(e,"Story-battle pack sections do not match its size.");}
+        if(k.dp_filter_count>64)return fail(e,"Story-battle pack sections do not match its size.");
+        at=(uint64_t)k.dp_filter_at+k.dp_filter_count+2u;
+        if(at+4u<=size){k.part_count=be32(p+at);k.part_at=(uint32_t)at+4u;
+            if(!k.part_count||k.part_count>256)return fail(e,"Story-battle pack sections do not match its size.");}}
     if(k.species_at!=HEADER+k.moves*MOVE_ROW||k.types_at!=k.species_at+k.species*SPECIES_ROW||
        k.growth_at!=k.types_at+k.types*TYPE_ROW||k.entries_at!=k.growth_at+k.growth*GROWTH_ROW||
        (uint64_t)k.names_at+(uint64_t)(k.species+k.moves+2u*k.encounters)*C3_GB_NAME+
        (version>=2?SHADOW_ROWS*SHADOW_ROW:0u)+(version==3?20u+(uint64_t)k.side0_count*SIDE0_ROW+(uint64_t)k.ai_count*AI_ROW+4u*(uint64_t)k.ai_value_count+
-        (uint64_t)k.nature_count*NATURE_ROW+k.dp_filter_count+2u:0u)!=size)
+        (uint64_t)k.nature_count*NATURE_ROW+k.dp_filter_count+2u:0u)+(k.part_count?4u+k.part_count*PART_ROW:0u)!=size)
         return fail(e,"Story-battle pack sections do not match its size.");
     c3_save_codec_sha1(digest,p+HEADER,size-HEADER);
     if(memcmp(digest,p+72,20))return fail(e,"Story-battle pack digest mismatch.");
@@ -4383,16 +4389,30 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(type!=9&&damaging&&y){unsigned code=ai_type_against(p,ai,type,y,(int16_t)be16(mv+22));
             if(code==0x42)sc=ai_add(sc,ai_code(p,0x3F));
             if(code==0x43)sc=ai_add(sc,ai_code(p,0x40));}
+        /* What the Pokemon's part (with AI +0x14, else part 1) makes of each
+         * of the move's up to three kinds (the data has none past 11). */
+        {const unsigned part=ai[0x14]==1?x->part:1u;
+            for(unsigned j=0;mv&&part<p->part_count&&j<3;++j)if(mv[MOVE_KINDS+j]&&mv[MOVE_KINDS+j]<PART_ROW)
+                sc=ai_add_scaled(sc,p->bytes[p->part_at+part*PART_ROW+mv[MOVE_KINDS+j]],ai_code(p,0x41));}
         if(type!=9)for(unsigned j=0;j<2;++j){unsigned t=ai[0x20+2*j];
             if(t!=9&&type==t)sc=ai_add_scaled(sc,ai[0x21+2*j],ai_code(p,0x42));}
+        /* The same of the trainer's own two kinds. */
+        for(unsigned j=0;mv&&j<6;++j){const unsigned kind=ai[0x24+2*(j%2)];
+            if(kind&&mv[MOVE_KINDS+j/2]==kind)sc=ai_add_scaled(sc,ai[0x25+2*(j%2)],ai_code(p,0x43));}
         if(damaging){
             if(max_dmg<=dmg[k])sc=ai_add(sc,ai_code(p,0x44));
             if(diff[k]<0)sc=ai_add(sc,ai_code(p,0x45));
             if(diff[k]<=0)sc=ai_add(sc,ai_code(p,0x46));
             if(diff[k]<=0&&max_metric<=metric[k])sc=ai_add(sc,ai_code(p,0x47));
         }
+        /* 0x48, a move of kind 2 with little HP left, is worth 0. fn_802392A8:
+         * accurate enough (Swift, Vital Throw, Thunder in rain: 100). */
+        if(mv&&(eff==E_ALWAYS_HIT||eff==E_VITAL_THROW||(eff==E_THUNDER&&weather_now(b,1)==W_RAIN)?100u:mv[4])>=ai[0x16])sc=ai_add(sc,ai_code(p,0x49));
         if(mv&&mv[3]==4&&y){unsigned two=0;for(unsigned i=0;i<b->active_count;++i)two+=alive(b,(target/2)*2+i)!=0;
             if(two>=2)sc=ai_add(sc,ai_code(p,0x4A));}
+        /* fn_80238060: little PP left; fn_80239154: a move with a risk. */
+        if(x->pp_max[slots[k]]&&x->pp[slots[k]]*100u/x->pp_max[slots[k]]<=ai[0x18])sc=ai_add(sc,ai_code(p,0x4B));
+        if(mv&&ai[0x17]==1&&mv[MOVE_RISK]==1)sc=ai_add(sc,ai_code(p,0x4C));
         if(jit>=0){unsigned r;if(!ai_draw(b,0,&r))return 0;
             sc=ai_add(sc,(int32_t)((r&0xFFFFu)%(2u*(unsigned)jit+1u))-(int32_t)jit);}
         scores[k]=sc;}

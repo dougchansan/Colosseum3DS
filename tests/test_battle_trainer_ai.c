@@ -14,13 +14,13 @@
 static char error[256];
 #include "battle_pack_fixture.h"
 
-enum { AI_ROWS = 2, CODES = 0x225 };
+enum { AI_ROWS = 2, CODES = 0x225, PARTS = 3 };
 
 /* ai_id: the opponent's AI row; singles: one Pokemon a side; switch_pct: row 1's +7. */
 static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, size_t *size)
 {
     size_t n; uint8_t *base = make_pack(2, 50, &n);
-    size_t extra = 4 + 4 + AI_ROWS * 40 + 4 + CODES * 4 + 4 + 4 + 2; /* empty nature and filter sections */
+    size_t extra = 4 + 4 + AI_ROWS * 40 + 4 + CODES * 4 + 4 + 4 + 2 /* empty nature and filter sections */ + 4 + PARTS * 12;
     uint8_t *b = calloc(1, n + extra);
     memcpy(b, base, n); free(base);
     uint8_t *r = b + g32(b + 124);
@@ -48,6 +48,9 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x56, 20}, {0x57, -5}, {0x135, 10}, {0x143, 10}, {0x162, 10}, {0x163, 10}, {0x164, 10}, {0x165, 10}, {0x223, 5}, {0x45, 5},
         {0x5B, 30}, {0x5C, 30}, {0x5D, 30}, {0x5E, 7}, {0x1C7, 10}, {0x1C8, 5}, {0x1C9, 10}, {0x1CA, -5}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
+    s += CODES * 4 + 4 + 4 + 2;
+    p32(s, PARTS); s += 4;                      /* parts: 0 all zero, 1 plain, 2 with likes */
+    memset(s + 12, 0x80, 24); s[12] = s[24] = 0; s[24 + 1] = 255; s[24 + 2] = 0; s[24 + 3] = 200; s[24 + 11] = 255;
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
     *size = n + extra;
@@ -59,7 +62,7 @@ static void load(unsigned ai_id, int singles, unsigned switch_pct)
 {
     size_t n; uint8_t *bytes = make_ai_pack(ai_id, singles, switch_pct, &n);
     c3_battle_pack_free(&pack);
-    CHECK(c3_battle_pack_decode(&pack, bytes, n, error) && pack.ai_count == AI_ROWS && pack.ai_value_count == CODES);
+    CHECK(c3_battle_pack_decode(&pack, bytes, n, error) && pack.ai_count == AI_ROWS && pack.ai_value_count == CODES && pack.part_count == PARTS);
     free(bytes);
 }
 
@@ -631,6 +634,65 @@ static void check_leaving(void)
     for (unsigned i = 0; i < sizeof back / sizeof *back; ++i) { lv_moves[0] = back[i].m[0]; lv_moves[1] = back[i].m[1]; const int got = leaves(back[i].set, 1); if (got != back[i].want) { fprintf(stderr, "case reserve %u: %d, not %d\n", i, got, back[i].want); ++bad; } }
     CHECK(!bad);
 }
+/* What fn_8023A740 adds for any move: its kinds, its accuracy, PP and risk.
+ * KIND is the move rated, against IDLE. */
+enum { KIND = 14 };
+static void kind_is(unsigned a, unsigned b, unsigned c)
+{ uint8_t *m = pack.bytes + 128 + KIND * 56; m[0x34] = (uint8_t)a; m[0x35] = (uint8_t)b; m[0x36] = (uint8_t)c; rrow[0x14] = 1; rx->part = 2; }
+static void accurate(unsigned a, unsigned least)
+{ pack.bytes[128 + KIND * 56 + 4] = (uint8_t)a; pack.bytes[128 + IDLE * 56 + 4] = 0; rrow[0x16] = (uint8_t)least; }
+static void pp_is(unsigned pp, unsigned max)
+{ rx->pp[1] = (uint8_t)pp; rx->pp_max[1] = (uint8_t)max; rx->pp[0] = rx->pp_max[0] = 10; rrow[0x18] = 20; }
+static void own_kinds(unsigned a, unsigned x, unsigned b, unsigned y)
+{ rrow[0x24] = (uint8_t)a; rrow[0x25] = (uint8_t)x; rrow[0x26] = (uint8_t)b; rrow[0x27] = (uint8_t)y; }
+SET(kd_liked, kind_is(1, 0, 0)) SET(kd_disliked, kind_is(2, 0, 0)) SET(kd_plain, kind_is(4, 0, 0)) SET(kd_none, kind_is(0, 0, 0))
+SET(kd_last, kind_is(0, 0, 11)) SET(kd_second, kind_is(4, 1, 0)) SET(kd_even, kind_is(1, 2, 0)) SET(kd_two, kind_is(1, 2, 1)) SET(kd_past, kind_is(12, 0, 0))
+SET(kd_unseen, kind_is(1, 0, 0); rrow[0x14] = 0) SET(kd_part0, kind_is(1, 0, 0); rx->part = 0) SET(kd_no_part, kind_is(1, 0, 0); rx->part = PARTS)
+SET(kd_no_table, kind_is(1, 0, 0); pack.part_count = 0) SET(kd_some, kind_is(3, 0, 0); pack.bytes[128 + IDLE * 56 + 0x34] = 1)
+SET(kd_own, kind_is(5, 0, 0); own_kinds(5, 255, 6, 0)) SET(kd_own2, kind_is(0, 0, 6); own_kinds(5, 255, 6, 0)) SET(kd_own_both, kind_is(5, 6, 0); own_kinds(5, 255, 6, 0))
+SET(kd_own_none, kind_is(0, 0, 0); own_kinds(0, 255, 0, 255); memset(pack.bytes + 128 + IDLE * 56 + 0x34, 7, 3))
+SET(kd_own3, kind_is(0, 0, 6); own_kinds(5, 0, 6, 255)) SET(kd_own_mid, kind_is(0, 5, 0); own_kinds(5, 255, 6, 0))
+SET(kd_fourth, kind_is(0, 0, 0); own_kinds(1, 255, 1, 255); pack.bytes[128 + KIND * 56 + 0x37] = 1)
+static void own_type(unsigned type, unsigned a, unsigned x, unsigned b, unsigned y)
+{ pack.bytes[128 + KIND * 56 + 2] = (uint8_t)type; rrow[0x20] = (uint8_t)a; rrow[0x21] = (uint8_t)x; rrow[0x22] = (uint8_t)b; rrow[0x23] = (uint8_t)y; }
+SET(kd_type, own_type(12, 12, 255, 13, 0)) SET(kd_type2, own_type(13, 12, 255, 13, 0)) SET(kd_type_other, own_type(11, 12, 255, 13, 0)) SET(kd_type_none, own_type(9, 9, 255, 9, 255)) SET(kd_own_other, kind_is(4, 0, 0); own_kinds(5, 255, 6, 0))
+SET(kd_acc80, accurate(80, 80)) SET(kd_acc79, accurate(79, 80)) SET(kd_acc0, accurate(0, 80)) SET(kd_rain, accurate(70, 80); rb.weather = 2) SET(kd_acc100, accurate(0, 100)) SET(kd_sun, accurate(70, 80); rb.weather = 1)
+SET(kd_pp2, pp_is(2, 10)) SET(kd_pp3, pp_is(3, 14)) SET(kd_pp_more, pp_is(3, 10)) SET(kd_pp_unknown, pp_is(1, 0))
+SET(kd_risk, pack.bytes[128 + KIND * 56 + 0x13] = 1; rrow[0x17] = 1) SET(kd_risk_unseen, pack.bytes[128 + KIND * 56 + 0x13] = 1) SET(kd_risk2, pack.bytes[128 + KIND * 56 + 0x13] = 2; rrow[0x17] = 1) SET(kd_no_risk, rrow[0x17] = 1)
+static void check_kinds(void)
+{
+    static const struct { const char *name; unsigned effect, code; int value; void (*set)(void); int want; } cases[] = {
+        {"liked", 83, 0x41, 20, kd_liked, 1}, {"disliked", 83, 0x41, 20, kd_disliked, -1}, {"plain", 83, 0x41, 20, kd_plain, 0}, {"no kind", 83, 0x41, 20, kd_none, 0},
+        {"third kind", 83, 0x41, 20, kd_last, 1}, {"second kind", 83, 0x41, 20, kd_second, 1}, {"one of each", 83, 0x41, 20, kd_even, 0}, {"two to one", 83, 0x41, 20, kd_two, 1},
+        {"kind 12", 83, 0x41, 20, kd_past, 0}, {"part not asked", 83, 0x41, 20, kd_unseen, 0}, {"part 0", 83, 0x41, 20, kd_part0, -1}, {"no such part", 83, 0x41, 20, kd_no_part, 0},
+        {"no table", 83, 0x41, 20, kd_no_table, 0}, {"liked less", 83, 0x41, 20, kd_some, -1},
+        {"own first", 83, 0x43, 20, kd_own, 1}, {"own second", 83, 0x43, 20, kd_own2, -1}, {"own both", 83, 0x43, 20, kd_own_both, 0}, {"own none", 83, 0x43, 20, kd_own_none, 0}, {"own other", 83, 0x43, 20, kd_own_other, 0},
+        {"own second, liked", 83, 0x43, 20, kd_own3, 1}, {"own first, second kind", 83, 0x43, 20, kd_own_mid, 1}, {"a fourth kind", 83, 0x43, 20, kd_fourth, 0}, {"a fourth kind's part", 83, 0x41, 20, kd_fourth, 0},
+        {"type first", 83, 0x42, 20, kd_type, 1}, {"type second", 83, 0x42, 20, kd_type2, -1}, {"type other", 83, 0x42, 20, kd_type_other, 0}, {"type none", 83, 0x42, 20, kd_type_none, 0},
+        {"80 of 80", 83, 0x49, 5, kd_acc80, 1}, {"79 of 80", 83, 0x49, 5, kd_acc79, 0}, {"no accuracy", 83, 0x49, 5, kd_acc0, 0},
+        {"Swift", 17, 0x49, 5, kd_acc100, 1}, {"Vital Throw", 78, 0x49, 5, kd_acc100, 1}, {"Thunder in rain", 152, 0x49, 5, kd_rain, 1}, {"Thunder in sun", 152, 0x49, 5, kd_sun, 0}, {"rain alone", 83, 0x49, 5, kd_rain, 0},
+        {"PP 2 of 10", 83, 0x4B, -10, kd_pp2, -1}, {"PP 3 of 14", 83, 0x4B, -10, kd_pp3, 0}, {"PP 3 of 10", 83, 0x4B, -10, kd_pp_more, 0}, {"PP of none", 83, 0x4B, -10, kd_pp_unknown, 0},
+        {"risk", 83, 0x4C, -20, kd_risk, -1}, {"risk not minded", 83, 0x4C, -20, kd_risk_unseen, 0}, {"risk 2", 83, 0x4C, -20, kd_risk2, 0}, {"no risk", 83, 0x4C, -20, kd_no_risk, 0}};
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        int got = rate((Rated){KIND, (uint16_t)cases[i].effect, 0, 0}, cases[i].code, cases[i].value, cases[i].set, 0);
+        if (got != cases[i].want) { fprintf(stderr, "case %s: %d, want %d\n", cases[i].name, got, cases[i].want); ++bad; }
+    }
+    CHECK(!bad);
+    /* A pack without the parts loads and has none; a cut or empty section is refused. */
+    size_t n; uint8_t *b = make_ai_pack(1, 1, 0, &n); const size_t part = 4 + PARTS * 12; C3BattlePack k;
+    for (unsigned i = 0; i < 4; ++i) {
+        const size_t size = i == 0 ? n - part : i == 1 ? n - 1 : i == 2 ? n - part + 4 : n - 12;
+        uint8_t *c = malloc(size); memcpy(c, b, size); p32(c + 8, (uint32_t)size);
+        if (i == 2) p32(c + size - 4, 0);
+        c3_save_codec_sha1(c + 72, c + 128, size - 128);
+        const int ok = c3_battle_pack_decode(&k, c, size, error);
+        CHECK(ok == (i == 0)); if (ok) { CHECK(!k.part_count); c3_battle_pack_free(&k); }
+        free(c);
+    }
+    free(b);
+}
+
 int main(void)
 {
     uint8_t party[6][0x138];
@@ -1844,7 +1906,7 @@ int main(void)
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more(); check_statuses(); check_leaving();
+    check_ratings_more(); check_statuses(); check_leaving(); check_kinds();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;
