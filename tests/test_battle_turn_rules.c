@@ -6630,6 +6630,148 @@ static void check_mimic(C3GeneralBattle *b)
     for (unsigned i = 0; i < pack.moves; ++i) { rows[i * 56 + 13] = keep[0][i]; rows[i * 56 + 15] = keep[1][i]; }
 }
 
+/* Cute Charm (0x38), Color Change (0x10) and Damp (6): each case beside the
+ * same battle without the ability, for the draws. */
+static uint8_t ab_id; static Prep ab_more;
+static void ab_prep(C3GeneralBattle *b) { lead(b)->gender = 0; mark(b)->gender = 1; partner(b)->gender = 0; if (ab_more) ab_more(b); mark(b)->ability = ab_id; }
+static uint64_t ab_run(C3GeneralBattle *b, uint32_t seed, uint8_t ability, uint16_t move, Prep more, C3GeneralCommand second)
+{ ab_id = ability; ab_more = more; own_turn(b, seed, move, 150, ab_prep, second); return b->rng.draws; }
+static void ab_same(C3GeneralBattle *b) { lead(b)->gender = 1; }
+static void ab_neither(C3GeneralBattle *b) { lead(b)->gender = 2; }
+static void ab_plain(C3GeneralBattle *b) { mark(b)->gender = 2; }
+static void ab_oblivious(C3GeneralBattle *b) { lead(b)->ability = 0x0C; }
+static void ab_loves(C3GeneralBattle *b) { other_foe(b)->hp = 999; lead(b)->love = 4; }
+static void ab_frail(C3GeneralBattle *b) { mark(b)->hp = 1; }
+static void ab_endures(C3GeneralBattle *b) { ab_frail(b); mark(b)->moves[0] = 348; mark(b)->stats[5] = 200; }
+static void ab_worn(C3GeneralBattle *b) { lead(b)->hp = 1; }
+static void ab_both(C3GeneralBattle *b) { other_foe(b)->hp = 999; other_foe(b)->ability = 0x10; }
+static void ab_water(C3GeneralBattle *b) { mark(b)->types[1] = 11; }
+static void ab_water_first(C3GeneralBattle *b) { mark(b)->types[0] = 11; }
+static void ab_sun(C3GeneralBattle *b) { b->weather = 1; b->weather_turns = 5; }
+static void ab_mate_own(C3GeneralBattle *b) { partner(b)->moves[1] = 354; lead(b)->ability = 0x38; lead(b)->gender = 1; }
+static void ab_mate_none(C3GeneralBattle *b) { ab_mate_own(b); lead(b)->ability = 0; }
+static void ab_twice(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 1; }
+static uint8_t ab_at[4]; static int ab_down;
+static void ab_damp(C3GeneralBattle *b)
+{
+    other_foe(b)->hp = 999; lead(b)->stats[5] = 0;   /* last: whoever acts forgets what landed on it */
+    for (unsigned q = 0; q < 4; ++q) { C3GeneralMon *m = &b->party[q / 2][b->active[q / 2][q % 2]]; m->ability = ab_at[q]; m->landed_move = 77; m->landed_type = 3; m->landed_by = 0; m->mirror_move = 0; }
+    ab_id = ab_at[2]; if (ab_down) mark(b)->hp = 0;
+}
+static void ab_dream(C3GeneralBattle *b) { ab_damp(b); lead(b)->moves[0] = 118; }
+/* By party, as a position is empty once its Pokemon fell. */
+static C3GeneralMon *ab_mon(C3GeneralBattle *b, unsigned pos) { return &b->party[pos / 2][pos % 2]; }
+static void check_set_off(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; uint8_t *rows = pack.bytes + 128, *chart = pack.bytes + pack.types_at, keep[360]; static uint8_t was[18 * 44];
+    memcpy(was, chart, sizeof was);
+    for (unsigned i = 0; i < pack.moves; ++i) keep[i] = rows[i * 56 + 12];
+    for (unsigned t = 0; t < 18; ++t) for (unsigned d = 0; d < 18; ++d) p16(chart + t * 44 + 8 + d * 2, 0x3F);
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(354, 0, 40, 1, 0, 0); rows[354 * 56 + 6] = 1; typed_row(353, 0, 40, 11, 4, 0); rows[353 * 56 + 6] = 0;
+    typed_row(352, 44, 40, 1, 0, 0); rows[352 * 56 + 6] = 1; typed_row(348, 116, 0, 0, 5, 0); typed_row(350, 101, 40, 11, 0, 0); rows[350 * 56 + 6] = 1;
+    typed_row(351, 48, 40, 11, 0, 0); rows[351 * 56 + 6] = 1; typed_row(165, 48, 50, 11, 0, 0); rows[165 * 56 + 6] = 1; typed_row(0x164, 48, 90, 11, 0, 0); rows[0x164 * 56 + 6] = 1;
+    typed_row(311, 203, 50, 0, 0, 0); rows[311 * 56 + 6] = 0; typed_row(251, 154, 10, 17, 0, 0); rows[251 * 56 + 6] = 0; typed_row(228, 128, 40, 17, 0, 100); rows[228 * 56 + 6] = 1;
+    typed_row(153, 7, 100, 5, 6, 0); rows[153 * 56 + 6] = 0; rows[153 * 56 + 10] = 1; typed_row(118, 83, 0, 0, 1, 0); rows[118 * 56 + 10] = 0; typed_row(349, 44, 40, 11, 0, 0); rows[349 * 56 + 6] = 0; typed_row(2, 85, 0, 0, 5, 0);   /* 2: the idle partner's */
+    {   /* Cute Charm: one draw % 3 for each strike that took HP and left its
+         * holder up, then the silent refusals. */
+        static const struct { uint16_t move; Prep more; uint8_t draws, can, love; } cases[] = {
+            {354, NULL, 1, 1, 0}, {354, ab_same, 1, 0, 0}, {354, ab_neither, 1, 0, 0}, {354, ab_plain, 1, 0, 0}, {354, ab_oblivious, 1, 0, 0}, {354, ab_loves, 1, 0, 4},
+            {353, NULL, 0, 0, 0}, {354, ab_frail, 0, 0, 0}, {354, ab_endures, 0, 0, 0}, {350, ab_frail, 0, 0, 0}, {352, NULL, 2, 1, 0}, {349, NULL, 0, 0, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            unsigned fell = 0, struck = 0;
+            for (uint32_t k = 0; k < 40; ++k) {
+                uint64_t none = ab_run(&a, spread(k) + 77, 0, cases[i].move, cases[i].more, idle), with = ab_run(b, spread(k) + 77, 0x38, cases[i].move, cases[i].more, idle);
+                unsigned hit = event_at(b, C3_GB_EVENT_HP, 2, 0) >= 0; struck += hit;
+                CHECK(with - none == hit * cases[i].draws && ab_mon(b, 0)->hp == ab_mon(&a, 0)->hp && (cases[i].draws > 1 || ab_mon(b, 2)->hp == ab_mon(&a, 2)->hp));
+                unsigned told = count_text(b, "Foe FOE's Cute Charm\ninfatuated HERO!", 0); CHECK(told <= 1 && count_text(b, "infatuated", -1) == told);
+                CHECK(ab_mon(b, 0)->love == (told ? 3 : cases[i].love)); fell += told;
+            }
+            CHECK((struck > 5 || i == 9) && (cases[i].can ? fell > struck / 6 && fell < struck * 5 / 6 : !fell));
+            if (i == 10) CHECK(fell > 14);   /* two chances: 5 in 9 */
+        }
+        /* A partner's strike counts too. */
+        unsigned fell = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            uint64_t none = ab_run(&a, spread(k) + 78, 0, 150, ab_mate_none, idle), with = ab_run(b, spread(k) + 78, 0, 150, ab_mate_own, idle);
+            unsigned told = count_text(b, "HERO's Cute Charm\ninfatuated", 1); CHECK(with - none == 1 && ab_mon(b, 1)->love == told); fell += told;
+        }
+        CHECK(fell > 5 && fell < 30);
+    }
+    {   /* The older contact abilities ask for lost HP as well. */
+        static const uint8_t ids[] = {0x18, 0x1B, 0x26, 9, 0x31};
+        for (unsigned i = 0; i < 5; ++i) for (uint32_t k = 0; k < 20; ++k) {
+            uint64_t none = ab_run(&a, spread(k) + 79, 0, 354, ab_endures, idle);
+            CHECK(ab_run(b, spread(k) + 79, ids[i], 354, ab_endures, idle) == none && ab_mon(b, 0)->hp == 999 && !ab_mon(b, 0)->status);
+        }
+    }
+    {   /* Color Change: the type of any strike that took HP and left it up. */
+        static const struct { uint16_t move; Prep more; uint8_t type; const char *name; } cases[] = {
+            {353, NULL, 11, "WATER"}, {354, NULL, 1, "FIGHT"}, {353, ab_water, 0, NULL}, {353, ab_water_first, 0, NULL}, {353, ab_frail, 0, NULL}, {354, ab_endures, 0, NULL}, {350, ab_frail, 0, NULL},
+            {165, NULL, 0, NULL}, {0x164, NULL, 0, NULL}, {351, ab_worn, 11, "WATER"}, {311, NULL, 0, NULL}, {311, ab_sun, 10, "FIRE"}, {351, NULL, 11, "WATER"}, {150, NULL, 0, NULL}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            char line[80]; uint64_t none = ab_run(&a, 9100, 0, cases[i].move, cases[i].more, idle);
+            CHECK(ab_run(b, 9100, 0x10, cases[i].move, cases[i].more, idle) == none && ab_mon(b, 2)->hp == ab_mon(&a, 2)->hp && ab_mon(b, 0)->hp == ab_mon(&a, 0)->hp);
+            const C3GeneralMon *m = ab_mon(b, 2);
+            if (!cases[i].name) { CHECK(count_text(b, "Color Change", -1) == 0 && !m->retyped && !memcmp(m->types, ab_mon(&a, 2)->types, 2)); continue; }
+            snprintf(line, sizeof line, "Foe FOE's Color Change\nmade it the %s type!", cases[i].name);
+            CHECK(count_text(b, line, 2) == 1 && m->types[0] == cases[i].type && m->types[1] == cases[i].type && m->retyped && !m->own_types[0] && !m->own_types[1]);
+            if (cases[i].more == ab_worn) CHECK(!ab_mon(b, 0)->hp);
+        }
+        /* Both foes by one spread move, each for itself. */
+        ab_run(b, 9101, 0x10, 353, ab_both, idle);
+        CHECK(ab_mon(b, 2)->types[0] == 11 && ab_mon(b, 3)->types[1] == 11 && count_text(b, "Color Change", 2) == 1 && count_text(b, "Color Change", 3) == 1);
+        /* The second strike meets the new type, and the line is the last one's. */
+        for (unsigned way = 0; way < 2; ++way) {
+            p16(chart + 1 * 44 + 8, way ? 0x3F : 0x41); p16(chart + 1 * 44 + 8 + 2, way ? 0x41 : 0x3F);
+            ab_run(&a, 9102, 0, 352, NULL, idle); CHECK(count_text(&a, "super effective!", -1) == !way);
+            ab_run(b, 9102, 0x10, 352, NULL, idle); int one = event_at(b, C3_GB_EVENT_HP, 2, 0), two = event_at(b, C3_GB_EVENT_HP, 2, (unsigned)one + 1);
+            CHECK(one > 0 && two == one + 2 && strstr(b->events[one + 1].text, "Color Change") && count_text(b, "Color Change", -1) == 1 && count_text(b, "super effective!", -1) == way);
+            CHECK(b->events[one].damage == a.events[one].damage && (way ? b->events[two].damage > b->events[one].damage * 3 / 2 : b->events[one].damage > b->events[two].damage * 3 / 2));
+        }
+        p16(chart + 1 * 44 + 8, 0x3F); p16(chart + 1 * 44 + 8 + 2, 0x3F);
+        ab_run(b, 9103, 0x10, 352, ab_twice, idle); CHECK(count_text(b, "Color Change", -1) == 0);
+        ab_run(b, 9103, 0x10, 349, NULL, idle); CHECK(count_text(b, "made it the WATER type!", 2) == 1);   /* no contact, two strikes */
+        /* Beat Up: at its first strike. */
+        ab_run(b, 9104, 0x10, 251, NULL, idle);
+        int one = event_at(b, C3_GB_EVENT_HP, 2, 0); CHECK(one > 0 && ab_mon(b, 2)->types[0] == 17 && count_text(b, "made it the DARK type!", 2) == 1 && count_text(b, "'s attack!", -1) == 2 && strstr(b->events[one + 1].text, "DARK"));
+    }
+    {   /* Pursuit at a Pokemon leaving: Color Change is told, and gone with it; Cute Charm draws. */
+        uint64_t none = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            chase_setup(b, 2001); hero_at(b, 0)->ability = i == 1 ? 0x10 : i >= 2 ? 0x38 : 0; hero_at(b, 0)->types[0] = hero_at(b, 0)->types[1] = 0; if (i == 3) hero_at(b, 0)->hp = 1;
+            const unsigned from = b->active[0][0]; const uint64_t before = b->rng.draws; chase_turn(b, go2, stay, chase0, rest_foe);
+            CHECK(count_text(b, "HERO's Color Change\nmade it the DARK type!", 0) == (i == 1) && !b->party[0][from].retyped && !b->party[0][from].types[0]);
+            if (!i) none = b->rng.draws - before; else if (i < 3) CHECK(b->rng.draws - before == none + (i == 2)); else CHECK(!b->party[0][from].hp);
+        }
+    }
+    {   /* Damp: the first out in the order 0, 2, 1, 3, whoever's; PP spent,
+         * nobody hurt, no draw. It is the target that was hit. */
+        static const struct { uint8_t at[4], down; int who; } cases[] = {{{0, 0, 6, 0}, 0, 2}, {{0, 0, 0, 6}, 0, 3}, {{0, 6, 0, 0}, 0, 1}, {{6, 0, 0, 0}, 0, 0}, {{0, 6, 6, 6}, 0, 2}, {{0, 6, 0, 6}, 0, 1},
+            {{6, 6, 6, 6}, 0, 0}, {{0, 0, 6, 0}, 1, -1}, {{0, 0, 6, 6}, 1, 3}, {{0, 0, 0, 0}, 0, -1}};
+        static const char *const names[4] = {"HERO", "HERO", "Foe FOE", "Foe FOE"}; char move[C3_GB_NAME], line[120]; c3_battle_pack_move_name(&pack, 153, move);
+        static const uint16_t called[1] = {153}; ms_lists(12, called, 1);
+        for (unsigned way = 0; way < 2; ++way) for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            memcpy(ab_at, cases[i].at, 4); ab_down = cases[i].down;
+            uint64_t none = ab_run(&a, 9200, ab_at[2], 150, ab_damp, idle), with = ab_run(b, 9200, ab_at[2], 153, way ? ab_dream : ab_damp, idle);
+            const int h = cases[i].who;
+            CHECK(ab_mon(b, 0)->pp[0] == ab_mon(&a, 0)->pp[0] && count_text(b, "prevents", -1) == (h >= 0));
+            if (h < 0) { CHECK(!ab_mon(b, 0)->hp && ab_mon(b, 1)->hp < 999 && ab_mon(b, 3)->hp < 999); continue; }
+            snprintf(line, sizeof line, "%s's Damp\nprevents HERO from using\n%s!", names[h], move);
+            CHECK(count_text(b, line, 0) == 1 && ab_mon(b, 0)->hp == 999 && ab_mon(b, 1)->hp == 999 && ab_mon(b, 3)->hp == 999 && ab_mon(b, 2)->hp == (ab_down ? 0u : 999u) && with - none == way);
+            for (unsigned q = 0; q < 4; ++q) {
+                const C3GeneralMon *m = ab_mon(b, q);
+                if (ab_down && q == 2) continue;
+                if (q && q == (unsigned)h) CHECK(m->landed_move == 153 && m->landed_type == 5 && m->landed_by == 1); else CHECK(!m->landed_move);
+                CHECK(m->mirror_move == (q == (unsigned)h && q && !way ? 153 : 0) && m->mirror_from[0] == (q == (unsigned)h && q > 1 && !way ? 153 : 0));
+            }
+        }
+        /* Nothing else is stopped. */
+        static const uint8_t foe[4] = {0, 0, 6, 0}; memcpy(ab_at, foe, 4); ab_down = 0;
+        ab_run(b, 9201, 6, 354, ab_damp, idle); CHECK(ab_mon(b, 2)->hp < 999 && count_text(b, "prevents", -1) == 0);
+    }
+    memcpy(chart, was, sizeof was);
+    for (unsigned i = 0; i < pack.moves; ++i) rows[i * 56 + 12] = keep[i];
+}
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -6800,6 +6942,7 @@ int main(void)
     check_metronome_sleep_talk(&b);
     check_follow_me(&b);
     check_mimic(&b);
+    check_set_off(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;

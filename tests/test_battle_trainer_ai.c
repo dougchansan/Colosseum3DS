@@ -1021,6 +1021,30 @@ int main(void)
         }
         CHECK(spent[0] > spent[1]);
     }
+    {   /* Explosion is refused while a Damp the trainer sees is out, its own
+         * side's too. */
+        static const struct { uint8_t hit, sees, side, slot, dead, refused; } cases[] = {{1, 1, 0, 0, 0, 1}, {1, 1, 0, 1, 0, 1}, {1, 1, 1, 0, 0, 1}, {1, 1, 1, 1, 0, 1}, {1, 1, 0, 1, 1, 0}, {0, 1, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0}, {1, 1, 2, 0, 0, 0}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 0, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == 0x3D ? (uint32_t)-200 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = row1[5] = row1[0xB] = 1; row1[0x15] = cases[i].hit; row1[0xC] = cases[i].sees; row1[0x19] = 0; row1[0xE] = 1;
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + (k ? 6 : 153) * 56; memset(m, 0, 56); m[1] = 10; m[3] = k ? 5 : 6; m[4] = 100; p16(m + 22, k ? 0 : 100); p16(m + 26, k ? 85 : 7);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 40; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 153; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                for (unsigned q = 0; q < 4; ++q) b.party[q / 2][b.active[q / 2][q % 2]].ability = 0;
+                if (cases[i].side < 2) { C3GeneralMon *m = &b.party[cases[i].side][b.active[cases[i].side][cases[i].slot]]; m->ability = 6; if (cases[i].dead) m->hp = 0; }
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+            }
+            if (cases[i].refused ? picks : !picks) fprintf(stderr, "round 105 score case %u: %u\n", i, picks);
+            CHECK(cases[i].refused ? !picks : picks);
+        }
+    }
     {   /* The trainer knows what a Hidden Power is: its power in the estimate
          * (against a Dark 50), its type for Charge, for switching out, and
          * for the Pokemon it sends in (0x1F, 0x22 and the hero's, 0x23). */

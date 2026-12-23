@@ -362,6 +362,9 @@ static int next_healthy(const C3GeneralBattle *b,unsigned side,unsigned slot)
     return -1;
 }
 static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsigned index);
+static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv);
+/* The positions as the original goes through them. */
+static const uint8_t field_order[4]={0,2,1,3};
 static void amulet_coin(C3GeneralBattle *b,unsigned pos);
 static void intimidate_at_start(C3GeneralBattle *b);
 int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t id,
@@ -683,7 +686,7 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36};
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_CUTE_CHARM=0x38};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
@@ -940,12 +943,16 @@ static void own_traits_back(C3GeneralMon *m)
     if(m->own_ability){m->ability=(uint8_t)(m->own_ability-1u);m->own_ability=0;}
     if(m->retyped){memcpy(m->types,m->own_types,sizeof m->types);m->retyped=0;}
 }
-/* Camouflage, Conversion 2 (0x7574): both types, until it leaves. */
-static int retype(C3GeneralBattle *b,unsigned pos,uint8_t type)
+/* Both types, until it leaves. */
+static void take_type(C3GeneralMon *m,uint8_t type)
 {
-    C3GeneralMon *m=at(b,pos);
     if(!m->retyped){memcpy(m->own_types,m->types,sizeof m->own_types);m->retyped=1;}
     m->types[0]=m->types[1]=type;
+}
+/* Camouflage, Conversion 2 (0x7574). */
+static int retype(C3GeneralBattle *b,unsigned pos,uint8_t type)
+{
+    take_type(at(b,pos),type);
     return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s transformed into\nthe %s type!",who(b,pos),type_names[type]);
 }
 /* The slot holding move id, or -1 (none, 0xFFFF and Struggle never are). */
@@ -1073,17 +1080,36 @@ static int synchronize(C3GeneralBattle *b,unsigned pos,unsigned other)
     b->sync_status=0;
     return inflict_by(b,other,status==C3_GB_TOXIC?C3_GB_POISON:status,pos,1);
 }
-/* fn_8022D6BC: position d was hurt by a's contact move (move data +6), a
- * still stands (d may have fainted). Rough Skin (0x18) takes a's max HP/16;
+/* What Color Change may take of a strike of a's: its type + 1, or 0 when it
+ * took no HP and for Struggle and Shadow Rush. */
+static unsigned hue_of(C3GeneralBattle *b,uint16_t id,const uint8_t *mv,int lost)
+{return lost&&id!=STRUGGLE&&id!=SHADOW_RUSH?move_type(b,id,mv)+1u:0u;}
+/* fn_8022D6BC, after a strike on d that took HP. Color Change (0x10, 0x7607)
+ * takes the type of any such strike its holder survives and does not have.
+ * The others ask for contact (move data +6) and that a still stands (d may
+ * have fainted, but for Cute Charm). Cute Charm (0x38, 0x7619), one time in
+ * three: the roll is drawn first, then an Oblivious a, one in love already
+ * or not of the other sex stops it silently. Rough Skin (0x18) takes a's max HP/16;
  * Effect Spore (0x1B), one time in ten, sleep, poison or paralysis
  * (lbl_8047E600); Poison Point (0x26), Static (9) and Flame Body (0x31) one
  * time in three. The rolls are drawn whatever a's own status is. */
-static int touched(C3GeneralBattle *b,unsigned a,unsigned d)
+static int touched(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned hue)
 {
     static const uint8_t spore[3]={C3_GB_SLEEP,C3_GB_POISON,C3_GB_PARALYSIS};
     C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r,status=0;
-    if(!x||!y||!x->hp)return 1;
+    if(!x||!y)return 1;
+    if(y->ability==AB_COLOR_CHANGE){
+        if(!hue||!y->hp||y->types[0]==hue-1u||y->types[1]==hue-1u)return 1;
+        take_type(y,(uint8_t)(hue-1u));
+        return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s\nmade it the %s type!",who(b,d),ability_name(y->ability),type_names[hue-1u]);}
+    if(!contact||!x->hp)return 1;
     switch(y->ability){
+    case AB_CUTE_CHARM:
+        if(!y->hp)return 1;
+        if(!roll(b,3,&r))return 0;
+        if(r||x->ability==AB_OBLIVIOUS||x->love||x->gender==y->gender||x->gender==2||y->gender==2)return 1;
+        x->love=(uint8_t)(d+1u);
+        return say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\ninfatuated %s!",who(b,d),ability_name(y->ability),who(b,a));
     case AB_ROUGH_SKIN:
         return hurt_as(b,a,x->max_hp/16u,0,0)&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's Rough Skin hurt %s!",who(b,d),who(b,a))&&
                (x->hp||faint_message(b,a));
@@ -1101,9 +1127,16 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d)
     return inflict_by(b,a,status,d,0);
 }
 /* The end of a move's exchange, in the original's order: the target's
- * Synchronize, the contact abilities, the user's Synchronize. */
-static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact)
-{return synchronize(b,d,a)&&(!contact||touched(b,a,d))&&synchronize(b,a,d);}
+ * Synchronize, the abilities a strike sets off, the user's Synchronize.
+ * contact: a strike of a contact move that took HP; hue: hue_of. */
+static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned hue)
+{return synchronize(b,d,a)&&touched(b,a,d,contact,hue)&&synchronize(b,a,d);}
+/* fn_801F349C(0,6): the first Pokemon out with Damp, whoever's. */
+static unsigned damp_holder(const C3GeneralBattle *b)
+{
+    for(unsigned k=0;k<4;++k){const C3GeneralMon *m=cat(b,field_order[k]);if(m&&m->hp&&m->ability==AB_DAMP)return field_order[k];}
+    return NO_MON;
+}
 /* tryfaintmon (fn_80224158) after a's hit on d. Grudge (script 0x80379167,
  * 0x75EC): the move the attacker chose, not the one it called, loses all its
  * PP; not found, the slot in use does. A lock on it goes on. Destiny Bond
@@ -2404,6 +2437,14 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         default:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
         }
     }
+    /* Damp (fn_8021D090, 0x7604): Selfdestruct and Explosion end here, PP
+     * spent and nobody hurt. The holder counts as their target, hit. */
+    if(effect==E_EXPLOSION){unsigned h=damp_holder(b);
+        if(h!=NO_MON){C3GeneralMon *y=at(b,h);char mn[C3_GB_NAME];
+            landing_start(b,land,h);y->landed_move=id;y->landed_type=(uint8_t)move_type(b,id,mv);y->landed_by=(uint8_t)(a+1u);
+            move_landed(b,p,a,h,chosen,id,y->landed_type);
+            c3_battle_pack_move_name(p,id,mn);
+            return say(b,C3_GB_EVENT_MESSAGE,h,a,0,"%s's %s\nprevents %s from using\n%s!",who(b,h),ability_name(y->ability),who(b,a),mn);}}
     /* Counter / Mirror Coat (fightSeqAimStoredTarget, fight_range_candidate
      * _80219838): the position that last hit the user physically /
      * specially this turn, a foe still standing there, is the target;
@@ -2432,9 +2473,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     uint32_t dealt_total=0;
     /* The target whose exchange (after_hit) is still to end, and whether
      * the hit made contact: it ends after the move's own effects. */
-    unsigned met=NO_MON;int contact=0,struck=0,taken=0,passed=0,dozing=x->status==C3_GB_SLEEP;   /* Snore, or a move of Sleep Talk's */
+    unsigned met=NO_MON,hue=0;int contact=0,struck=0,taken=0,passed=0,dozing=x->status==C3_GB_SLEEP;   /* Snore, or a move of Sleep Talk's */
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
-        if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;struck=0;}
+        if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact,hue))return 0;met=NO_MON;contact=0;struck=0;hue=0;}
         /* A user taken by Destiny Bond still strikes its other targets. */
         if(!x->hp&&!taken)break;
         if(!y||!y->hp)continue;
@@ -2580,7 +2621,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
                 if(!(down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged)))return 0;
                 if(down==2){taken=1;break;}
-                if(!rage_builds(b,a,d)||!after_hit(b,a,d,0))return 0;
+                if(!rage_builds(b,a,d)||!after_hit(b,a,d,0,hue_of(b,id,mv,before>y->hp)))return 0;
                 move_landed(b,p,a,d,chosen,id,mv[2]);}
             if(!strikes&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
             continue;}
@@ -2824,7 +2865,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         int grudged=y->grudge&&a/2!=d/2&&effect!=E_EXPLOSION&&id!=STRUGGLE&&id!=SHADOW_RUSH;
         for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||dozing);++h){
             if(triple&&h){int hit;if(!hit_roll(b,a,d,mv,effect,&hit))return 0;if(!hit)break;}
-            uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
+            uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;num=nn;den=dd;}   /* the last strike's line */
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
             if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
             unsigned before=y->hp;
@@ -2839,10 +2880,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              else if(ty>=10&&ty<18){y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);}}
             if(hits>1&&before>y->hp&&!rage_builds(b,a,d))return 0;
             if(hits==1)struck=before>y->hp;
-            if(hits>1&&mv[6]&&!after_hit(b,a,d,1))return 0; /* each strike touches */
+            if(hits>1&&!after_hit(b,a,d,mv[6]&&before>y->hp,hue_of(b,id,mv,before>y->hp)))return 0; /* each strike touches */
             if(triple&&y->protect==2&&hv>=before)break;
         }
-        if(landed){met=d;contact=hits==1&&mv[6]&&a!=d;}
+        if(landed){met=d;contact=struck&&mv[6]&&a!=d;hue=hue_of(b,id,mv,struck);}
         if(hits>1&&!triple&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Hit %u time(s)!",landed))return 0;
         if(effect==E_OHKO&&!y->hp&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's a one-hit KO!"))return 0;
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's super effective!"))return 0;
@@ -2877,7 +2918,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(id==SHADOW_RUSH){if(!roll(b,3,&r))return 0;rv=x->max_hp/16u+r;rv=rv?rv-1u:0;}
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is hit with recoil!",who(b,a))||!hurt(b,a,rv?rv:1,0))return 0;}
         if(landed){int down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged);if(!down)return 0;
-            if(down==2){taken=1;met=NO_MON;contact=0;struck=0;continue;}}
+            if(down==2){taken=1;met=NO_MON;contact=0;struck=0;hue=0;continue;}}
         if(landed)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
@@ -2980,7 +3021,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_RECHARGE&&x->hp&&dealt_total)x->recharge=1;
     if(effect==E_OVERHEAT&&x->hp&&dealt_total&&!change_stage(b,a,2,-2))return 0;
     if(effect==E_SUPERPOWER&&x->hp&&dealt_total&&(!change_stage(b,a,0,-1)||!change_stage(b,a,1,-1)))return 0;
-    return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact));
+    return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact,hue));
 }
 
 /* fn_802128D0 with the end of fn_80211B94 (fight_seq.c:513): whoever has just
@@ -3309,6 +3350,8 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         /* The attacks' hit functions (Hit000 and its kin) refuse what the
          * type cannot touch; Pain Split's, Fake Out's and Future Sight's do
          * not ask. */
+        /* Hit007 (fightTrainerAiCheckSimerike): a Damp it sees, its own too. */
+        if(eff==E_EXPLOSION&&ai[0x15]==1&&ai[0xC]==1&&damp_holder(b)!=NO_MON)can=0x3D;
         if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&eff!=E_FUTURE_SIGHT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
         /* Teeter Dance (ValueHurahuradansu, Hit199): what the partner has
          * against confusion; one foe it would confuse is enough. */
@@ -3974,7 +4017,6 @@ static int pursuer(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned
      * ported yet. */
     return x->status!=C3_GB_SLEEP&&x->status!=C3_GB_FREEZE;
 }
-static const uint8_t field_order[4]={0,2,1,3};
 static int pursued(const C3GeneralBattle *b,const C3GeneralCommand *cmd,unsigned pos)
 {for(unsigned k=0;k<4;++k)if(pursuer(b,cmd,pos,field_order[k]))return 1;return 0;}
 static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralCommand *cmd,uint8_t acted[4])
@@ -3993,13 +4035,14 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(!ok)return 0;
         if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It doesn't affect %s...",who(b,pos)))return 0;continue;}
         /* No Counter / Mirror Coat record: leaving the field clears it. */
+        unsigned before=y->hp;
         if(!hurt_as(b,pos,v,1,0))return 0;
         if(critical&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"A critical hit!"))return 0;
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It's super effective!"))return 0;
         if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It's not very effective..."))return 0;
         if(!y->hp){if(!faint_message(b,pos))return 0;
             if(pos/2u==1u&&!b->link){uint8_t i=b->active[1][pos%2u];if(i!=NO_MON&&!b->caught[i])award(p,b,i);}}
-        if(!after_hit(b,q,pos,mv[6]))return 0;
+        if(!after_hit(b,q,pos,mv[6]&&before>y->hp,hue_of(b,MOVE_PURSUIT,mv,before>y->hp)))return 0;
     }
     return 1;
 }
