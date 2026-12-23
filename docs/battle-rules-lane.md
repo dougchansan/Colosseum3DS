@@ -61,7 +61,19 @@ Each trainer row (+6) names an AI row. The rolls run in this order: switch
 in the original). Then each Pokémon in speed order picks a target and a move.
 Each can be random (+0x11 for the target, +0x12 for the move) or scored.
 
-The score adds these AI codes, clamped to ±200:
+A scored target (`fn_8023B498`) is first a partner that one of the moves would
+help: fire on Flash Fire not yet lit, a status on Guts or Marvel Scale, Skill
+Swap for Truant or to move Huge or Pure Power, Swagger on one that cannot stay
+confused, Psych Up on a raised one. No move is scored then. Otherwise each foe
+out is scored, with one jitter draw each:
+
+- 0x37: the moves do the most damage to it (a move at several counts once for
+  every foe out).
+- 0x39: the highest sum of base stats times level.
+- 0x3A: no move can hit it.
+- 0x3B: a move would knock it out.
+
+The move's score adds these AI codes, clamped to ±200:
 
 - 0x3C: the move can hit.
 - 0x3F / 0x40: resisted / no effect.
@@ -81,9 +93,7 @@ The per-move value and hit functions are ported for the moves the trainers
 use, and the switch value weighs codes 1-7 and the conditions. The damage
 estimate is the engine's formula at the full roll.
 
-**Not ported:** the scored target choice (`fn_8023B498`, codes 0x33-0x3B; the
-port takes the foe whose best move scores highest), and codes 8 and 0x48,
-which are worth 0.
+**Not ported:** codes 8, 0x34-0x36, 0x38 and 0x48, which are worth 0.
 
 ## Forget-a-move prompt (`evolutionWazaLearn`)
 

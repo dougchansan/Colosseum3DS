@@ -3463,11 +3463,9 @@ int c3_general_battle_choose_with(const C3GeneralBattle *cb,const C3BattlePack *
  * lbl_8047882E set), and fightTrainerAiGetValueAryMaxBanme's choice (ties
  * at random, one draw). The damage estimate (AI +0xE; the per-move
  * fightTrainerAiWazaDamage* functions are not ported) is the engine's
- * damage at the full roll without a critical hit. Not ported: the
- * fightTrainerAiWazaDamage* functions left, codes 0x41, 0x43,
- * 0x48, 0x49, 0x4B, 0x4C, the scored target choice's special cases
- * (fn_8023B498: the foe whose best move scores highest is taken), and the
- * switch value's codes 1-5 and 8 and its bad-condition code. */
+ * damage at the full roll without a critical hit. The target comes before
+ * the move (fn_8023B498: ai_aid, ai_aim). Not ported: codes 8, 0x34-0x36,
+ * 0x38 and 0x48, which are worth 0. */
 static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side)
 {
     const uint8_t *t=NULL;
@@ -4431,6 +4429,77 @@ static int ai_argmax(C3GeneralBattle *b,const int32_t *v,unsigned n,int *out)
     for(unsigned i=0;i<n;++i)if(v[i]==best&&!r--){*out=(int)i;return 1;}
     *out=first;return 1;
 }
+/* fn_8023C530: the move in that slot is not refused against the target. Its
+ * worth (+0x13) and damage (+0xE) are not asked for, nor the draws they take. */
+static int ai_can_hit(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,unsigned slot)
+{
+    const uint8_t one=(uint8_t)slot;int32_t sc[4];unsigned no=0;uint8_t only[AI_ROW];
+    memcpy(only,ai,sizeof only);only[0x13]=only[0xE]=0;
+    return ai[0x15]!=1||(ai_scores(b,p,only,pos,target,0,&one,1,-1,sc,&no)&&!no);
+}
+#define MOVE_HIDDEN_POWER 237u
+/* fn_80236584 over a list: which of these moves can be picked, as slots in
+ * the list's order. Hidden Power only as a Fire move. */
+static unsigned ai_knows(const C3BattlePack *p,const C3GeneralMon *x,const uint8_t *slots,unsigned n,const uint16_t *list,unsigned size,uint8_t out[11])
+{
+    unsigned m=0;
+    for(unsigned i=0;i<size;++i)for(unsigned k=0;k<n;++k){uint8_t row[56];const uint8_t *mv;
+        if(x->moves[slots[k]]!=list[i])continue;
+        mv=mon_row(p,x,list[i],row);
+        if(list[i]!=MOVE_HIDDEN_POWER||(mv&&mv[2]==10))out[m++]=slots[k];
+        break;}
+    return m;
+}
+/* fn_8023B498 to :366: a move of the user's that does its partner good.
+ * Fire into Flash Fire not yet lit; a status for Guts or Marvel Scale;
+ * Skill Swap to take Truant off it, or Huge or Pure Power from (key 2) or to
+ * (key 3) it; Swagger on one that cannot be confused, or cures itself, and
+ * is not raised yet; Psych Up on one that is while the user is not.
+ * 1 with the slot in *slot, 0 none, -1 an RNG failure. */
+static int ai_aid(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,const uint8_t *slots,unsigned n,unsigned *slot)
+{
+    static const uint16_t fire[11]={52,83,172,53,126,299,7,315,307,221,MOVE_HIDDEN_POWER},ail[4]={92,261,77,139},swap=285,swagger=207,psych=244;
+    if(b->active_count<2||!alive(b,pos^1u))return 0;
+    const C3GeneralMon *x=at(b,pos),*o=at(b,pos^1u);
+    const unsigned ab=ai[0xC]==1?o->ability:0u,mine=ai[0xC]==1?x->ability:0u,key=ai[4]==1?o->key_player:0u,berry=live_item(o);
+    uint8_t can[11];unsigned m=0,r;
+    if(ab==AB_FLASH_FIRE&&!(ai[5]==1&&o->flash_fire))m=ai_knows(p,x,slots,n,fire,11,can);
+    if((ab==AB_GUTS||ab==AB_MARVEL_SCALE)&&!(ai[5]==1&&o->status))m=ai_knows(p,x,slots,n,ail,4,can);
+    if(m){if(!ai_draw(b,0,&r))return -1;*slot=can[r%m];return 1;}
+    if(ab==AB_TRUANT||(key==2&&(ab==AB_HUGE_POWER||ab==AB_PURE_POWER))||(key==3&&(mine==AB_HUGE_POWER||mine==AB_PURE_POWER)))m=ai_knows(p,x,slots,n,&swap,1,can);
+    if(!m&&!ai_risen(ai,o)&&(ab==AB_OWN_TEMPO||berry==ITEM_PERSIM_BERRY||berry==ITEM_LUM_BERRY))m=ai_knows(p,x,slots,n,&swagger,1,can);
+    if(!m&&ai_risen(ai,o)&&!ai_risen(ai,x))m=ai_knows(p,x,slots,n,&psych,1,can);
+    if(m)*slot=can[0];
+    return m!=0;
+}
+/* The rest of it: which foe to attack, by what the moves would do to it and
+ * its worth. 0x34 to 0x36 (the least HP, the lowest level, the hardest
+ * hitter) and 0x38 (the partner's target) are worth 0. A move that strikes
+ * more than one counts once for every foe out. -1 none, -2 an RNG failure. */
+static int ai_aim(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,const uint8_t *slots,unsigned n,const unsigned foes[2],unsigned nf)
+{
+    const C3GeneralMon *x=at(b,pos);
+    uint32_t hurt[2]={0},worth[2]={0},most=0,top=0;int hits[2]={0},fells[2]={0},best;int32_t v[2]={0};
+    for(unsigned i=0;i<nf;++i){const C3GeneralMon *y=at(b,foes[i]);const uint8_t *sp=species_row(p,y->species);
+        for(unsigned j=0;sp&&j<6;++j)worth[i]+=be16(sp+0x84+2*j);
+        worth[i]*=y->level;
+        for(unsigned k=0;k<n;++k){const uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
+            const int hit=ai_can_hit(b,p,ai,pos,foes[i],slots[k]);hits[i]|=hit;
+            if(!ai_attack(mv)||ai[0xE]!=1)continue;
+            const uint32_t d=ai_damage(b,p,pos,foes[i],id,ai[5]==1),all=d*(mv[3]==2||mv[3]==4||mv[3]==6?nf:1u);
+            if(hurt[i]<all)hurt[i]=all;
+            fells[i]|=hit&&y->hp<d;}
+        if(most<hurt[i])most=hurt[i];
+        if(top<worth[i])top=worth[i];}
+    for(unsigned i=0;i<nf;++i){unsigned r;
+        if(most<=hurt[i])v[i]=ai_add(v[i],ai_code(p,0x37));
+        if(top<=worth[i])v[i]=ai_add(v[i],ai_code(p,0x39));
+        if(!hits[i])v[i]=ai_add(v[i],ai_code(p,0x3A));
+        if(fells[i])v[i]=ai_add(v[i],ai_code(p,0x3B));
+        if(!ai_draw(b,0,&r))return -2;
+        v[i]=ai_add(v[i],(int32_t)((r&0xFFFFu)%(2u*ai[0x19]+1u))-(int32_t)ai[0x19]);}
+    return ai_argmax(b,v,nf,&best)?best:-2;
+}
 /* fn_8023A308 for one Pokemon. */
 static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,uint16_t mate,C3GeneralCommand *c)
 {
@@ -4438,11 +4507,12 @@ static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *
     c->kind=0;c->slot=4;c->target=nf?(uint8_t)foes[0]:(uint8_t)(2-2*(pos/2));
     if(!n||!nf)return 1;   /* Struggle */
     if(ai[0x11]==1){if(!ai_draw(b,0,&r))return 0;target=foes[(r&0xFFFFu)%nf];}
-    else{   /* fn_8023B498's main path: the foe whose best score is highest */
-        int32_t best=-0x7fffffff;target=foes[0];
-        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],mate,slots,n,-1,sc,NULL))return 0;
-            for(unsigned k=0;k<n;++k)if(sc[k]>best){best=sc[k];target=foes[i];}}
-    }
+    else{const int aid=ai_aid(b,p,ai,pos,slots,n,&r);int best;
+        if(aid<0)return 0;
+        if(aid){c->slot=(uint8_t)r;c->target=(uint8_t)(pos^1u);return 1;}
+        if((best=ai_aim(b,p,ai,pos,slots,n,foes,nf))==-2)return 0;
+        if(best<0)return 1;
+        target=foes[best];}
     int k;
     if(ai[0x12]==1){if(!ai_draw(b,0,&r))return 0;k=(int)((r&0xFFFFu)%n);}
     else{
@@ -4518,14 +4588,6 @@ static int32_t ai_type_score(const C3BattlePack *p,const uint8_t *ai,const C3Gen
 }
 static unsigned mon_moves(const C3BattlePack *p,const C3GeneralMon *m,uint16_t ids[4])
 {unsigned n=0;for(unsigned k=0;k<4;++k)if(m->moves[k]&&m->pp[k]&&m->moves[k]!=C3_SHADOW_HIDDEN_MOVE&&m->moves[k]!=0x163&&move_row(p,m->moves[k]))ids[n++]=m->moves[k];return n;}
-/* fn_8023C530: the move in that slot is not refused against the target. Its
- * worth (+0x13) and damage (+0xE) are not asked for, nor the draws they take. */
-static int ai_can_hit(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,unsigned slot)
-{
-    const uint8_t one=(uint8_t)slot;int32_t sc[4];unsigned no=0;uint8_t only[AI_ROW];
-    memcpy(only,ai,sizeof only);only[0x13]=only[0xE]=0;
-    return ai[0x15]!=1||(ai_scores(b,p,only,pos,target,0,&one,1,-1,sc,&no)&&!no);
-}
 /* The same for one of the reserve, as if it had just come out at pos: any of
  * its moves against any foe out. */
 static int ai_reserve_hits(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned i)

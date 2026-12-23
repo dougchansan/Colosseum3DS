@@ -128,6 +128,8 @@ static int rate(Rated m, unsigned code, int value, void (*set)(void), int idle)
     }
     return picks == SEEDS ? 1 : picks ? 0 : -1;
 }
+/* The hero's second one is out too; the first is worth more (0x39). */
+static void both_up(void) { rz->hp = 400; ry->level = 100; rate_code(0x39, 100); }
 #define SET(name, ...) static void name(void) { __VA_ARGS__; }
 SET(set_help, ro->moves[0] = HELP) SET(set_help_late, ro->moves[0] = HELP; ro->stats[5] = 1)
 SET(set_fast, rate_speed(2, 51)) SET(set_slow, rate_speed(2, 49)) SET(set_quick_only, rx->stats[5] = 900)
@@ -150,9 +152,9 @@ SET(set_sun_nine, rb.weather = 1; rb.weather_turns = 5; ry->ability = 0x0D)
 SET(set_steal, rb.info.hero_steals = 0; ry->held_item = 141) SET(set_story, rb.info.hero_steals = 1; ry->held_item = 141) SET(set_steal_full, rb.info.hero_steals = 0; ry->held_item = 141; rx->held_item = 1) SET(set_steal_enigma, rb.info.hero_steals = 0; ry->held_item = 175)
 SET(set_y_reflect, rb.screens[0][0] = 3) SET(set_y_light, rb.screens[0][1] = 3) SET(set_x_reflect, rb.screens[1][0] = 3; rrow[0x15] = 1) SET(set_x_light, rb.screens[1][1] = 3; rrow[0x15] = 1)
 SET(set_x_reflect_blind, rb.screens[1][0] = 3) SET(set_hit, rrow[0x15] = 1)
-SET(set_alone, rb.party[0][2].hp = 0) SET(set_y_mean, ry->trapped_by = 3) SET(set_y_rooted, ry->rooted = 1) SET(set_tag, ro->ability = 0x17) SET(set_own_tag, rz->hp = 400; rz->ability = 0x17)
+SET(set_alone, rb.party[0][2].hp = 0) SET(set_y_mean, ry->trapped_by = 3) SET(set_y_rooted, ry->rooted = 1) SET(set_tag, ro->ability = 0x17) SET(set_own_tag, both_up(); rz->ability = 0x17)
 SET(set_trap, ro->ability = 0x47) SET(set_trap_fly, ro->ability = 0x47; ry->types[1] = 2) SET(set_trap_lev, ro->ability = 0x47; ry->ability = 0x1A)
-SET(set_magnet, rx->ability = 0x2A; ry->types[0] = 8) SET(set_magnet_not, rx->ability = 0x2A) SET(set_magnet_mate, rz->hp = 400; rz->ability = 0x2A; ry->types[0] = 8; rz->types[0] = 8)
+SET(set_magnet, rx->ability = 0x2A; ry->types[0] = 8) SET(set_magnet_not, rx->ability = 0x2A) SET(set_magnet_mate, both_up(); rz->ability = 0x2A; ry->types[0] = 8; rz->types[0] = 8)
 SET(set_y_brick, ry->carried = 280) SET(set_spa, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 40); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 41))
 SET(set_atk, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 41); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 40))
 SET(set_even, p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x86, 41); p16(pack.bytes + 128 + C3_FIXTURE_MOVES * 56 + 284 + 0x8A, 41))
@@ -166,7 +168,7 @@ SET(set_o_rest, rate_row(156, 37, 0, 0); ro->moves[1] = 156; ro->pp[1] = 5)
 SET(set_y_gust, rate_row(16, 149, 0, 40); ry->moves[1] = 16) SET(set_y_quake, rate_row(89, 147, 0, 100); ry->moves[1] = 89) SET(set_y_surf, rate_row(57, 0, 0, 95); ry->moves[1] = 57) SET(set_y_lock, rate_row(170, 94, 0, 0); ry->moves[1] = 170)
 SET(set_y_magnitude, rate_row(222, 126, 0, 1); ry->moves[1] = 222)
 SET(set_long_ill, rb.info.terrain = 1; ry->status = C3_GB_POISON) SET(set_z_gust, rate_row(16, 149, 0, 40); rz->moves[1] = 16) SET(set_off, rrow[0x13] = 0)
-SET(set_two, rz->hp = 400) SET(set_foe_fast, rate_speed(1, 51)) SET(set_y_spe6, ry->stages[4] = -6)
+SET(set_two, both_up()) SET(set_foe_fast, rate_speed(1, 51)) SET(set_y_spe6, ry->stages[4] = -6)
 SET(set_grass, rb.info.terrain = 0) SET(set_long, rb.info.terrain = 1) SET(set_sandy, rb.info.terrain = 2) SET(set_rock, rb.info.terrain = 3) SET(set_deep, rb.info.terrain = 4) SET(set_pond, rb.info.terrain = 5) SET(set_hill, rb.info.terrain = 6) SET(set_cave, rb.info.terrain = 7; rate_speed(2, 51)) SET(set_house, rb.info.terrain = 8)
 static void (*ill_then)(void); static char ill_what; static int ill_own;
 static void set_ill(void)
@@ -379,7 +381,7 @@ SET(set_x_399, rx->hp = 399) SET(set_x_asleep, rx->hp = 9; rx->status = C3_GB_SL
 SET(set_y_first6, ry->stages[0] = -6) SET(set_y_second6, ry->stages[1] = -6) SET(set_y_two_down, ry->stages[0] = ry->stages[1] = -2) SET(set_fresh_up, rx->fresh = 1; set_y_up()) SET(set_fresh_ghost, rx->fresh = 1; ry->types[0] = ry->types[1] = 7) SET(set_y_all6, for (unsigned k = 0; k < 7; ++k) ry->stages[k] = -6)
 static unsigned st_k1, st_k2; SET(set_x_max2, rx->stages[st_k1] = rx->stages[st_k2] = 6) SET(set_x_max_one, rx->stages[st_k1] = 6; rx->stages[st_k2] = 5) SET(set_x_max_two, rx->stages[st_k1] = 5; rx->stages[st_k2] = 6)
 static uint16_t st_id; static uint8_t st_range;
-SET(set_wide, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = 0x1D) SET(set_wide_both, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = rz->ability = 0x1D) SET(set_wide_gone, ROW(st_id)[3] = st_range; ry->ability = 0x1D)
+SET(set_wide, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = 0x1D) SET(set_narrow, set_wide(); both_up()) SET(set_narrow_other, set_wide(); both_up(); rz->level = 101) SET(set_wide_both, ROW(st_id)[3] = st_range; rz->hp = 400; ry->ability = rz->ability = 0x1D) SET(set_wide_gone, ROW(st_id)[3] = st_range; ry->ability = 0x1D)
 SET(set_sound, ROW(st_id)[16] = 1; ry->ability = 0x2B) SET(set_sound_blind, ROW(st_id)[16] = 1; ry->ability = 0x2B; rrow[0xC] = 0) SET(set_quiet, ry->ability = 0x2B) SET(set_loud, ROW(st_id)[16] = 1)
 SET(set_absorb, ROW(st_id)[2] = st_type; ry->ability = st_ability) SET(set_absorb_blind, ROW(st_id)[2] = st_type; ry->ability = st_ability; rrow[0xC] = 0) SET(set_absorb_frozen, ROW(st_id)[2] = st_type; ry->ability = st_ability; ry->status = C3_GB_FREEZE)
 SET(set_ghost_move, ry->types[0] = ry->types[1] = 7) SET(set_nature_ghost, rate_row(129, 17, 0, 60); rb.info.terrain = 8; ry->types[0] = ry->types[1] = 7) SET(set_nature_par, rate_row(78, 67, 0, 0); rb.info.terrain = 0; ry->status = C3_GB_POISON) SET(set_nature_fine, rate_row(78, 67, 0, 0); rb.info.terrain = 0)
@@ -549,8 +551,8 @@ static void check_statuses(void)
         st_id = 45; for (unsigned i = 0; i < 8; ++i) { st_range = (uint8_t)i; const int wide = i == 2 || i == 4 || i == 6;
             bad += st_no("wide both", i, growl, set_wide_both, 1) + st_no("wide gone", i, growl, set_wide_gone, 1);
             if (wide) bad += st_no("wide", i, growl, set_wide, 0); }
-        /* Here the code is worth something, so the one it fails on is the target it takes. */
-        st_range = 0; bad += st_no("narrow", 0, growl, set_wide, 1);
+        /* The first, that it fails on, is the target; then the other. */
+        st_range = 0; bad += st_no("narrow", 0, growl, set_narrow, 1) + st_no("narrow", 1, growl, set_narrow_other, 0);
         /* The abilities that take the move, whatever it is. */
         bad += st_no("sound", 0, growl, set_sound, 1) + st_no("sound", 1, growl, set_sound_blind, 0) + st_no("sound", 2, growl, set_quiet, 0) + st_no("sound", 3, growl, set_loud, 0);
         const struct { Rated m; uint8_t type, ability; int want, blind, frozen; } takes[] = {
@@ -691,6 +693,116 @@ static void check_kinds(void)
         free(c);
     }
     free(b);
+}
+
+/* Whom the trainer's Pokemon at 2 aims KIND at (0 always the hero's first, 1
+ * its second, 3 the partner, 9 either foe), and the draws it took. */
+static uint32_t am_draws; static unsigned am_code, am_slot, am_slots; static int am_value;
+static int aims(void (*set)(void))
+{
+    unsigned at[4] = {0}; uint8_t party[6][0x138]; enum { SEEDS = 24 }; am_slots = 0;
+    for (uint32_t seed = 0; seed < SEEDS; ++seed) {
+        load(1, 0, 0);
+        rrow = pack.bytes + pack.ai_at + 40; rrow[4] = rrow[5] = rrow[0xC] = rrow[0x15] = 1; rrow[0xF] = 44;
+        for (unsigned k = 0; k < CODES; ++k) rate_code(k, 0);
+        rate_code(am_code, am_value);
+        rate_row(IDLE, 83, 0, 0); rate_row(KIND, 0, 0, 40); pack.bytes[128 + KIND * 56 + 0x34] = 1;
+        make_party(party, 1, 50, 3, 0);
+        CHECK(c3_general_battle_begin(&rb, &pack, 0, party, seed, error));
+        rx = &rb.party[1][rb.active[1][0]]; ro = &rb.party[1][rb.active[1][1]]; ry = &rb.party[0][rb.active[0][0]]; rz = &rb.party[0][rb.active[0][1]];
+        C3GeneralMon *all[4] = {rx, ro, ry, rz};
+        for (unsigned k = 0; k < 4; ++k) { all[k]->hp = all[k]->max_hp = all[k]->stats[0] = 400; all[k]->fresh = 0; all[k]->ability = 0; all[k]->held_item = 0; all[k]->species = 1; all[k]->level = 50;
+            for (unsigned j = 1; j < 6; ++j) all[k]->stats[j] = 50;
+            all[k]->types[0] = all[k]->types[1] = 6; memset(all[k]->moves, 0, sizeof all[k]->moves); all[k]->moves[0] = KIND; all[k]->pp[0] = 10; }
+        if (set) set();
+        C3GeneralCommand c; const uint64_t start = rb.rng.draws; C3GeneralBattle before = rb;
+        CHECK(c3_general_battle_choose(&rb, &pack, 2, &c) == 1 && c.kind == 0 && c.target < 4);
+        CHECK(!memcmp(before.party, rb.party, sizeof rb.party));
+        am_draws = (uint32_t)(rb.rng.draws - start); am_slot = c.slot; am_slots |= 1u << c.slot; ++at[c.target];
+    }
+    CHECK(!at[2]);
+    return at[0] == SEEDS ? 0 : at[1] == SEEDS ? 1 : at[3] == SEEDS ? 3 : at[3] ? -1 : 9;
+}
+static uint8_t *am_row(unsigned id) { return pack.bytes + 128 + id * 56; }
+static void am_known(unsigned slot, unsigned id, unsigned effect, unsigned type)
+{ rate_row(id, effect, 0, 0); am_row(id)[2] = (uint8_t)type; am_row(id)[1] = 10; rx->moves[slot] = (uint16_t)id; rx->pp[slot] = 10; }
+SET(am_soft, rz->stats[2] = 40) SET(am_status, rz->stats[2] = 40; p16(am_row(KIND) + 26, 170)) SET(am_no_damage, rz->stats[2] = 40; rrow[0xE] = 0)
+SET(am_ghost, ry->types[0] = ry->types[1] = 7) SET(am_ghosts, ry->types[0] = ry->types[1] = rz->types[0] = rz->types[1] = 7) SET(am_ghost_unasked, ry->types[0] = ry->types[1] = 7; rrow[0x15] = 0)
+SET(am_ghost_idle, ry->types[0] = ry->types[1] = 7; rx->moves[1] = IDLE; rx->pp[1] = 10) SET(am_ghost_spent, ry->types[0] = ry->types[1] = 7; rx->moves[1] = IDLE; rx->pp[1] = 0)
+SET(am_near, rz->hp = 1) SET(am_twenty, p16(am_row(KIND) + 26, 130); rz->hp = 20) SET(am_nineteen, p16(am_row(KIND) + 26, 130); rz->hp = 19)
+SET(am_near_ghost, rz->hp = 1; rz->types[0] = rz->types[1] = 7) SET(am_near_absorb, rz->hp = 1; rz->ability = 0x0A; am_row(KIND)[2] = 13) SET(am_worth, rz->level = 51) SET(am_worth_species, rz->species = 2; rz->level = 100; ry->level = 41) SET(am_worth_species2, rz->species = 2; rz->level = 100; ry->level = 39)
+SET(am_jitter, rz->level = 51; rrow[0x19] = 20) SET(am_little_jitter, rz->level = 51; rrow[0x19] = 2) SET(am_random, rz->level = 51; rrow[0x11] = 1) SET(am_alone, rz->hp = 0; rz->level = 51)
+/* A move at both, a bit stronger on the second, against a better one at the
+ * first alone. Range 4 does half to each of two. */
+static void wide_is(unsigned range)
+{ rate_row(IDLE, 0, 0, range == 4 ? 60 : 30); am_row(IDLE)[2] = 1; am_row(IDLE)[3] = (uint8_t)range; am_row(IDLE)[0x34] = 1; rx->moves[1] = IDLE; rx->pp[1] = 10; rz->types[0] = rz->types[1] = 7; rz->stats[2] = 45; }
+SET(am_wide, wide_is(4)) SET(am_wide2, wide_is(2)) SET(am_wide6, wide_is(6)) SET(am_single, wide_is(0)) SET(am_single3, wide_is(3)) SET(am_wide_alone, wide_is(4); rrow[0xE] = 0)
+SET(aid_fire, ro->ability = 0x12; am_known(1, 53, 4, 10)) SET(aid_lit, ro->ability = 0x12; ro->flash_fire = 1; am_known(1, 53, 4, 10)) SET(aid_lit_unseen, ro->ability = 0x12; ro->flash_fire = 1; am_known(1, 53, 4, 10); rrow[5] = 0)
+SET(aid_fire_unseen, ro->ability = 0x12; am_known(1, 53, 4, 10); rrow[0xC] = 0) SET(aid_fire_spent, ro->ability = 0x12; am_known(1, 53, 4, 10); rx->pp[1] = 0) SET(aid_fire_dead, ro->ability = 0x12; ro->hp = 0; am_known(1, 53, 4, 10))
+SET(aid_fire_own, rx->ability = 0x12; am_known(1, 53, 4, 10)) SET(aid_no_fire, ro->ability = 0x12) SET(aid_fire_random, ro->ability = 0x12; rrow[0x11] = 1; am_known(1, 53, 4, 10))
+SET(aid_guts, ro->ability = 0x3E; am_known(2, 92, 33, 3)) SET(aid_scale, ro->ability = 0x3F; am_known(2, 139, 66, 3)) SET(aid_guts_ill, ro->ability = 0x3E; ro->status = C3_GB_BURN; am_known(2, 92, 33, 3)) SET(aid_guts_ill_unseen, ro->ability = 0x3E; ro->status = C3_GB_BURN; am_known(2, 92, 33, 3); rrow[5] = 0)
+SET(aid_guts_fire, ro->ability = 0x3E; am_known(1, 53, 4, 10)) SET(aid_none, am_known(1, 53, 4, 10); am_known(2, 92, 33, 3))
+SET(aid_truant, ro->ability = 0x36; am_known(1, 285, 191, 14)) SET(aid_boss_power, ro->ability = 0x25; ro->key_player = 2; am_known(1, 285, 191, 14)) SET(aid_boss_pure, ro->ability = 0x4A; ro->key_player = 2; am_known(1, 285, 191, 14))
+SET(aid_ace_power, rx->ability = 0x25; ro->key_player = 3; am_known(1, 285, 191, 14)) SET(aid_ace_pure, rx->ability = 0x4A; ro->key_player = 3; am_known(1, 285, 191, 14)) SET(aid_ace_own, ro->ability = 0x25; ro->key_player = 3; am_known(1, 285, 191, 14))
+SET(aid_boss_mine, rx->ability = 0x25; ro->key_player = 2; am_known(1, 285, 191, 14)) SET(aid_key_unseen, ro->ability = 0x25; ro->key_player = 2; am_known(1, 285, 191, 14); rrow[4] = 0)
+SET(aid_tempo, ro->ability = 0x14; am_known(1, 207, 118, 0)) SET(aid_persim, ro->held_item = 140; am_known(1, 207, 118, 0)) SET(aid_lum, ro->held_item = 141; am_known(1, 207, 118, 0)) SET(aid_lum_gone, ro->held_item = 141; ro->knocked_off = 1; am_known(1, 207, 118, 0))
+SET(aid_tempo_risen, ro->ability = 0x14; ro->stages[0] = 2; am_known(1, 207, 118, 0)) SET(aid_tempo_one, ro->ability = 0x14; ro->stages[0] = 1; am_known(1, 207, 118, 0)) SET(aid_swagger, am_known(1, 207, 118, 0))
+SET(aid_psych, ro->stages[1] = 2; am_known(1, 244, 143, 0)) SET(aid_psych_flat, ro->stages[1] = 1; am_known(1, 244, 143, 0)) SET(aid_psych_both, ro->stages[1] = 2; rx->stages[1] = 2; am_known(1, 244, 143, 0))
+SET(aid_two, ro->ability = 0x12; am_known(1, 53, 4, 10); am_known(3, 83, 42, 10)) SET(aid_hidden, ro->ability = 0x12; am_known(1, 237, 135, 0); memset(rx->ivs, 31, 6); rx->ivs[0] = 30) SET(aid_hidden_fire, ro->ability = 0x12; am_known(1, 237, 135, 0); memset(rx->ivs, 30, 6); rx->ivs[1] = rx->ivs[4] = 31)
+/* What each list holds, and the order: fire or a status, then Skill Swap, then the others. */
+static uint16_t am_listed;
+SET(aid_listed, ro->ability = 0x12; am_known(1, am_listed, 4, 10)) SET(aid_listed_ail, ro->ability = 0x3E; am_known(1, am_listed, 33, 3))
+SET(aid_swap_psych, ro->ability = 0x36; ro->stages[1] = 2; am_known(1, 244, 143, 0); am_known(2, 285, 191, 14))
+SET(aid_swap_swagger, ro->ability = 0x36; ro->held_item = 140; am_known(1, 207, 118, 0); am_known(2, 285, 191, 14))
+SET(aid_ail_swagger, ro->ability = 0x3E; ro->held_item = 140; am_known(1, 207, 118, 0); am_known(2, 92, 33, 3))
+SET(aid_no_swap, ro->ability = 0x36; ro->held_item = 140; am_known(1, 207, 118, 0))
+static void check_aims(void)
+{
+    static const struct { const char *name; unsigned code; int value; void (*set)(void); int want; } cases[] = {
+        {"equal", 0x37, 10, NULL, 9}, {"most damage", 0x37, 10, am_soft, 1}, {"Focus Punch is none", 0x37, 10, am_status, 9}, {"no estimate", 0x37, 10, am_no_damage, 9},
+        {"immune", 0x3A, -200, am_ghost, 1}, {"both immune", 0x3A, -200, am_ghosts, 9}, {"refusals unasked", 0x3A, -200, am_ghost_unasked, 9}, {"another move hits", 0x3A, -200, am_ghost_idle, 9}, {"none left", 0x3A, -200, am_ghost_spent, 1},
+        {"a KO", 0x3B, 30, am_near, 1}, {"just not", 0x3B, 30, am_twenty, 9}, {"just so", 0x3B, 30, am_nineteen, 1}, {"a KO refused", 0x3B, 30, am_near_ghost, 9}, {"a KO absorbed", 0x3B, 30, am_near_absorb, 9},
+        {"worth", 0x39, 5, am_worth, 1}, {"worth by species", 0x39, 5, am_worth_species, 0}, {"worth by level", 0x39, 5, am_worth_species2, 1}, {"jitter", 0x39, 5, am_jitter, 9}, {"little jitter", 0x39, 5, am_little_jitter, 1}, {"at random", 0x39, 5, am_random, 9}, {"one left", 0x39, -5, am_alone, 0},
+        {"wide", 0x37, 10, am_wide, 1}, {"range 2", 0x37, 10, am_wide2, 1}, {"range 6", 0x37, 10, am_wide6, 1}, {"range 0", 0x37, 10, am_single, 0}, {"range 3", 0x37, 10, am_single3, 0}, {"wide, no estimate", 0x37, 10, am_wide_alone, 9},
+        {"Flash Fire", 0x39, 5, aid_fire, 3}, {"lit already", 0x39, 5, aid_lit, 9}, {"lit unseen", 0x39, 5, aid_lit_unseen, 3}, {"Flash Fire unseen", 0x39, 5, aid_fire_unseen, 9}, {"no PP", 0x39, 5, aid_fire_spent, 9}, {"partner down", 0x39, 5, aid_fire_dead, 9},
+        {"its own", 0x39, 5, aid_fire_own, 9}, {"no fire", 0x39, 5, aid_no_fire, 9}, {"random target", 0x39, 5, aid_fire_random, 9},
+        {"Guts", 0x39, 5, aid_guts, 3}, {"Marvel Scale", 0x39, 5, aid_scale, 3}, {"Guts, ill", 0x39, 5, aid_guts_ill, 9}, {"Guts, ill unseen", 0x39, 5, aid_guts_ill_unseen, 3}, {"Guts, fire", 0x39, 5, aid_guts_fire, 9}, {"none of them", 0x39, 5, aid_none, 9},
+        {"Truant", 0x39, 5, aid_truant, 3}, {"key 2 Huge Power", 0x39, 5, aid_boss_power, 3}, {"key 2 Pure Power", 0x39, 5, aid_boss_pure, 3}, {"key 3 from Huge Power", 0x39, 5, aid_ace_power, 3}, {"key 3 from Pure Power", 0x39, 5, aid_ace_pure, 3}, {"key 3 with it", 0x39, 5, aid_ace_own, 9}, {"key 2 from it", 0x39, 5, aid_boss_mine, 9}, {"key unseen", 0x39, 5, aid_key_unseen, 9},
+        {"Own Tempo", 0x39, 5, aid_tempo, 3}, {"Persim", 0x39, 5, aid_persim, 3}, {"Lum", 0x39, 5, aid_lum, 3}, {"Lum gone", 0x39, 5, aid_lum_gone, 9}, {"raised", 0x39, 5, aid_tempo_risen, 9}, {"raised by one", 0x39, 5, aid_tempo_one, 3}, {"confused by it", 0x39, 5, aid_swagger, 9},
+        {"Psych Up", 0x39, 5, aid_psych, 3}, {"nothing to copy", 0x39, 5, aid_psych_flat, 9}, {"raised itself", 0x39, 5, aid_psych_both, 9}};
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        am_code = cases[i].code; am_value = cases[i].value;
+        const int got = aims(cases[i].set);
+        if (got != cases[i].want) { fprintf(stderr, "case %s: %d, want %d\n", cases[i].name, got, cases[i].want); ++bad; }
+    }
+    CHECK(!bad);
+    /* The slots, and the draws of both its Pokemon. Each takes one for every foe
+     * out, one more between equals, and one for its move: 3 or 4. One alone for
+     * a move of the lists, none for a Skill Swap; 2 with the target at random.
+     * The partner is between equals in the first three. */
+    am_code = 0x39; am_value = 5;
+    CHECK(aims(aid_fire) == 3 && am_slot == 1); const uint32_t fire = am_draws;
+    CHECK(aims(aid_guts) == 3 && am_slot == 2 && am_draws == fire);
+    CHECK(aims(aid_truant) == 3 && am_slot == 1 && am_draws == fire - 1u);
+    CHECK(aims(am_worth) == 1 && am_slot == 0 && am_draws == fire + 1u);   /* 3 and 3, not 1 and 4 */
+    CHECK(aims(am_random) == 9 && am_draws == fire - 1u);   /* 2 and 2 */
+    CHECK(aims(aid_hidden_fire) == 3 && am_slot == 1); CHECK(aims(aid_hidden) == 9);
+    static const uint16_t fires[] = {52, 83, 172, 53, 126, 299, 7, 315, 307, 221}, ails[] = {92, 261, 77, 139}, others[] = {241, 39, 78, 86};
+    for (unsigned i = 0; i < sizeof fires / sizeof *fires; ++i) { am_listed = fires[i]; CHECK(aims(aid_listed) == 3 && am_slot == 1); CHECK(aims(aid_listed_ail) == 9); }
+    for (unsigned i = 0; i < sizeof ails / sizeof *ails; ++i) { am_listed = ails[i]; CHECK(aims(aid_listed_ail) == 3 && am_slot == 1); CHECK(aims(aid_listed) == 9); }
+    for (unsigned i = 0; i < sizeof others / sizeof *others; ++i) { am_listed = others[i]; CHECK(aims(aid_listed) == 9 && aims(aid_listed_ail) == 9); }
+    CHECK(aims(aid_swap_psych) == 3 && am_slots == 1u << 2); CHECK(aims(aid_swap_swagger) == 3 && am_slots == 1u << 2);
+    CHECK(aims(aid_ail_swagger) == 3 && am_slots == 1u << 2); CHECK(aims(aid_no_swap) == 3 && am_slots == 1u << 1);
+    /* And the partner gets it when the turn is played. */
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(aims(i ? aid_guts : aid_fire) == 3);
+        C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 2}};
+        CHECK(!ro->flash_fire && !ro->status && c3_general_battle_turn(&rb, &pack, c, error));
+        CHECK(i ? ro->status != 0 && !ry->status && !rz->status : ro->flash_fire && ro->hp == 400);
+    }
+    /* Of two that would do, either. */
+    CHECK(aims(aid_two) == 3 && am_slots == (1u << 1 | 1u << 3)); CHECK(aims(aid_fire) == 3 && am_slots == 1u << 1);
 }
 
 int main(void)
@@ -972,8 +1084,8 @@ int main(void)
                 g->mirror_move = 1; g->mirror_from[0] = 0;
                 uint64_t start = b.rng.draws;
                 CHECK(c3_general_battle_choose(&b, &pack, 2, &k) && c3_general_battle_choose(&quiet, &pack, 2, &q));
-                /* one scoring pass for the target, one for the choice */
-                CHECK(b.rng.draws >= start && (cases[i].want != 1 || b.rng.draws - start == quiet.rng.draws - start + 2u * cases[i].draws));
+                /* the hit check alone for the target, both for the choice */
+                CHECK(b.rng.draws >= start && (cases[i].want != 1 || b.rng.draws - start == quiet.rng.draws - start + cases[i].draws + (cases[i].hit && cases[i].draws)));
                 picks += k.slot == 0;
             }
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "mirror score case %u: %u\n", i, picks);
@@ -1119,7 +1231,7 @@ int main(void)
             if (!ok) fprintf(stderr, "round 88 score case %u: %u\n", i, picks);
             CHECK(ok);
         }
-        /* Role Play's draw comes at each scoring, whatever it is worth. */
+        /* Role Play's draw comes at the scoring, whatever it is worth. */
         uint64_t draws[2];
         for (unsigned v = 0; v < 2; ++v) {
             load(1, 1, 0);
@@ -1131,7 +1243,7 @@ int main(void)
             memset(f->moves, 0, sizeof f->moves); f->moves[0] = 272; f->pp[0] = 10;
             const uint64_t from = b.rng.draws; CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); draws[v] = b.rng.draws - from;
         }
-        CHECK(draws[1] == draws[0] + 2);   /* the target's scoring, then the move's */
+        CHECK(draws[1] == draws[0] + 1);   /* the move's alone: the target's asks for no worth */
     }
     {   /* Spikes (191) and Roar (46), each value code alone. */
         static const struct { uint16_t move, only; uint8_t value, hit, see, laid, stat; int8_t stage; uint8_t identified, want; } cases[] = {
@@ -1906,7 +2018,7 @@ int main(void)
         c3_battle_pack_free(&old); free(bytes);
     }
     check_ratings();
-    check_ratings_more(); check_statuses(); check_leaving(); check_kinds();
+    check_ratings_more(); check_statuses(); check_leaving(); check_kinds(); check_aims();
     c3_battle_pack_free(&pack);
     puts("battle-trainer-ai: scored moves, random rows, KO preference, switching and replacement choice ok");
     return 0;
