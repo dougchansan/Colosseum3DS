@@ -403,7 +403,7 @@ static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv);
 /* The positions as the original goes through them. */
 static const uint8_t field_order[4]={0,2,1,3};
 static void amulet_coin(C3GeneralBattle *b,unsigned pos);
-static void intimidate_at_start(C3GeneralBattle *b);
+static int start_abilities(C3GeneralBattle *b);
 int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t id,
     const void *party_bytes,uint32_t seed,char *e)
 {
@@ -436,13 +436,12 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     if(b->active[1][0]==NO_MON){free(b);return fail(e,"The opponent has no Pokemon.");}
     mark_faced(b);b->okane_bai=1;
     for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]!=NO_MON){sent_out(b,p,0,b->active[0][a]);amulet_coin(b,a);}
-    if(!c3_battle_rng_next16(&b->rng,&b->quick_claw_roll)){free(b);return fail(e,"Battle random-number failure.");}
     if(info.cpu_side0)say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s and %s %s are battling!",
         info.side0_title,info.side0_trainer,info.title,info.trainer);
     else say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s would like to battle!",info.title,info.trainer);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[1][a]!=NO_MON)announce_send(b,1,a,&b->party[1][b->active[1][a]]);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]!=NO_MON)announce_send(b,0,a,&b->party[0][b->active[0][a]]);
-    intimidate_at_start(b);
+    if(!start_abilities(b)){free(b);return fail(e,"Battle random-number failure.");}
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
 
@@ -479,12 +478,11 @@ int c3_general_battle_begin_link(C3GeneralBattle *out,const C3BattleEncounterInf
     memset(b->active,NO_MON,sizeof b->active);begin_log(b);
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){int n=next_healthy(b,s,a);if(n>=0)b->active[s][a]=(uint8_t)n;}
     if(b->active[0][0]==NO_MON||b->active[1][0]==NO_MON){free(b);return fail(e,"A side has no Pokemon able to battle.");}
-    if(!c3_battle_rng_next16(&b->rng,&b->quick_claw_roll)){free(b);return fail(e,"Battle random-number failure.");}
     say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s would like to battle!",b->side_name[1-viewer]);
     unsigned foe=1-viewer;
     for(unsigned a=0;a<b->active_count;++a)if(b->active[foe][a]!=NO_MON)announce_send(b,foe,a,&b->party[foe][b->active[foe][a]]);
     for(unsigned a=0;a<b->active_count;++a)if(b->active[viewer][a]!=NO_MON)announce_send(b,viewer,a,&b->party[viewer][b->active[viewer][a]]);
-    intimidate_at_start(b);
+    if(!start_abilities(b)){free(b);return fail(e,"Battle random-number failure.");}
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
 
@@ -718,7 +716,7 @@ static unsigned effectiveness(const C3BattlePack *p,unsigned type,const C3Genera
 }
 /* Ability IDs (pokemonTokuseiData, the Gen-3 numbering fn_8022DCB8 and
  * fn_802274F0 switch on). */
-enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34,AB_WHITE_SMOKE=0x49,
+enum{AB_TRACE=0x24,AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34,AB_WHITE_SMOKE=0x49,
      AB_BATTLE_ARMOR=0x04,AB_VOLT_ABSORB=0x0A,AB_WATER_ABSORB=0x0B,AB_COMPOUND_EYES=0x0E,AB_FLASH_FIRE=0x12,
      AB_HUGE_POWER=0x25,AB_THICK_FAT=0x2F,AB_HUSTLE=0x37,AB_PLUS=0x39,AB_MINUS=0x3A,AB_GUTS=0x3E,
      AB_MARVEL_SCALE=0x3F,AB_OVERGROW=0x41,AB_BLAZE=0x42,AB_TORRENT=0x43,AB_SWARM=0x44,AB_PURE_POWER=0x4A,
@@ -761,12 +759,12 @@ static int levitates(const C3GeneralMon *d,unsigned type){return d->ability==AB_
  * 0x8037960A, not decoded here; this follows Ruby/Sapphire's
  * BattleScript_IntimidateActivates, which Colosseum's engine derives from:
  * Clear Body, Hyper Cutter and White Smoke stop it with a message, a
- * Pokemon already at -6 is passed over without one, Mist does not stop it.
- * The caller runs it after the send-out lines. */
+ * Pokemon already at -6 is passed over without one, Mist does not stop it. */
 static int intimidate(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);
-    if(!m||!m->hp||m->ability!=AB_INTIMIDATE)return 1;
+    if(!m||!m->hp||m->ability!=AB_INTIMIDATE||!(m->entrance&1u))return 1;
+    m->entrance&=(uint8_t)~1u;
     for(unsigned i=0;i<b->active_count;++i){unsigned d=(1u-pos/2u)*2u+i;C3GeneralMon *y=at(b,d);
         if(!y||!y->hp)continue;
         const char *guard=y->ability==AB_CLEAR_BODY?"Clear Body":y->ability==AB_HYPER_CUTTER?"Hyper Cutter":
@@ -782,10 +780,30 @@ static int intimidate(C3GeneralBattle *b,unsigned pos)
     }
     return 1;
 }
-/* At the battle's start, after every send-out line: battler order as Ruby/
- * Sapphire's ABILITYEFFECT_INTIMIDATE1 loop (hero left, foe left, hero
- * right, foe right). say() never fails (a full log stops recording and the
- * battle goes on), so nothing is lost by ignoring the result here. */
+/* Trace (fn_8022E1F8): the ability of one foe out, drawn even if there is
+ * only one, until the holder leaves. The copy makes no entrance of its own.
+ * Without a foe the mark waits for the next pass. 0x7611. */
+static int trace_foe(C3GeneralBattle *b,unsigned pos)
+{
+    C3GeneralMon *m=at(b,pos),*foes[2];unsigned n=0,r;
+    if(!m||!m->hp||m->ability!=AB_TRACE||!(m->entrance&2u))return 1;
+    for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *y=at(b,(1u-pos/2u)*2u+i);if(y&&y->hp)foes[n++]=y;}
+    if(!n)return 1;
+    if(!roll(b,n,&r))return 0;
+    m->entrance&=(uint8_t)~2u;
+    if(!m->own_ability)m->own_ability=(uint8_t)(m->ability+1u);
+    m->ability=foes[r]->ability;
+    return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s TRACED\n%s's %s!",who(b,pos),foes[r]->name,ability_name(m->ability));
+}
+/* fn_8022E314 and fn_8022E1C4, at the battle's start and once an action, or
+ * every replacement, is over (:9603, fn_8022FE80): every Intimidate that is
+ * due, then every Trace. */
+static int entrance_pass(C3GeneralBattle *b)
+{
+    for(unsigned i=0;i<4;++i)if(field_order[i]%2u<b->active_count&&!intimidate(b,field_order[i]))return 0;
+    for(unsigned i=0;i<4;++i)if(field_order[i]%2u<b->active_count&&!trace_foe(b,field_order[i]))return 0;
+    return 1;
+}
 /* Weather (#102). Rain Dance, Sunny Day, Sandstorm and Hail write the
  * floor's counted state (WS_WEATHER_CHANGE: 0x55 for a sandstorm, message
  * 0x40 "But it failed!" when it cannot be written) for 5 turns. As in Ruby /
@@ -812,14 +830,27 @@ static void weather_ability(C3GeneralBattle *b,unsigned pos)
     (void)say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,w==W_RAIN?"%s's Drizzle made it rain!":
               w==W_SAND?"%s's Sand Stream whipped up a sandstorm!":"%s's Drought intensified the sun's rays!",who(b,pos));
 }
-/* A Pokemon's appearance abilities: weather, then Intimidate. */
-static int on_entry(C3GeneralBattle *b,unsigned pos){weather_ability(b,pos);return intimidate(b,pos);}
-static void intimidate_at_start(C3GeneralBattle *b)
+/* A Pokemon's appearance (fn_8022E410): its weather acts at once, Intimidate
+ * and Trace are due at the next entrance_pass. */
+static void on_entry(C3GeneralBattle *b,unsigned pos)
 {
+    C3GeneralMon *m=at(b,pos);
+    weather_ability(b,pos);
+    if(m&&m->hp)m->entrance=m->ability==AB_INTIMIDATE?1u:m->ability==AB_TRACE?2u:0u;
+}
+static int order_actors(C3GeneralBattle *b,const C3BattlePack *p,const C3GeneralCommand *cmd,int use_pri,uint8_t ary[4]);
+/* After every send-out line (fightActionFlowKaisiPost): the appearances from
+ * the fastest to the slowest, so the slowest one's weather stays, then the
+ * pass; the turn's shared roll (0x5B) is drawn last. */
+static int start_abilities(C3GeneralBattle *b)
+{
+    uint8_t ary[4];
     /* The leads' first-turn count (status 0xED): 2 on the send-out, less 1
      * at the battle's start (fn_80213558 mode 0 from fightSeqInit). */
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a)if(b->active[s][a]!=NO_MON)b->party[s][b->active[s][a]].fresh=1;
-    static const uint8_t order[4]={0,2,1,3};for(unsigned i=0;i<4;++i)if(order[i]%2u<b->active_count)(void)on_entry(b,order[i]);
+    if(!order_actors(b,NULL,NULL,0,ary))return 0;
+    for(unsigned i=0;i<4;++i)if(ary[i]!=NO_MON)on_entry(b,ary[i]);
+    return entrance_pass(b)&&c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
 }
 static const char *const stat_names[7]={"ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED","accuracy","evasiveness"};
 /* fn_8021B910: the sum is clamped at 6 and -6 (a +2 at +5 lands on +6, still
@@ -992,7 +1023,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
         m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;m->landed_move=0;m->landed_type=0;m->landed_by=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
-        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;
+        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;m->entrance=0;
         m->recharge=0;m->flinch=0;   /* what it meets next time out is new (80206A04) */
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
         for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
@@ -1915,7 +1946,7 @@ static int enter_field(C3GeneralBattle *b,unsigned pos)
         if(!m->hp)return faint_message(b,pos);
     }
     if(m)m->loafing=m->ability==AB_TRUANT;
-    dark_check_appear(b,pos);if(!on_entry(b,pos))return 0;
+    dark_check_appear(b,pos);on_entry(b,pos);
     amulet_coin(b,pos);return 1;
 }
 /* Baton Pass (script 0x803775BE) once the replacement is chosen: the user
@@ -4353,7 +4384,8 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
             if(!s&&b->choose_replace&&!b->link&&!b->info.cpu_side0)break;
         }
     }
-    mark_faced(b);b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;return 1;
+    mark_faced(b);b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;
+    return b->replace_pending||entrance_pass(b);   /* once every place is filled */
 }
 /* The hero positions the original asks about: empty ones in slot order
  * while a healthy reserve is left, each choice taking one. */
@@ -4392,7 +4424,7 @@ int c3_general_battle_replace(C3GeneralBattle *out,const C3BattlePack *p,const u
     int ok;
     if(b->passing){C3GeneralTurnRun r=b->run;unsigned a=b->replace_pending&1u?0:1;   /* the rest of a Baton Pass's turn: b->dragged skips the newcomer */
         b->passing=0;b->replace_pending=0;memset(&b->run,0,sizeof b->run);
-        ok=baton_pass(b,p,a,choice[a])&&turn_rest(b,p,&r);
+        ok=baton_pass(b,p,a,choice[a])&&entrance_pass(b)&&turn_rest(b,p,&r);
     }else if((ok=replace_fainted(p,b,choice)))outcome_lines(b);
     if(ok){*out=*b;if(e)e[0]=0;}
     else fail(e,"Battle turn failed: random-number or table bounds.");
@@ -4739,6 +4771,7 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
             if(m&&m->rampage_turns&&m->last_move==0xFFFFu)cancel_multi(m);
             else if(m&&m->uproar&&m->last_move==0xFFFFu)m->uproar_stop=1;}
         acted[pos]=1;
+        if(!entrance_pass(b))return 0;
         check_outcome(b);if(b->outcome!=C3_GB_RUNNING)break;
     }
     b->fell_early=0;
@@ -4882,7 +4915,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;n=61;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;n=62;MIX(n);
     }
 #undef MIX
     return h;

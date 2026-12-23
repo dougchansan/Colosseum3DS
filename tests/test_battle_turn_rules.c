@@ -79,6 +79,8 @@ static void setup(C3GeneralBattle *b, uint32_t seed, const unsigned speed[4], un
 {
     make_party(party, 1, 50, party_count, 0);
     CHECK(c3_general_battle_begin(b, &pack, 0, party, seed, error));
+    /* The turns draw from the seed on, whatever the start took. */
+    c3_battle_rng_init(&b->rng, seed); CHECK(c3_battle_rng_next16(&b->rng, &b->quick_claw_roll));
     b->info.critical = 0;
     for (unsigned s = 0; s < 2; ++s)
         for (unsigned i = 0; i < b->party_count[s]; ++i) {
@@ -7532,6 +7534,101 @@ static void check_wonder_guard(C3GeneralBattle *b)
     memcpy(chart, keep, sizeof keep);
 }
 
+/* Trace (fn_8022E1F8) and the pass that tells Intimidate and Trace once
+ * everyone is in place (fn_8022FE80). */
+static unsigned traced(const C3GeneralBattle *b, int pos) { return count_text(b, " TRACED\n", pos); }
+static void check_trace(C3GeneralBattle *b)
+{
+    enum { TRACE = 0x24, INTIM = 0x16, DRIZZLE = 2, DROUGHT = 0x46, LEVI = 0x1A, TRUANT = 0x36 };
+    uint8_t *species = pack.bytes + 128 + MOVES * 56, *hero = species + 1 * 284 + 0x32, *foe = species + 2 * 284 + 0x32; const uint8_t was[2] = {*hero, *foe};
+    static const C3GeneralCommand go2 = {1, 2, 0}, stay = {0, 1, 0};
+    typed_row(150, 85, 0, 0, 5, 0);
+    {   /* The battle's start: weather from the fastest to the slowest (its
+         * own stays), then all Intimidates, then all Traces, which make no
+         * entrance; the shared roll last. */
+        for (unsigned slow = 0; slow < 2; ++slow) { *hero = DRIZZLE; *foe = DROUGHT; make_party(party, 1, 50, 2, 0); if (slow) for (unsigned i = 0; i < 2; ++i) p16(party[i] + 0x8c + 10, 9);
+            CHECK(c3_general_battle_begin(b, &pack, 0, party, 10060, error)); CHECK(b->weather == (slow ? 2 : 1) && b->weather_permanent && count_text(b, "made it rain!", -1) == 1 && count_text(b, "intensified", -1) == 1 && (text_at(b, "made it rain!") > text_at(b, "intensified")) == (int)slow); }
+        for (uint32_t k = 0; k < 20; ++k) { *hero = TRACE; *foe = INTIM; make_party(party, 1, 50, 2, 0); p16(party[0] + 0x8c + 10, 200); p16(party[1] + 0x8c + 10, 180); CHECK(c3_general_battle_begin(b, &pack, 0, party, spread(k), error));
+            CHECK(count_text(b, "Intimidate cuts", -1) == 4 && traced(b, 0) == 1 && traced(b, 1) == 1 && lead(b)->ability == INTIM && partner(b)->ability == INTIM && lead(b)->stages[0] == -2 && !mark(b)->stages[0] && !lead(b)->entrance && !mark(b)->entrance);
+            int cut = -1; for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "Intimidate cuts")) cut = (int)i;
+            CHECK(text_at(b, " TRACED\n") > cut);
+            C3BattleRng rng; uint16_t v = 0; c3_battle_rng_init(&rng, spread(k)); while (rng.draws < 4) CHECK(c3_battle_rng_next16(&rng, &v));
+            CHECK(b->rng.draws == 4 && v == b->quick_claw_roll);   /* the foes' tie, two Traces, the roll */
+        }
+        *hero = was[0]; *foe = was[1];
+    }
+    {   /* A switch: one of the two foes, each about as often; the copy is told,
+         * works, makes no entrance, and goes with its holder. */
+        unsigned seen[2] = {0, 0};
+        for (uint32_t k = 0; k < 40; ++k) {
+            tr_set(b, spread(k), 150); C3GeneralMon *t = &b->party[0][2]; t->ability = TRACE; mark(b)->ability = INTIM; other_foe(b)->ability = LEVI; snprintf(mark(b)->name, sizeof mark(b)->name, "LEFT"); snprintf(other_foe(b)->name, sizeof other_foe(b)->name, "RIGHT");
+            const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); check_log(b, &pack);
+            const unsigned right = count_text(b, "TRACED\nRIGHT's Levitate!", 0), left = count_text(b, "TRACED\nLEFT's Intimidate!", 0);
+            CHECK(left + right == 1 && traced(b, -1) == 1 && t->ability == (left ? INTIM : LEVI) && t->own_ability == TRACE + 1 && !t->entrance && !count_text(b, "Intimidate cuts", -1) && !mark(b)->stages[0] && !other_foe(b)->stages[0]);
+            seen[0] += left; seen[1] += right;
+            const C3GeneralCommand d[2] = {{1, 0, 0}, stay}; CHECK(c3_general_battle_turn(b, &pack, d, error)); CHECK(!traced(b, -1) && t->ability == TRACE && !t->own_ability);
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(traced(b, 0) == 1);
+        }
+        CHECK(seen[0] > 10 && seen[1] > 10);
+    }
+    {   /* One draw even with one foe; none without Trace. */
+        uint32_t end[2]; for (unsigned own = 0; own < 2; ++own) { tr_set(b, 10001, 150); other_foe(b)->hp = 0; b->party[1][2].hp = b->party[1][3].hp = 0; b->party[0][2].ability = own ? TRACE : LEVI;
+            const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(traced(b, 0) == own); end[own] = (uint32_t)b->rng.draws; }
+        CHECK(end[1] == end[0] + 1);
+        /* A fainted foe is no choice. */
+        for (uint32_t k = 0; k < 12; ++k) { tr_set(b, spread(k), 150); mark(b)->ability = LEVI; other_foe(b)->ability = INTIM; (k % 2 ? mark(b) : other_foe(b))->hp = 0; b->party[0][2].ability = TRACE; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(count_text(b, k % 2 ? "'s Intimidate!" : "'s Levitate!", 0) == 1); }
+    }
+    {   /* Weather and Intimidate first; a traced Levitate works from there on, a traced Trace stays Trace. */
+        tr_set(b, 10010, 150); b->party[0][2].ability = TRACE; mark(b)->ability = other_foe(b)->ability = LEVI; typed_row(151, 0, 40, 4, 0, 0); mark(b)->moves[0] = mark(b)->moves[1] = mark(b)->moves[2] = mark(b)->moves[3] = 151; mark(b)->hidden = other_foe(b)->hidden = 0;
+        for (unsigned k = 0; k < 4; ++k) other_foe(b)->moves[k] = 151;
+        partner(b)->ability = LEVI; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(traced(b, 0) == 1 && !hp_lost(b, 0) && !hp_lost(b, 1) && count_text(b, "with Levitate!", -1) == 2);
+        tr_set(b, 10011, 150); b->party[0][2].ability = TRACE; mark(b)->ability = other_foe(b)->ability = TRACE; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(count_text(b, "'s Trace!", 0) == 1 && b->party[0][2].ability == TRACE && traced(b, -1) == 1);
+    }
+    {   /* Gained in the battle it does nothing (no mark). */
+        tr_set(b, 10020, 150); lead(b)->ability = TRACE; mark(b)->ability = LEVI; tr_go(b); CHECK(!traced(b, -1) && lead(b)->ability == TRACE);
+        /* A mark without a foe waits, and is used at the next pass. */
+        lead(b)->entrance = 2; static C3GeneralBattle m; m = *b; CHECK(c3_general_battle_hash(b) == c3_general_battle_hash(&m)); m.party[0][m.active[0][0]].entrance = 0; CHECK(c3_general_battle_hash(b) != c3_general_battle_hash(&m)); tr_go(b); CHECK(traced(b, 0) == 1 && !lead(b)->entrance);
+        /* Its ability gone in between: not told; back again: told. */
+        lead(b)->ability = LEVI; lead(b)->entrance = 2; tr_go(b); CHECK(!traced(b, -1) && lead(b)->entrance == 2); lead(b)->ability = TRACE; tr_go(b); CHECK(traced(b, 0) == 1);
+        /* It does not wait on the bench. */
+        tr_set(b, 10021, 150); C3GeneralMon *x = lead(b); x->ability = LEVI; x->entrance = 2; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!x->entrance);
+    }
+    {   /* The turn's end: everyone is sent out before Intimidate, and Trace
+         * comes after it. The hero's side fills up first. */
+        typed_row(120, 7, 250, 0, 6, 0);
+        for (unsigned choose = 0; choose < 2; ++choose) {
+            tr_set(b, 10030, 150); for (unsigned i = 0; i < b->party_count[0]; ++i) b->party[0][i].moves[0] = 120; C3GeneralMon *x = lead(b); x->stats[1] = 60000; mark(b)->hp = other_foe(b)->hp = partner(b)->hp = 5;
+            for (unsigned i = 2; i < b->party_count[0]; ++i) b->party[0][i].ability = INTIM;
+            b->party[1][2].ability = TRACE; b->party[1][3].ability = LEVI; b->party[1][2].stages[0] = b->party[1][3].stages[0] = 0; b->choose_replace = (uint8_t)choose; b->party[0][2].hp = 999;
+            const C3GeneralCommand c[2] = {{0, 0, 2}, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (choose) { CHECK(b->replace_pending && !count_text(b, "Intimidate cuts", -1)); uint8_t pick[2] = {2, 2}; CHECK(c3_general_battle_replace(b, &pack, pick, error)); }
+            CHECK(!b->replace_pending && b->party[1][2].hp && b->party[1][3].hp && count_text(b, "Intimidate cuts", 2) == 1 && count_text(b, "Intimidate cuts", 3) == 1 && mark(b)->stages[0] == -1 && other_foe(b)->stages[0] == -1);
+            CHECK(traced(b, -1) == 1 && count_text(b, "'s Intimidate!", -1) == 1 && text_at(b, " TRACED\n") > text_at(b, "Intimidate cuts")); int last = -1; for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "sent out") || strstr(b->events[i].text, "Go!")) last = (int)i; CHECK(last >= 0 && text_at(b, "Intimidate cuts") > last);
+        }
+    }
+    {   /* The hero's choice falls to Spikes: a foe's Intimidate waits for the
+         * next one, and lowers it. */
+        typed_row(152, 0, 40, 0, 4, 0); tr_set(b, 10035, 150); C3GeneralMon *y = mark(b); y->moves[0] = y->moves[1] = y->moves[2] = y->moves[3] = 150; lead(b)->hp = 0; other_foe(b)->hp = 5; other_foe(b)->max_hp = 999; b->party[1][2].ability = b->party[1][3].ability = INTIM; b->choose_replace = 1; b->spikes[0] = 1;
+        CHECK(b->party_count[0] >= 3); b->party_count[0] = 4; b->party[0][3] = b->party[0][2]; b->party[0][3].party_slot = 3; b->party[0][2].hp = 1; partner(b)->moves[1] = 152; partner(b)->ability = LEVI; for (unsigned i = 0; i < 4; ++i) b->party[0][i].stages[0] = 0;
+        const C3GeneralCommand c[2] = {{0}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(b->replace_pending == 1 && other_foe(b)->hp == 0);
+        uint8_t pick[2] = {2, 2}; CHECK(c3_general_battle_replace(b, &pack, pick, error)); CHECK(b->replace_pending == 1 && !b->party[0][2].hp && other_foe(b)->hp && !count_text(b, "Intimidate cuts", -1));
+        pick[0] = pick[1] = 3; CHECK(c3_general_battle_replace(b, &pack, pick, error)); CHECK(!b->replace_pending && lead(b)->stages[0] < 0 && count_text(b, "Intimidate cuts", 0) >= 1 && count_text(b, "Intimidate cuts", 1) >= 1);
+    }
+    {   /* Dragged out by Roar, or sent by Baton Pass (with and without the
+         * hero's choice): at the end of that action, before the next. */
+        typed_row(151, 28, 0, 0, 0, 0); typed_row(226, 127, 0, 0, 5, 0);
+        tr_set(b, 10040, 151); for (unsigned i = 2; i < b->party_count[1]; ++i) b->party[1][i].ability = TRACE; lead(b)->ability = LEVI; partner(b)->ability = LEVI; b->party[1][b->active[1][0]].level = lead(b)->level; tr_go(b);
+        CHECK(count_text(b, "dragged out", -1) == 1 && traced(b, 2) == 1 && text_at(b, " TRACED\n") > text_at(b, "dragged out") && text_at(b, " TRACED\n") < event_at(b, C3_GB_EVENT_MOVE, 1, 0));
+        for (unsigned choose = 0; choose < 2; ++choose) { tr_set(b, 10041, 226); b->party[0][2].ability = TRACE; mark(b)->ability = other_foe(b)->ability = LEVI; b->choose_replace = (uint8_t)choose; tr_go(b);
+            if (choose) { CHECK(b->replace_pending && !traced(b, -1)); const uint8_t pick[2] = {2, 2}; CHECK(c3_general_battle_replace(b, &pack, pick, error)); }
+            CHECK(traced(b, 0) == 1); for (unsigned q = 1; q < 4; ++q) CHECK(text_at(b, " TRACED\n") < event_at(b, C3_GB_EVENT_MOVE, q, 0)); }
+    }
+    {   /* One that Spikes fell: neither. A traced Truant acts first. */
+        tr_set(b, 10050, 150); b->party[0][2].ability = TRACE; b->party[0][2].hp = 1; b->spikes[0] = 1; const C3GeneralCommand c[2] = {go2, stay}; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!traced(b, -1));
+        tr_set(b, 10051, 150); b->party[0][2].ability = TRACE; mark(b)->ability = other_foe(b)->ability = TRUANT; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(traced(b, 0) == 1 && b->party[0][2].ability == TRUANT);
+    }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7708,7 +7805,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

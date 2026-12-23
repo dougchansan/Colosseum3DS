@@ -177,6 +177,9 @@ typedef struct C3GeneralMon {
      * is sent out, not at the battle's start, and turned over at each turn's
      * end while its ability is Truant. */
     uint8_t loafing;
+    /* entrance: what is still to come of its appearance, 1 Intimidate (joutai
+     * 0x3B), 2 Trace (0x3C); a Trace without a foe waits. */
+    uint8_t entrance;
     /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
      * stands in `ability`; it comes back when the Pokemon leaves.
