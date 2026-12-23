@@ -63,8 +63,13 @@ branches on it. The 3D and bottom-screen scenes run the battle without input.
 - **EXP. Points** (`fn_802232F4`): shared among those that faced the foe, half
   of it among EXP. SHARE holders; x1.5 each for a Lucky Egg, a trainer's
   Pokemon and one from another trainer. Macho Brace doubles the effort.
-- **Not ported:** Choice Band (its bonus and its hold on the move), the
-  berries, White Herb and Mental Herb in battle.
+- **Berries and herbs** (`fn_8022B5C8`, `fn_8022BE2C`): the cures, White Herb
+  and Mental Herb act after each strike, once an action is over and at the
+  turn's end; HP, PP and pinch berries only at the turn's end, where Leftovers
+  act. The five berries of a taste confuse whoever's nature lowers its stat.
+- **Choice Band:** Attack x1.5; it holds its holder to the move it chose first
+  (refusal 5) until the band or the move is gone or the holder leaves.
+- **Not ported:** Enigma Berry, Recycle, Hyper Mode's own use of an item.
 
 ## Trainer AI (`fn_802342CC`, `fn_8023A308`, `fn_8023A740`)
 

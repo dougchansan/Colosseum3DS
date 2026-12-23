@@ -8156,6 +8156,143 @@ static void check_kept_items(C3GeneralBattle *b)
     xp_shadow = 59; xp_turn(b); CHECK(xp_is(b, 355, 355, 0, 0) && count_text(b, "EXP. Points!", -1) == 1 && !b->party[0][1].ev_gain[5]);
     xp_shadow = 60; xp_turn(b); CHECK(xp_is(b, 355, 0, 0, 0) && count_text(b, "EXP. Points!", -1) == 1); xp_shadow = 0;
 }
+/* Berries, the herbs and the Choice Band. The hero's lead, the holder,
+ * splashes; what the foes use is foe. */
+typedef void (*BerryPrep)(C3GeneralBattle *);
+static void by_turn(C3GeneralBattle *b, uint32_t seed, uint16_t item, uint16_t foe, BerryPrep prep)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2); hi_bare(b); lead(b)->moves[0] = 150; lead(b)->pp[0] = 20; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); mark(b)->moves[0] = foe;
+    lead(b)->held_item = item; lead(b)->item_name[0] = 0; lead(b)->hp = 999; lead(b)->nature = 0; if (prep) prep(b);
+    C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static unsigned by_hp; static uint8_t by_status, by_nature, by_ability, by_off, by_conf, by_love; static int8_t by_stage[7];
+static void by_set(C3GeneralBattle *b)
+{
+    C3GeneralMon *m = lead(b); m->hp = (uint16_t)by_hp; m->status = by_status; m->status_turns = by_status == C3_GB_SLEEP ? 4 : 0; m->nature = by_nature; m->ability = by_ability;
+    m->knocked_off = by_off; m->confusion = by_conf; m->love = by_love; memcpy(m->stages, by_stage, sizeof m->stages);
+}
+static void by_clear(void) { by_hp = 999; by_status = by_nature = by_ability = by_off = by_conf = by_love = 0; memset(by_stage, 0, sizeof by_stage); }
+static void by_dry(C3GeneralBattle *b) { by_set(b); lead(b)->moves[1] = 153; lead(b)->pp[1] = 0; lead(b)->pp_max[1] = 15; lead(b)->moves[2] = 154; lead(b)->pp[2] = 0; lead(b)->pp_max[2] = 5; }
+static void by_small(C3GeneralBattle *b) { by_dry(b); lead(b)->pp[1] = 1; }
+static void by_focus(C3GeneralBattle *b) { by_set(b); lead(b)->focus_energy = 1; }
+static void check_berries(C3GeneralBattle *b)
+{
+    typed_row(150, 85, 0, 0, 5, 0);
+    /* One problem each, gone with the berry before the turn's damage. */
+    static const struct { uint16_t item; uint8_t status; const char *line; } cures[] = {
+        {133, C3_GB_PARALYSIS, "HERO's CHERI BERRY\ncured paralysis!"}, {134, C3_GB_SLEEP, "HERO's CHESTO BERRY\nwoke it from its sleep!"},
+        {135, C3_GB_POISON, "HERO's PECHA BERRY\ncured poison!"}, {135, C3_GB_TOXIC, "HERO's PECHA BERRY\ncured poison!"},
+        {136, C3_GB_BURN, "HERO's RAWST BERRY\nhealed its burn!"}, {137, C3_GB_FREEZE, "HERO's ASPEAR BERRY\ndefrosted it!"}};
+    for (unsigned i = 0; i < 6; ++i) for (unsigned s = 1; s <= 6; ++s) {
+        by_clear(); by_status = (uint8_t)s; { uint32_t k = 5; do by_turn(b, k++, cures[i].item, 150, by_set); while (text_at(b, "was defrosted!") >= 0); }   /* not one that thaws by itself */
+        const int fits = s == cures[i].status || (cures[i].item == 135 && (s == C3_GB_POISON || s == C3_GB_TOXIC));
+        CHECK((text_at(b, cures[i].line) >= 0) == fits && lead(b)->held_item == (fits ? 0 : cures[i].item));
+        if (fits) CHECK(!lead(b)->status && !lead(b)->status_turns && lead(b)->hp == 999);
+        by_off = 1; { uint32_t k = 5; do by_turn(b, k++, cures[i].item, 150, by_set); while (text_at(b, "was defrosted!") >= 0); }
+         CHECK(text_at(b, "BERRY") < 0 && lead(b)->held_item == cures[i].item);
+    }
+    by_clear(); by_conf = 5; by_turn(b, 5, 140, 150, by_set); CHECK(!lead(b)->confusion && !lead(b)->held_item && text_at(b, "HERO's PERSIM BERRY\nsnapped it out of its confusion!") > 0);
+    by_clear(); by_turn(b, 5, 140, 150, by_set); CHECK(lead(b)->held_item == 140);
+    by_clear(); by_love = 3; by_turn(b, 5, 185, 150, by_set); CHECK(!lead(b)->love && !lead(b)->held_item && text_at(b, "HERO's MENTAL HERB\ncured its love problem!") > 0);
+    by_clear(); by_turn(b, 5, 185, 150, by_set); CHECK(lead(b)->held_item == 185);
+    /* Lum: either, or both at once. */
+    static const char *const names[] = {"", "sleep", "poison", "burn", "ice", "paralysis", "poison"};
+    for (unsigned s = 1; s <= 6; ++s) { char want[80]; snprintf(want, sizeof want, "HERO's LUM BERRY\ncured its %s problem!", names[s]); by_clear(); by_status = (uint8_t)s; { uint32_t k = 5; do by_turn(b, k++, 141, 150, by_set); while (text_at(b, "was defrosted!") >= 0); } CHECK(text_at(b, want) >= 0 && !lead(b)->status && !lead(b)->held_item); }
+    by_clear(); by_conf = 5; by_turn(b, 5, 141, 150, by_set); CHECK(text_at(b, "HERO's LUM BERRY\ncured its confusion problem!") >= 0 && !lead(b)->confusion);
+    by_status = C3_GB_BURN; by_turn(b, 5, 141, 150, by_set); CHECK(text_at(b, "HERO's LUM BERRY\nnormalized its status!") >= 0 && !lead(b)->confusion && !lead(b)->status);
+    by_clear(); by_turn(b, 5, 141, 150, by_set); CHECK(lead(b)->held_item == 141);
+    /* White Herb: only what is lowered, all of it. */
+    by_clear(); { static const int8_t s[7] = {-1, 2, -6, 0, 3, -2, 1}; memcpy(by_stage, s, 7); } by_turn(b, 5, 180, 150, by_set);
+    { static const int8_t w[7] = {0, 2, 0, 0, 3, 0, 1}; CHECK(!memcmp(lead(b)->stages, w, 7) && !lead(b)->held_item && count_text(b, "HERO's WHITE HERB\nrestored its status!", -1) == 1); }
+    by_clear(); by_stage[1] = 2; by_turn(b, 5, 180, 150, by_set); CHECK(lead(b)->held_item == 180 && lead(b)->stages[1] == 2);
+    /* HP: at half or less, at the turn's end only, capped. */
+    static const struct { uint16_t item, hp, to; } eats[] = {{139, 499, 509}, {139, 500, 0}, {142, 499, 529}, {142, 1, 31}, {143, 499, 623}, {147, 499, 623}, {145, 500, 0}};
+    for (unsigned i = 0; i < 7; ++i) {
+        by_clear(); by_hp = eats[i].hp; by_turn(b, 5, eats[i].item, 150, by_set); const int at = text_at(b, "BERRY\nrestored health!");
+        CHECK(lead(b)->hp == (eats[i].to ? eats[i].to : eats[i].hp) && (at > 0) == (eats[i].to > 0) && lead(b)->held_item == (at > 0 ? 0 : eats[i].item));
+        if (at > 0) CHECK(b->events[at - 1].kind == C3_GB_EVENT_HP && b->events[at - 1].hp[0] == eats[i].to && !lead(b)->confusion);
+    }
+    /* The taste its nature lowers confuses: lowers Attack, Sp. Atk, Speed,
+     * Sp. Def, Defense for the five in turn. */
+    static const uint8_t low[5] = {0, 3, 2, 4, 1}; static const char *const says[5] = {"FIGY BERRY was too spicy!", "WIKI BERRY was too dry!", "MAGO BERRY was too sweet!", "AGUAV BERRY was too bitter!", "IAPAPA BERRY was too sour!"};
+    for (unsigned t = 0; t < 5; ++t) for (unsigned n = 0; n < 25; ++n) {
+        char want[80]; const int bad = n % 5 == low[t] && n / 5 != n % 5; snprintf(want, sizeof want, "For HERO, the\n%s", says[t]);
+        by_clear(); by_hp = 300; by_nature = (uint8_t)n; by_turn(b, spread(n), (uint16_t)(143 + t), 150, by_set);
+        CHECK((text_at(b, want) > 0) == bad && (lead(b)->confusion != 0) == bad && (text_at(b, "HERO became confused!") > 0) == bad && lead(b)->confusion <= 5 && lead(b)->confusion != 1 && lead(b)->hp == 424);
+    }
+    by_ability = 0x14; by_nature = 5; by_turn(b, 5, 143, 150, by_set); CHECK(text_at(b, "too spicy!") > 0 && !lead(b)->confusion && text_at(b, "became confused") < 0);
+    /* Leppa: the first empty move, 10 at most. */
+    by_clear(); by_turn(b, 5, 138, 150, by_dry); CHECK(lead(b)->pp[1] == 10 && lead(b)->pp[2] == 0 && !lead(b)->held_item && text_at(b, "HERO's LEPPA BERRY\nrestored ") > 0 && text_at(b, "'s PP!") > 0);
+    by_turn(b, 5, 138, 150, by_small); CHECK(lead(b)->pp[1] == 1 && lead(b)->pp[2] == 5); by_turn(b, 5, 138, 150, by_set); CHECK(lead(b)->held_item == 138);
+    /* Pinch berries: at a quarter (249 of 999), a stage that can rise. */
+    static const uint8_t up[5] = {0, 1, 4, 2, 3}; static const char *const stat[5] = {"LIECHI BERRY, the ATTACK", "GANLON BERRY, the DEFENSE", "SALAC BERRY, the SPEED", "PETAYA BERRY, the SP. ATK", "APICOT BERRY, the SP. DEF"};
+    for (unsigned i = 0; i < 5; ++i) {
+        char want[96]; snprintf(want, sizeof want, "Using %s\nof HERO rose!", stat[i]);
+        by_clear(); by_hp = 249; by_turn(b, 5, (uint16_t)(168 + i), 150, by_set); const int at = text_at(b, want);
+        CHECK(at > 0 && lead(b)->stages[up[i]] == 1 && !lead(b)->held_item && b->events[at].stat == up[i] && b->events[at].stat_delta == 1);
+        by_hp = 250; by_turn(b, 5, (uint16_t)(168 + i), 150, by_set); CHECK(!lead(b)->stages[up[i]] && lead(b)->held_item);
+        by_hp = 249; by_stage[up[i]] = 6; by_turn(b, 5, (uint16_t)(168 + i), 150, by_set); CHECK(lead(b)->held_item);
+        by_stage[up[i]] = 5; by_turn(b, 5, (uint16_t)(168 + i), 150, by_set); CHECK(lead(b)->stages[up[i]] == 6);
+    }
+    by_clear(); by_hp = 249; by_turn(b, 5, 173, 150, by_set); CHECK(lead(b)->focus_energy && !lead(b)->held_item && text_at(b, "HERO used\nLANSAT BERRY to hustle!") > 0);
+    by_turn(b, 5, 173, 150, by_focus); CHECK(lead(b)->held_item == 173); by_hp = 250; by_turn(b, 5, 173, 150, by_set); CHECK(!lead(b)->focus_energy && lead(b)->held_item == 173);
+    {   unsigned seen = 0; by_clear(); by_hp = 249; by_stage[0] = 6; by_stage[3] = 5;
+        for (uint32_t k = 0; k < 40; ++k) { by_turn(b, spread(k), 174, 150, by_set); CHECK(!lead(b)->held_item && count_text(b, "sharply\nrose!", -1) == 1);
+            unsigned moved = 0; for (unsigned i = 0; i < 7; ++i) if (lead(b)->stages[i] != by_stage[i]) { seen |= 1u << i; ++moved; CHECK(lead(b)->stages[i] == (i == 3 ? 6 : 2)); } CHECK(moved == 1); }
+        CHECK(seen == 0x1E); by_hp = 250; by_turn(b, 5, 174, 150, by_set); CHECK(lead(b)->held_item == 174);
+        by_hp = 249; for (unsigned i = 0; i < 5; ++i) by_stage[i] = 6;
+        by_turn(b, 5, 174, 150, by_set); CHECK(lead(b)->held_item == 174);
+    }
+    /* A cure comes as soon as the foe's move is over, an HP berry waits:
+     * the foe is faster, so the holder acts after both. */
+    typed_row(158, 67, 0, 13, 0, 0); typed_row(153, 0, 120, 1, 0, 0);
+    {   const unsigned sp[4] = {50, 1, 90, 3}; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; unsigned cured = 0, ate = 0;
+        for (uint32_t k = 0; k < 24; ++k) for (unsigned oran = 0; oran < 2; ++oran) {   /* the foe aims at either */
+            setup(b, spread(k), sp, 2); hi_bare(b); lead(b)->moves[0] = 153; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); mark(b)->moves[0] = oran ? 153 : 158;
+            lead(b)->held_item = oran ? 139 : 133; if (oran) lead(b)->hp = 510;
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); const int mine = text_at(b, "HERO used "), at = text_at(b, oran ? "HERO's ORAN BERRY" : "HERO's CHERI BERRY");
+            CHECK(mine > 0); if (at < 0) continue;
+            CHECK(oran ? at > mine : at < mine && !lead(b)->status); if (oran) ++ate; else ++cured;
+        }
+        CHECK(cured > 4 && ate > 4);
+    }
+    /* After a strike, before the action is over, a Lum Berry names the last
+     * problem; the foe's items count too. */
+    {   const unsigned sp[4] = {90, 1, 2, 3}; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        setup(b, 9, sp, 2); hi_bare(b); lead(b)->moves[0] = 153; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150);
+        mark(b)->held_item = 141; mark(b)->status = C3_GB_BURN; mark(b)->confusion = 5;
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(text_at(b, "Foe FOE's LUM BERRY\ncured its confusion problem!") > 0 && !mark(b)->status && !mark(b)->confusion && !mark(b)->held_item);
+        /* A Choice Band stolen by the move does not hold to it yet. */
+        typed_row(159, 105, 40, 17, 0, 0); setup(b, 9, sp, 2); hi_bare(b); lead(b)->moves[0] = 159; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); mark(b)->held_item = 186;
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b)->held_item == 186 && !lead(b)->choice_move && !mark(b)->held_item);
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b)->choice_move == 159);
+    }
+    /* Choice Band: x1.5 physical, and only the move it was used with. */
+    {   unsigned plain = 0, band = 0; char text[96];
+        const unsigned sp[4] = {90, 1, 2, 3}; C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        for (unsigned on = 0; on < 2; ++on) for (unsigned type = 1; type < 12; type += 10) {
+            typed_row(153, 0, 60, type, 0, 0); setup(b, 9, sp, 2); hi_bare(b); lead(b)->moves[0] = 153; lead(b)->moves[1] = 154; lead(b)->pp[1] = 9; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); lead(b)->held_item = on ? 186 : 0;
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); const unsigned lost = 999u - mark(b)->hp;
+            if (!on) { if (type == 1) plain = lost; else band = lost; }
+            else if (type == 1) CHECK(lost * 100 > plain * 145 && lost * 100 < plain * 155); else CHECK(lost == band);
+            CHECK(lead(b)->choice_move == (on ? 153 : 0) && (c3_general_battle_legal_moves(b, &pack, 0) >> 1 & 1u) == !on && (c3_general_battle_legal_moves(b, &pack, 0) & 1u));
+        }
+        CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 5 && !strncmp(text, "CHOICE BAND allows the use of\nonly ", 35) && c3_general_battle_move_refusal(b, &pack, 0, 0, text, sizeof text) == 0);
+        lead(b)->pp[1] = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 6); lead(b)->pp[1] = 9;
+        c[0].slot = 1; CHECK(!c3_general_battle_command_valid(b, &pack, 0, c[0])); c[0].slot = 0;
+        /* Off or gone: free. With no PP left for it: Struggle, which it does not hold to. */
+        lead(b)->knocked_off = 1; CHECK(c3_general_battle_legal_moves(b, &pack, 0) >> 1 & 1u); lead(b)->knocked_off = 0;
+        lead(b)->held_item = 0; CHECK(c3_general_battle_legal_moves(b, &pack, 0) >> 1 & 1u); lead(b)->held_item = 186;
+        lead(b)->pp[0] = 0; CHECK(!c3_general_battle_legal_moves(b, &pack, 0)); lead(b)->choice_move = 0; lead(b)->pp[1] = 0; lead(b)->pp[2] = lead(b)->pp[3] = 0; c[0].slot = 4;
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!lead(b)->choice_move && lead(b)->held_item == 186);
+        /* Stopped before its move, or the move gone: no hold. */
+        setup(b, 9, sp, 2); hi_bare(b); lead(b)->moves[0] = 153; b->party[0][b->active[0][1]].moves[1] = 150; foes_use(b, 150); lead(b)->held_item = 186; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; c[0].slot = 0;
+        CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!lead(b)->choice_move);
+        lead(b)->status = 0; lead(b)->choice_move = 77; CHECK(!c3_general_battle_legal_moves(b, &pack, 0)); c[0].slot = 4; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!lead(b)->choice_move);
+    }
+}
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -8332,7 +8469,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b); check_kept_items(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b); check_kept_items(&b); check_berries(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

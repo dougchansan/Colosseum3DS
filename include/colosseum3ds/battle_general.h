@@ -180,6 +180,8 @@ typedef struct C3GeneralMon {
      * 0x3D of the fight record) switched its item off for the whole battle,
      * on the bench too; held_item stays, and the Pokemon has it afterwards. */
     uint8_t cursed, knocked_off;
+    /* Choice Band (joutai 0x36): the move it holds its holder to. */
+    uint16_t choice_move;
     /* loafing: Truant's off turn (status 0xF9). Set as a Pokemon with Truant
      * is sent out, not at the battle's start, and turned over at each turn's
      * end while its ability is Truant. */

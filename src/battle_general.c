@@ -701,6 +701,19 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_QUICK_CLAW 183u
 #define ITEM_ENIGMA_BERRY 175u
 #define ITEM_PERSIM_BERRY 140u
+#define ITEM_CHERI_BERRY 133u
+#define ITEM_PECHA_BERRY 135u
+#define ITEM_RAWST_BERRY 136u
+#define ITEM_ASPEAR_BERRY 137u
+#define ITEM_LEPPA_BERRY 138u
+#define ITEM_ORAN_BERRY 139u
+#define ITEM_SITRUS_BERRY 142u
+#define ITEM_FIGY_BERRY 143u   /* and WIKI, MAGO, AGUAV, IAPAPA */
+#define ITEM_LIECHI_BERRY 168u /* and GANLON, SALAC, PETAYA, APICOT */
+#define ITEM_LANSAT_BERRY 173u
+#define ITEM_STARF_BERRY 174u
+#define ITEM_MENTAL_HERB 185u
+#define ITEM_CHOICE_BAND 186u
 #define ITEM_LUM_BERRY 141u
 #define ITEM_CHESTO_BERRY 134u
 #define ITEM_WHITE_HERB 180u
@@ -879,6 +892,7 @@ static int set_weather(C3GeneralBattle *b,unsigned a,unsigned w)
  * can be written (not already up), and those states outrank a move's
  * weather. */
 static int forecast_pass(C3GeneralBattle *b);
+static int cures_pass(C3GeneralBattle *b,int count);
 static void weather_ability(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);
@@ -940,7 +954,7 @@ static int start_abilities(C3GeneralBattle *b)
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a)if(b->active[s][a]!=NO_MON)b->party[s][b->active[s][a]].fresh=1;
     if(!order_actors(b,NULL,NULL,0,ary))return 0;
     for(unsigned i=0;i<4;++i)if(ary[i]!=NO_MON)on_entry(b,ary[i]);
-    return entrance_pass(b)&&c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
+    return entrance_pass(b)&&cures_pass(b,1)&&c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
 }
 static const char *const stat_names[7]={"ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED","accuracy","evasiveness"};
 /* fn_8021B910: the sum is clamped at 6 and -6 (a +2 at +5 lands on +6, still
@@ -1118,7 +1132,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
         for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
         m->mimicked=0;
-        m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->coat=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->choice_move=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->coat=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -1330,6 +1344,127 @@ static int item_heals(C3GeneralBattle *b,unsigned pos,unsigned v,const char *nam
     return set_hp(b,pos,m->hp+(v?v:1u))&&
         say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s\nrestored its HP a little!",who(b,pos),m->item_name[0]?m->item_name:name);
 }
+static const char *item_label(const C3GeneralMon *m)
+{
+    static const char *const berries[]={"CHERI BERRY","CHESTO BERRY","PECHA BERRY","RAWST BERRY","ASPEAR BERRY","LEPPA BERRY","ORAN BERRY",
+        "PERSIM BERRY","LUM BERRY","SITRUS BERRY","FIGY BERRY","WIKI BERRY","MAGO BERRY","AGUAV BERRY","IAPAPA BERRY"};
+    static const char *const pinch[]={"LIECHI BERRY","GANLON BERRY","SALAC BERRY","PETAYA BERRY","APICOT BERRY","LANSAT BERRY","STARF BERRY"};
+    const unsigned i=m->held_item;
+    if(m->item_name[0])return m->item_name;
+    if(i>=ITEM_CHERI_BERRY&&i<ITEM_CHERI_BERRY+15u)return berries[i-ITEM_CHERI_BERRY];
+    if(i>=ITEM_LIECHI_BERRY&&i<ITEM_LIECHI_BERRY+7u)return pinch[i-ITEM_LIECHI_BERRY];
+    return i==ITEM_WHITE_HERB?"WHITE HERB":i==ITEM_MENTAL_HERB?"MENTAL HERB":i==ITEM_CHOICE_BAND?"CHOICE BAND":"item";
+}
+/* A held item that acts once: its line, then it is gone (op 6A). */
+static int item_spent(C3GeneralBattle *b,unsigned pos,const char *what)
+{
+    C3GeneralMon *m=at(b,pos);
+    if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's %s\n%s",who(b,pos),item_label(m),what))return 0;
+    m->held_item=0;m->item_name[0]=0;
+    return 1;
+}
+/* The items that put something right, whenever they are asked: after each
+ * strike (fn_8022B5C8), once an action is over and at the turn's end
+ * (fn_8022BE2C, any mode). count: a Lum Berry that cured several problems
+ * says so (0x76B6); after a strike it names the last of them (0x76B5). */
+static int item_cures(C3GeneralBattle *b,unsigned pos,int count)
+{
+    static const char *const problem[]={"","sleep","poison","burn","ice","paralysis","poison"};
+    static const char *const cured[]={"","woke it from its sleep!","cured poison!","healed its burn!","defrosted it!","cured paralysis!","cured poison!"};
+    C3GeneralMon *m=at(b,pos);char s[48];
+    if(!m||!m->hp)return 1;
+    const unsigned item=live_item(m),had=m->status<=C3_GB_TOXIC?m->status:0u;
+    int fits=0;
+    switch(item){
+    case ITEM_CHERI_BERRY:fits=had==C3_GB_PARALYSIS;break;
+    case ITEM_CHESTO_BERRY:fits=had==C3_GB_SLEEP;break;
+    case ITEM_PECHA_BERRY:fits=had==C3_GB_POISON||had==C3_GB_TOXIC;break;
+    case ITEM_RAWST_BERRY:fits=had==C3_GB_BURN;break;
+    case ITEM_ASPEAR_BERRY:fits=had==C3_GB_FREEZE;break;
+    case ITEM_PERSIM_BERRY:
+        if(!m->confusion)return 1;
+        m->confusion=0;return item_spent(b,pos,"snapped it out of its confusion!");
+    case ITEM_MENTAL_HERB:
+        if(!m->love)return 1;
+        m->love=0;return item_spent(b,pos,"cured its love problem!");
+    case ITEM_LUM_BERRY:{const int both=had&&m->confusion;
+        if(!had&&!m->confusion)return 1;
+        snprintf(s,sizeof s,"cured its %s problem!",m->confusion?"confusion":problem[had]);
+        m->status=0;m->status_turns=0;m->toxic_count=0;m->confusion=0;
+        return item_spent(b,pos,both&&count?"normalized its status!":s);}
+    case ITEM_WHITE_HERB:
+        for(unsigned i=0;i<7;++i)if(m->stages[i]<0){m->stages[i]=0;fits=1;}
+        return !fits||item_spent(b,pos,"restored its status!");
+    default:return 1;
+    }
+    if(!fits)return 1;
+    m->status=0;m->status_turns=0;m->toxic_count=0;
+    return item_spent(b,pos,cured[had]);
+}
+/* fn_80230088 / fn_8022B5C8 over everyone out. */
+static int cures_pass(C3GeneralBattle *b,int count)
+{
+    for(unsigned i=0;i<4;++i)if(field_order[i]%2u<b->active_count&&!item_cures(b,field_order[i],count))return 0;
+    return 1;
+}
+/* A pinch berry's stage (0x762C), with a move's own animation. */
+static int item_raises(C3GeneralBattle *b,unsigned pos,unsigned stage,int by)
+{
+    C3GeneralMon *m=at(b,pos);const uint32_t first=b->event_count;
+    const int next=m->stages[stage]+by;
+    m->stages[stage]=(int8_t)(next>6?6:next);
+    if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"Using %s, the %s\nof %s %srose!",item_label(m),stat_names[stage],who(b,pos),by>1?"sharply\n":""))return 0;
+    if(b->event_count>first){b->events[first].stat=(int8_t)stage;b->events[first].stat_delta=(int8_t)by;}
+    m->held_item=0;m->item_name[0]=0;
+    return 1;
+}
+/* fn_8022BE2C at the turn's end (mode 0, then mode 1). HP: Oran 10, Sitrus
+ * 30, and the five of a taste max HP/8, at half HP or less; the last confuse
+ * whoever dislikes the taste (tasteDataGetAisyou: the stat its nature
+ * lowers), past Safeguard, not through Own Tempo. Leppa: 10 PP to the first
+ * move without any. At a quarter: a stage, Lansat's focus, Starf's two
+ * stages of one of the five stats that can still rise. */
+static int item_turn_end(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos)
+{
+    static const char *const taste[]={"spicy","dry","sweet","bitter","sour"};
+    static const uint8_t lowered[]={0,3,2,4,1},raised[]={0,1,4,2,3};
+    C3GeneralMon *m=at(b,pos);const unsigned item=live_item(m);unsigned r;
+    const int half=m->hp<=m->max_hp/2u,quarter=m->hp<=m->max_hp/4u;
+    if(item==ITEM_LEFTOVERS)return m->hp>=m->max_hp||item_heals(b,pos,m->max_hp/16u,"LEFTOVERS");
+    if(item==ITEM_ORAN_BERRY||item==ITEM_SITRUS_BERRY)
+        return !half||(set_hp(b,pos,m->hp+(item==ITEM_ORAN_BERRY?10u:30u))&&item_spent(b,pos,"restored health!"));
+    if(item>=ITEM_FIGY_BERRY&&item<ITEM_FIGY_BERRY+5u){
+        const unsigned t=item-ITEM_FIGY_BERRY,low=m->nature%5u;char name[C3_GB_NAME];
+        if(!half)return 1;
+        snprintf(name,sizeof name,"%s",item_label(m));
+        if(!set_hp(b,pos,m->hp+(m->max_hp/8u?m->max_hp/8u:1u))||!item_spent(b,pos,"restored health!"))return 0;
+        if(low!=lowered[t]||m->nature/5u==low)return 1;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"For %s, the\n%s was too %s!",who(b,pos),name,taste[t]))return 0;
+        if(m->confusion||m->ability==AB_OWN_TEMPO)return 1;
+        if(!roll(b,4,&r))return 0;
+        m->confusion=(uint8_t)(2u+r);
+        return say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s became confused!",who(b,pos));}
+    if(item==ITEM_LEPPA_BERRY){
+        for(unsigned i=0;i<4;++i)if(m->moves[i]&&!m->pp[i]){char s[48],mn[C3_GB_NAME];
+            c3_battle_pack_move_name(p,m->moves[i],mn);
+            m->pp[i]=(uint8_t)(m->pp_max[i]<10u?m->pp_max[i]:10u);
+            snprintf(s,sizeof s,"restored %s's PP!",mn);
+            return item_spent(b,pos,s);}
+        return 1;}
+    if(item>=ITEM_LIECHI_BERRY&&item<ITEM_LIECHI_BERRY+5u){
+        const unsigned stage=raised[item-ITEM_LIECHI_BERRY];
+        return !quarter||m->stages[stage]>=6||item_raises(b,pos,stage,1);}
+    if(item==ITEM_LANSAT_BERRY){
+        if(!quarter||m->focus_energy)return 1;
+        m->focus_energy=1;
+        if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s used\n%s to hustle!",who(b,pos),item_label(m)))return 0;
+        m->held_item=0;m->item_name[0]=0;return 1;}
+    if(item==ITEM_STARF_BERRY){unsigned list[5],n=0;
+        if(!quarter)return 1;
+        for(unsigned i=0;i<5;++i)if(m->stages[raised[i]]<6)list[n++]=raised[i];
+        return !n||(roll(b,n,&r)&&item_raises(b,pos,list[r],2));}
+    return item_cures(b,pos,1);
+}
 /* fn_8022BB84, moveend case 9, last of all. King's Rock (soubi 0x1E, 10 in
  * 100): a move marked for it (row +0xB) that has taken HP in this action
  * makes the target flinch; the draw comes before whether it is still up.
@@ -1404,11 +1539,12 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned
     return inflict_by(b,a,status,d,0);
 }
 /* The end of a move's exchange, in the original's order: the target's
- * Synchronize, the abilities a strike sets off, the user's Synchronize.
+ * Synchronize, the abilities a strike sets off, the user's Synchronize,
+ * everyone's cures (moveend case 8), the user's own item.
  * contact: a strike of a contact move that took HP; hue: hue_of; lost: the
  * HP it took; dealt: what the whole move has so far. */
 static int after_hit(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned hue,const uint8_t *mv,unsigned lost,unsigned dealt)
-{return synchronize(b,d,a)&&touched(b,a,d,contact,hue)&&synchronize(b,a,d)&&item_after_hit(b,a,d,mv,lost,dealt);}
+{return synchronize(b,d,a)&&touched(b,a,d,contact,hue)&&synchronize(b,a,d)&&cures_pass(b,0)&&item_after_hit(b,a,d,mv,lost,dealt);}
 /* fn_801F349C(0,6): the first Pokemon out with Damp, whoever's. */
 static unsigned damp_holder(const C3GeneralBattle *b)
 {
@@ -1476,7 +1612,7 @@ static int steal_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsign
     if(y->ability==AB_STICKY_HOLD){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,id,mn);
         return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s ineffective!",who(b,d),ability_name(y->ability),mn);}
     if(live_item(x)||y->held_item==ITEM_ENIGMA_BERRY)return 1;
-    x->held_item=y->held_item;y->held_item=0;
+    x->held_item=y->held_item;y->held_item=0;y->choice_move=0;
     if(y->item_name[0])memcpy(x->item_name,y->item_name,sizeof x->item_name);
     else snprintf(x->item_name,sizeof x->item_name,"ITEM %u",(unsigned)x->held_item);
     y->item_name[0]=0;
@@ -1490,7 +1626,7 @@ static int knock_off_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     if(!y->hp||!live_item(y))return 1;
     if(y->ability==AB_STICKY_HOLD){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,id,mn);
         return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s ineffective!",who(b,d),ability_name(y->ability),mn);}
-    y->knocked_off=1;
+    y->knocked_off=1;y->choice_move=0;
     if(!y->item_name[0])snprintf(y->item_name,sizeof y->item_name,"ITEM %u",(unsigned)y->held_item);
     return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s knocked off\n%s's %s!",who(b,a),who(b,d),y->item_name);
 }
@@ -1751,8 +1887,7 @@ static uint32_t base_damage(C3GeneralBattle *b,unsigned a,unsigned d,uint16_t id
      * Defense with a status; Overgrow, Blaze, Torrent, Swarm x1.5 power to
      * Grass, Fire, Water, Bug at max HP/3 or less
      * (pokemonIsNokoriHpFollowing); Explosion / Selfdestruct (effect 7)
-     * halve the Defense. Not here: Choice Band (0x1D), whose hold on the
-     * move is not ported. */
+     * halve the Defense. Choice Band x1.5 Attack. */
     unsigned sa=x->stats[special?3:1],sd=y->stats[special?4:2];
     if(!special&&(x->ability==AB_HUGE_POWER||x->ability==AB_PURE_POWER))sa=(sa&0x7FFFu)<<1;
     sa=sa*(100u+type_item(xi,type))/100u;
@@ -1766,6 +1901,7 @@ static uint32_t base_damage(C3GeneralBattle *b,unsigned a,unsigned d,uint16_t id
         if(y->ability==AB_THICK_FAT&&(type==10||type==15))sa/=2u;
         if((x->ability==AB_PLUS&&ability_out(b,AB_MINUS))||(x->ability==AB_MINUS&&ability_out(b,AB_PLUS)))sa=sa*150u/100u;
     }else{
+        if(xi==ITEM_CHOICE_BAND)sa=sa*150u/100u;
         if(yi==ITEM_METAL_POWDER&&y->species==SPECIES_DITTO)sd=(sd&0x7FFFu)<<1;
         if(xi==ITEM_THICK_CLUB&&(x->species==SPECIES_CUBONE||x->species==SPECIES_MAROWAK))sa=(sa&0x7FFFu)<<1;
         if(x->ability==AB_HUSTLE)sa=sa*150u/100u;
@@ -3541,7 +3677,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
 /* ---- turns --------------------------------------------------------------- */
 
 /* fn_801FFEC8's check of one slot (#120): 1 Disable, 2 Torment (the last
- * move again, not Struggle), 3 Taunt (a move with no power), 4 Imprison, 6 no PP; a
+ * move again, not Struggle), 3 Taunt (a move with no power), 4 Imprison,
+ * 5 a Choice Band that holds to another move, 6 no PP; a
  * later check's code wins. "????" (0x165) and 0x163 are never chosen
  * (fightPokemonCountOutOkWaza): 7. */
 static unsigned move_block(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralMon *m,unsigned i)
@@ -3552,6 +3689,7 @@ static unsigned move_block(const C3GeneralBattle *b,const C3BattlePack *p,unsign
     if(m->tormented&&id==m->last_move&&id!=STRUGGLE)code=2;
     if(m->taunt&&!be16(mv+22))code=3;
     if(sealed(b,pos,id))code=4;
+    if(live_item(m)==ITEM_CHOICE_BAND&&m->choice_move&&m->choice_move!=id)code=5;
     if(!m->pp[i])code=6;
     return code;
 }
@@ -3571,12 +3709,14 @@ int c3_general_battle_move_refusal(const C3GeneralBattle *b,const C3BattlePack *
     if(!m||slot>=4)return 7;
     unsigned code=move_block(b,p,pos,m,slot);
     if(text&&size&&code==6)snprintf(text,size,"There's no PP left for this move!");
-    if(!text||!size||code<1||code>4)return (int)code;
+    if(!text||!size||code<1||code>5)return (int)code;
     c3_battle_pack_move_name(p,m->moves[slot],mn);
     if(code==1)snprintf(text,size,"%s's %s is disabled!",m->name,mn);
     else if(code==2)snprintf(text,size,"%s can't use the same move twice in a row due to the TORMENT!",m->name);
     else if(code==3)snprintf(text,size,"%s can't use %s after the TAUNT!",m->name,mn);
-    else snprintf(text,size,"%s can't use the\nsealed %s!",m->name,mn);
+    else if(code==4)snprintf(text,size,"%s can't use the\nsealed %s!",m->name,mn);
+    else{c3_battle_pack_move_name(p,m->choice_move,mn);
+        snprintf(text,size,"%s allows the use of\nonly %s!",item_label(m),mn);}
     return (int)code;
 }
 unsigned c3_general_battle_encore_slot(const C3GeneralBattle *b,unsigned pos)
@@ -5314,7 +5454,7 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
         }
     }
     mark_faced(b);b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;
-    return b->replace_pending||(entrance_pass(b)&&forecast_pass(b));   /* once every place is filled */
+    return b->replace_pending||(entrance_pass(b)&&cures_pass(b,1)&&forecast_pass(b));   /* once every place is filled */
 }
 /* The hero positions the original asks about: empty ones in slot order
  * while a healthy reserve is left, each choice taking one. */
@@ -5497,8 +5637,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(b->event_count>before){b->events[before].stat=4;b->events[before].stat_delta=1;}}
         /* Truant (fn_8022DCB8 case 0x36), asleep or not, with no line. */
         if(m->ability==AB_TRUANT)m->loafing=!m->loafing;
-        /* Leftovers (fn_8022BE2C soubi 0x2B): max HP/16, not used up. */
-        if(live_item(m)==ITEM_LEFTOVERS&&m->hp<m->max_hp&&!item_heals(b,pos,m->max_hp/16u,"LEFTOVERS"))return 0;
+        if(!item_turn_end(b,p,pos))return 0;
         /* Leech Seed (80211A00 ~7189, after the abilities and items, before
          * poison): max HP/8 (at least 1) to whoever stands at the planter's
          * position, if it is out; Liquid Ooze (0x40) hurts it instead. */
@@ -5726,8 +5865,15 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
         }else if(cmd[pos].kind==2){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!throw_ball(b,p,pos,cmd[pos]))return 0;}   /* fightSeqSpecificationActionCounterInit */
         else if(cmd[pos].kind==3){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if(!call_pokemon(b,p,pos))return 0;}
         else if(cmd[pos].kind==4){at(b,pos)->fury=0;at(b,pos)->bond=0;at(b,pos)->grudge=0;at(b,pos)->landed_move=0;if((pos/2u||b->info.cpu_side0)&&!use_trainer_item(b,pos,cmd[pos]))return 0;}
-        else{if(!use_move(b,p,pos,cmd[pos],acted))return 0;
+        else{const C3GeneralMon *u=at(b,pos);const uint16_t chose=cmd[pos].slot<4?u->moves[cmd[pos].slot]:STRUGGLE;
+            const int band=live_item(u)==ITEM_CHOICE_BAND;
+            if(!use_move(b,p,pos,cmd[pos],acted))return 0;
             if(b->passing){b->run=*r;return 1;}
+            /* moveend case 6: a Choice Band holds whoever made its move to
+             * the one it chose, for as long as it knows it. */
+            {C3GeneralMon *now=at(b,pos);
+             if(now==u&&band&&live_item(now)==ITEM_CHOICE_BAND&&!now->choice_move&&chose!=STRUGGLE&&chose!=SHADOW_RUSH&&now->last_move!=0xFFFFu)now->choice_move=chose;
+             if(now&&now->choice_move&&slot_of(now,now->choice_move)<0)now->choice_move=0;}
             /* fightOutPokemonCheckNoAttackFlag: a locked Pokemon stopped before
              * its move (flinch, paralysis, confusion, Disable...) loses the lock. */
             C3GeneralMon *m=at(b,pos);
@@ -5879,7 +6025,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;buf[62]=m->shielded;n=63;MIX(n);put16(buf,m->carried);n=2;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;buf[62]=m->shielded;n=63;MIX(n);put16(buf,m->carried);put16(buf+2,m->choice_move);n=4;MIX(n);
     }
 #undef MIX
     return h;
