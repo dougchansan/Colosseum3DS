@@ -295,6 +295,8 @@ typedef struct C3GeneralBattle {
     uint8_t screens[2][2];         /* Reflect, Light Screen turns per side */
     /* Safeguard (side joutai 0x4B) and Mist (0x4C) turns per side (#120). */
     uint8_t safeguard[2], mist[2];
+    /* Spikes laid on each side's ground (side joutai 0x4A), 0..3 layers. */
+    uint8_t spikes[2];
     /* Weather (#102; fightFloorGetNowTenkouDataId): 0 none, 1 sun, 2 rain,
      * 3 sandstorm, 4 hail. weather_turns counts down from 5 for a move's
      * weather; weather_permanent marks an ability's (Drizzle, Sand Stream,

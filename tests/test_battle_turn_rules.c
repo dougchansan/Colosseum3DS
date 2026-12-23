@@ -4298,6 +4298,141 @@ static void check_perish(C3GeneralBattle *b)
     }
 }
 
+/* #120, sixteenth batch: Spikes (112) and Rapid Spin's third part. */
+static C3GeneralMon *bench(C3GeneralBattle *b, unsigned s, unsigned i) { return &b->party[s][i]; }
+static void z_layers(C3GeneralBattle *b) { b->spikes[0] = 3; b->spikes[1] = 2; }
+static void z_full(C3GeneralBattle *b) { b->spikes[1] = 3; }
+static void z_guarded(C3GeneralBattle *b) { k_shield(b); mark(b)->vanish = 1; mark(b)->recharge = 1; }
+static void z_weak(C3GeneralBattle *b) { z_layers(b); mark(b)->hp = 1; }
+static void z_bound(C3GeneralBattle *b) { p_bound_lead(b); b->spikes[0] = 2; }
+static void z_bound_weak(C3GeneralBattle *b) { z_bound(b); mark(b)->hp = 1; }
+static unsigned spiked(const C3GeneralBattle *b) { return count_text(b, "is hurt by SPIKES!", -1); }
+static void check_spikes(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    uint8_t pos[4], mon[4];
+    const unsigned sp[4] = {90, 1, 20, 3};
+    typed_row(191, 112, 0, 4, 7, 0); typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(1, 0, 40, 0, 0, 0);
+    typed_row(226, 127, 0, 0, 5, 0); typed_row(46, 28, 0, 0, 0, 100); typed_row(247, 129, 20, 0, 0, 0);
+    CHECK(c3_general_effect_modelled(112));
+    own_turn(b, 6700, 150, 150, NULL, idle);
+    const uint64_t rest = b->rng.draws;
+    own_turn(b, 6700, 191, 150, NULL, idle);   /* no roll; the other side's ground */
+    CHECK(b->rng.draws == rest && b->spikes[1] == 1 && !b->spikes[0] && lead(b)->pp[0] == 29 && !mark(b)->mirror_move);
+    CHECK(count_text(b, "Foe\nteam had SPIKES scattered around it!", 0) == 1 && spiked(b) == 0);
+    vol_again(b, 1); vol_again(b, 1); CHECK(b->spikes[1] == 1);
+    for (unsigned n = 2; n <= 4; ++n) { vol_again(b, 0); CHECK(b->spikes[1] == (n > 3 ? 3 : n) && count_text(b, "But it failed!", 0) == (n > 3) && count_text(b, "scattered", -1) == (n < 4)); }
+    own_turn(b, 6701, 191, 150, z_guarded, idle);   /* nobody's guard or absence stops it */
+    CHECK(b->spikes[1] == 1);
+    own_turn(b, 6702, 150, 191, NULL, idle);
+    CHECK(b->spikes[0] == 1 && !b->spikes[1] && count_text(b, "Ally\nteam had SPIKES scattered around it!", 2) == 1);
+    own_turn(b, 6703, 191, 150, z_full, idle);
+    CHECK(count_text(b, "But it failed!", 0) == 1 && b->spikes[1] == 3);
+    /* A switch: max HP / 8, 6, 4 of its own, told after the send-out line
+     * and before the entrance ability. */
+    static const struct { uint8_t layers, type0, type1, ability; unsigned lost; } hits[] = {
+        {0, 0, 0, 0, 0}, {1, 0, 0, 0, 124}, {2, 0, 0, 0, 166}, {3, 0, 0, 0, 249}, {3, 2, 0, 0, 0}, {3, 0, 2, 0, 0}, {3, 0, 0, 0x1A, 0}, {3, 4, 4, 0x16, 249}};
+    for (unsigned i = 0; i < sizeof hits / sizeof *hits; ++i) {
+        bp_setup(b, 6710, 3, 150, 0); b->spikes[0] = hits[i].layers; b->spikes[1] = 3;
+        C3GeneralMon *m = bench(b, 0, 2); snprintf(m->name, sizeof m->name, "THIRD"); m->types[0] = hits[i].type0; m->types[1] = hits[i].type1; m->ability = hits[i].ability;
+        const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, in, error) && b->active[0][0] == 2);
+        CHECK(m->hp == 999 - hits[i].lost && spiked(b) == (hits[i].lost != 0) && lead(b) == m && count_text(b, "THIRD is hurt by SPIKES!", 0) == spiked(b));
+        if (hits[i].lost) {
+            int told = text_at(b, "is hurt by SPIKES!"), sent = text_at(b, "Go, ");
+            CHECK(sent >= 0 && told == sent + 2 && b->events[told - 1].kind == C3_GB_EVENT_HP && b->events[told - 1].damage == hits[i].lost && b->events[told].target == 0);
+            CHECK(i != 7 || text_at(b, "Intimidate") > told);
+        }
+        CHECK(b->spikes[0] == hits[i].layers && b->spikes[1] == 3);
+    }
+    {   /* Never less than 1; one it fells brings nothing in with it. */
+        bp_setup(b, 6711, 3, 150, 0); b->spikes[0] = 1;
+        C3GeneralMon *m = bench(b, 0, 2); m->hp = m->max_hp = 7; m->ability = 0x16; m->held_item = 189;
+        const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}};
+        a = *b; CHECK(c3_general_battle_turn(&a, &pack, in, error) && a.party[0][2].hp == 6 && text_at(&a, "Intimidate") > 0 && a.okane_bai == 2);
+        b->party[0][2].hp = 1; unsigned party = b->party_count[0];
+        CHECK(c3_general_battle_turn(b, &pack, in, error) && !m->hp && text_at(b, "Intimidate") < 0 && b->okane_bai == 1);
+        int told = text_at(b, "is hurt by SPIKES!");
+        CHECK(told > 0 && b->events[told + 1].kind == C3_GB_EVENT_FAINT && b->outcome == C3_GB_RUNNING && party == 3);
+        /* its place is filled at the turn's end by the one that left */
+        CHECK(b->active[0][0] == 0 && b->party[0][0].hp && spiked(b) == 2);
+    }
+    {   /* Baton Pass and Roar lead onto them too. */
+        bp_setup(b, 6712, 3, 150, 0); b->spikes[0] = 1; lead(b)->stages[0] = 2; bp_turn(b);
+        CHECK(b->active[0][0] == 2 && spiked(b) == 1 && lead(b)->hp == 999 - 124 && lead(b)->stages[0] == 2);
+        bp_setup(b, 6713, 3, 150, 0); b->spikes[0] = 1; bench(b, 0, 2)->hp = 5; bp_turn(b);
+        CHECK(!b->party[0][2].hp && spiked(b) == 2 && b->active[0][0] == 0);
+        for (unsigned weak = 0; weak < 2; ++weak) {
+            setup(b, 6714, sp, 2); C3GeneralMon *f = bench(b, 1, b->party_count[1]); *f = *bench(b, 1, 0); f->hp = weak ? 9 : 999; f->max_hp = 999; f->participated = 0; f->held_item = 189; ++b->party_count[1];
+            b->party[1][b->active[1][1]].hp = 0; lead(b)->moves[0] = 46; lead(b)->level = 100; b->spikes[1] = 2; foes_use(b, 150); f->moves[0] = f->moves[1] = f->moves[2] = f->moves[3] = 150;
+            uint8_t was = b->active[1][0]; const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error) && f->hp == (weak ? 0 : 999 - 166) && text_at(b, "dragged out!") >= 0);
+            CHECK(b->okane_bai == 1);   /* a foe's Amulet Coin is no use to the hero */
+            CHECK(text_at(b, "is hurt by SPIKES!") == text_at(b, "dragged out!") + 2 && spiked(b) == 2);   /* and the one sent away, back in an empty place */
+            CHECK(weak ? b->active[1][0] == was && count_text(b, "EXP. Points", -1) > 0 : b->active[1][0] == b->party_count[1] - 1u && b->active[1][1] == was);
+        }
+    }
+    {   /* The hero's forced choice: one that falls to them is asked for again. */
+        setup(b, 6720, sp, 4); b->choose_replace = 1; doom(b, 0); b->spikes[0] = 1; bench(b, 0, 3)->hp = 100; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2); CHECK(b->replace_pending == 1u);
+        const uint8_t third[2] = {3, 255}, second[2] = {2, 255};
+        uint32_t turn = b->turn;
+        CHECK(c3_general_battle_replace(b, &pack, third, error) && !b->party[0][3].hp && b->replace_pending == 1u && b->outcome == C3_GB_RUNNING && spiked(b) == 1);
+        CHECK(!c3_general_battle_can_replace(b, 0, 3, 255) && c3_general_battle_can_replace(b, 0, 2, 255));
+        CHECK(c3_general_battle_replace(b, &pack, second, error) && !b->replace_pending && b->active[0][0] == 2 && b->party[0][2].hp == 999 - 124 && b->turn == turn);
+        /* Without a choice the next one comes by itself. */
+        setup(b, 6720, sp, 4); doom(b, 0); b->spikes[0] = 1; bench(b, 0, 2)->hp = 100; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2); CHECK(b->active[0][0] == 3 && spiked(b) == 2 && hero_sends(b, pos, mon) == 2 && mon[0] == 2 && mon[1] == 3 && !b->replace_pending);
+        /* Both places: the second still gets its own choice. */
+        setup(b, 6721, sp, 5); b->choose_replace = 1; doom(b, 0); doom(b, 1); b->spikes[0] = 1; bench(b, 0, 3)->hp = 100; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2); CHECK(b->replace_pending == 3u);
+        const uint8_t both[2] = {3, 2};
+        CHECK(c3_general_battle_replace(b, &pack, both, error) && b->replace_pending == 1u && b->active[0][1] == 2 && b->party[0][2].hp == 999 - 124);
+        /* With nobody left behind it the place stays empty. */
+        setup(b, 6722, sp, 3); b->choose_replace = 1; doom(b, 0); b->spikes[0] = 1; bench(b, 0, 2)->hp = 100; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2);
+        CHECK(c3_general_battle_replace(b, &pack, second, error) && !b->replace_pending && b->outcome == C3_GB_RUNNING && !lead(b)->hp);
+        turn_all(b, 1, 2);
+        CHECK(b->outcome == C3_GB_RUNNING);
+    }
+    {   /* The hero's last falls to them: lost, with the lines a loss has. */
+        setup(b, 6723, sp, 3); b->choose_replace = 1; doom(b, 0); doom(b, 1); b->spikes[0] = 3; bench(b, 0, 2)->hp = 100; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2); CHECK(b->replace_pending == 1u);
+        const uint8_t last[2] = {2, 255};
+        CHECK(c3_general_battle_replace(b, &pack, last, error) && b->outcome == C3_GB_LOST && !b->replace_pending);
+        CHECK(count_text(b, "whited out!", -1) == 1 && text_at(b, "whited out!") > text_at(b, "is hurt by SPIKES!"));
+    }
+    {   /* The foe's: experience for each, the next at once, then the win; the
+         * second foe of the battle is sent into a decided one no more. */
+        setup(b, 6724, sp, 2); unsigned n = b->party_count[1]; b->choose_replace = 1;
+        for (unsigned i = 0; i < 3; ++i) { C3GeneralMon *f = bench(b, 1, n + i); *f = *bench(b, 1, 0); f->hp = 50; f->participated = 0; ++b->party_count[1]; }
+        for (unsigned i = 0; i < n; ++i) bench(b, 1, i)->hp = 0;
+        mark(b)->hp = 1; mark(b)->status = C3_GB_POISON; b->spikes[1] = 1; foes_use(b, 150); lead(b)->moves[0] = 150;
+        turn_all(b, 0, 2);
+        CHECK(b->outcome == C3_GB_WON && spiked(b) == 3 && !b->replace_pending && count_text(b, "You defeated", -1) == 1);
+        int first = text_at(b, "is hurt by SPIKES!"), exp = -1, second = -1;
+        for (uint32_t i = 0; i < b->event_count; ++i) { if ((int)i > first && exp < 0 && strstr(b->events[i].text, "EXP. Points")) exp = (int)i; if ((int)i > first && second < 0 && strstr(b->events[i].text, " sent out ")) second = (int)i; }
+        CHECK(exp > first && second > exp);
+    }
+    {   /* Rapid Spin: every layer on its own side, last of the three; a
+         * target it knocks out frees nothing. */
+        own_turn(b, 941, 247, 150, z_layers, idle);
+        CHECK(!b->spikes[0] && b->spikes[1] == 2 && count_text(b, "HERO blew away SPIKES!", 0) == 1);
+        own_turn(b, 941, 247, 150, NULL, idle); CHECK(count_text(b, "blew away", -1) == 0);
+        own_turn(b, 941, 247, 150, z_weak, idle); CHECK(!mark(b)->hp && b->spikes[0] == 3 && count_text(b, "blew away", -1) == 0);
+        own_turn(b, 941, 247, 202, z_bound, idle);
+        CHECK(!b->spikes[0] && !lead(b)->bound_by && !lead(b)->seeded_by && text_at(b, "blew away") > text_at(b, "shed LEECH SEED!") && text_at(b, "shed LEECH") > text_at(b, "got free"));
+        own_turn(b, 941, 247, 202, z_bound_weak, idle);
+        CHECK(!mark(b)->hp && b->spikes[0] == 2 && count_text(b, "got free", -1) == 0 && count_text(b, "shed LEECH", -1) == 0);
+        own_turn(b, 6730, 150, 247, z_layers, idle); CHECK(b->spikes[0] == 3 && !b->spikes[1]);
+    }
+    {   own_turn(b, 6731, 191, 150, NULL, idle); uint32_t h = c3_general_battle_hash(b);
+        ++b->spikes[0]; CHECK(c3_general_battle_hash(b) != h); --b->spikes[0]; ++b->spikes[1]; CHECK(c3_general_battle_hash(b) != h); --b->spikes[1];
+        CHECK(c3_general_battle_hash(b) == h);
+        c3_general_battle_mirror(b, &a); CHECK(a.spikes[0] == 1 && !a.spikes[1]);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -4453,7 +4588,8 @@ int main(void)
     check_spite(&b);
     check_role_play(&b);
     check_perish(&b);
+    check_spikes(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes ok");
     return 0;
 }

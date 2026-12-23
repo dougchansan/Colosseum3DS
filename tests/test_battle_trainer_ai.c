@@ -38,7 +38,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
         {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30},
         {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10},
-        {0x197, 20}, {0x198, 10}, {0x1CB, 20}};
+        {0x197, 20}, {0x198, 10}, {0x1CB, 20},
+        {0x1AC, 20}, {0x1AD, 5}, {0x1AE, 10}, {0x1AF, 15}, {0x1C4, 15}, {0x1C5, 10}, {0x1C6, 5}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -475,6 +476,38 @@ int main(void)
             const uint64_t from = b.rng.draws; CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); draws[v] = b.rng.draws - from;
         }
         CHECK(draws[1] == draws[0] + 2);   /* the target's scoring, then the move's */
+    }
+    {   /* Spikes (191) and Roar (46), each value code alone. */
+        static const struct { uint16_t move, only; uint8_t value, hit, see, laid, stat; int8_t stage; uint8_t identified, want; } cases[] = {
+            {191, 0x1C4, 1, 1, 1, 0, .want = 2}, {191, 0x1C5, 1, 1, 1, 1, .want = 2}, {191, 0x1C6, 1, 1, 1, 2, .want = 2}, {191, 0x1C4, 1, 1, 1, 1, .want = 1},
+            {191, 0x1C4, 0, 1, 1, 0, .want = 1}, {191, 0x1C4, 1, 1, 1, 3, .want = 0}, {191, 0x1C6, 1, 0, 1, 3, .want = 1},
+            {46, 0x1AD, 1, 1, 1, 0, .want = 1}, {46, 0x1AD, 1, 1, 1, 1, .want = 2}, {46, 0x1AE, 1, 1, 1, 2, .want = 2}, {46, 0x1AF, 1, 1, 1, 3, .want = 2}, {46, 0x1AF, 0, 1, 1, 3, .want = 1},
+            {46, 0x1AC, 1, 1, 1, 0, 0, 2, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 1, 2, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 2, 2, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 3, 2, .want = 2},
+            {46, 0x1AC, 1, 1, 1, 0, 4, 2, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 5, 6, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 6, 2, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 0, 1, .want = 1},
+            {46, 0x1AC, 1, 1, 1, 0, 6, 2, 1, .want = 1}, {46, 0x1AC, 1, 1, 0, 0, 6, 2, 1, .want = 2}, {46, 0x1AC, 1, 1, 1, 0, 5, 2, 1, .want = 2}, {46, 0x1AC, 0, 1, 1, 0, 0, 6, .want = 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            static const unsigned codes[] = {0x1AC, 0x1AD, 0x1AE, 0x1AF, 0x1C4, 0x1C5, 0x1C6};
+            for (unsigned k = 0; k < 7; ++k) if (codes[k] != cases[i].only) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0x19] = 0; row1[0xE] = 0;
+            static const struct { uint16_t id, effect; uint8_t range; } rows[] = {{191, 112, 7}, {46, 28, 0}, {6, 85, 5}};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = rows[k].range; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                b.spikes[0] = cases[i].laid; b.spikes[1] = cases[i].laid ? 0 : 3;
+                y->stages[cases[i].stat] = cases[i].stage; y->identified = cases[i].identified;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 89 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
     }
     {   /* Whom the trainer passes to: one draw among the first group with
          * anyone in it (key player 3, 1, 0, then any; part 2 first). */
