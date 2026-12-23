@@ -5388,6 +5388,134 @@ static void check_dream_eater_and_payback(C3GeneralBattle *b)
     }
 }
 
+/* The jump kicks' crash (effect 45, 0x803768FE, fn_8021C900), Triple Kick
+ * (104, 0x80377092) and what a missed roll says (fn_802284B0, fn_8022631C)
+ * (#120). */
+static Prep y_more; static unsigned y_hp;
+static void y_armor(C3GeneralBattle *b) { p_alone(b); b->info.critical = 1; mark(b)->ability = 4; if (y_more) y_more(b); }
+static void y_plain(C3GeneralBattle *b) { p_alone(b); b->info.critical = 1; if (y_more) y_more(b); }
+static void y_ghost_shield(C3GeneralBattle *b) { p_ghost(b); q_shield(b); }
+static void y_ghost_gone(C3GeneralBattle *b) { p_ghost(b); h_gone(b); }
+static void y_ghost_floor(C3GeneralBattle *b) { p_ghost(b); w_floor(b); }
+static void y_air_floor(C3GeneralBattle *b) { mark(b)->ability = 0x1A; w_floor(b); }
+static void y_small(C3GeneralBattle *b) { q_shield(b); mark(b)->hp = mark(b)->max_hp = 21; }
+static void y_tiny(C3GeneralBattle *b) { q_shield(b); mark(b)->hp = mark(b)->max_hp = 1; }
+static void y_last(C3GeneralBattle *b) { q_shield(b); lead(b)->hp = 1; }
+static void y_endures(C3GeneralBattle *b) { h_gone(b); mark(b)->protect = 2; mark(b)->hp = (uint16_t)y_hp; }
+static void y_holds(C3GeneralBattle *b) { mark(b)->protect = 2; mark(b)->hp = 2; }
+static void y_rough(C3GeneralBattle *b) { mark(b)->ability = 0x18; lead(b)->hp = 1; }
+static void y_rage(C3GeneralBattle *b) { mark(b)->rage = 1; }
+static void y_aimed(C3GeneralBattle *b) { mark(b)->locked_by = 1; mark(b)->locked_turns = 2; }
+static void y_single(C3GeneralBattle *b) { b->active_count = 1; w_floor(b); }
+static void y_soft(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 13; }
+static unsigned y_kicks(const C3GeneralBattle *b, unsigned hit[3])
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i)
+        if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 2 && b->events[i].damage && n < 3) hit[n++] = b->events[i].damage;
+    return n;
+}
+static void check_kicks(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    uint8_t *rows = pack.bytes + 128, *chart = pack.bytes + pack.types_at + 1 * 44 + 8; uint8_t was[36]; memcpy(was, chart, sizeof was);
+    CHECK(c3_general_effect_modelled(45) && c3_general_effect_modelled(104));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0);
+    h_more = NULL; guard = 0; y_more = NULL;
+    chart[7 * 2] = 0; chart[7 * 2 + 1] = 0x43; chart[13 * 2] = 0; chart[13 * 2 + 1] = 0x41;
+
+    flagged_row(33, 0, 100, 1, 0); flagged_row(136, 45, 100, 1, 0); rows[33 * 56 + 7] = rows[136 * 56 + 7] = 1;
+    for (uint32_t k = 0; k < 40; ++k) {   /* a hit is a plain one */
+        own_turn(&a, spread(k), 33, 150, y_plain, idle); own_turn(b, spread(k), 136, 150, y_plain, idle);
+        CHECK(first_damage(b) && same_turn(&a, b) && lead(b)->hp == 999);
+    }
+    unsigned missed = 0, most = 0, least = 999;
+    for (uint32_t k = 0; k < 60; ++k) {
+        /* Guarded or hidden: one draw, the damage roll; a critical hit is
+         * not asked for (Battle Armor spares the plain hit its draw). */
+        rows[33 * 56 + 4] = 0; y_more = NULL; own_turn(&a, spread(k), 33, 150, y_armor, idle); const unsigned half = first_damage(&a) / 2;
+        for (unsigned i = 0; i < 2; ++i) {
+            y_more = i ? h_gone : q_shield; own_turn(b, spread(k), 136, 150, y_plain, idle);
+            const int line = text_at(b, "HERO kept going and\ncrashed!");
+            CHECK(half > 15 && lead(b)->hp + half == 999 && !first_damage(b) && line > text_at(b, i ? "HERO's attack missed!" : "Foe FOE protected itself!") && b->events[line - 1].kind == C3_GB_EVENT_HP && b->events[line - 1].target == 0);
+        }
+        if (half > most) most = half;
+        if (half < least) least = half;
+        /* Missed by the roll: one draw more. */
+        rows[33 * 56 + 4] = 100; y_more = NULL; own_turn(&a, spread(k), 33, 150, y_armor, idle);
+        y_more = w_floor; own_turn(b, spread(k), 136, 150, y_plain, idle);
+        if (first_damage(b)) { CHECK(count_text(b, "crashed!", -1) == 0 && lead(b)->hp == 999); continue; }
+        ++missed; CHECK(lead(b)->hp + first_damage(&a) / 2 == 999 && count_text(b, "attack missed!", 2) == 1 && count_text(b, "crashed!", 0) == 1);
+    }
+    CHECK(missed > 20 && most > least);
+    y_more = q_shield; CHECK(own_draws(b, 7760, 136, 150, y_plain) == 1); y_more = h_gone; CHECK(own_draws(b, 7761, 136, 150, y_plain) == 1);
+    y_more = y_small; own_turn(b, 7762, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 - 10 && count_text(b, "crashed!", -1) == 1);
+    y_more = y_tiny; own_turn(b, 7763, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 && count_text(b, "crashed!", -1) == 1);
+    y_more = y_last; own_turn(b, 7764, 136, 150, y_plain, idle); CHECK(!lead(b)->hp && text_at(b, "crashed!") > 0 && text_at(b, "HERO fainted!") > text_at(b, "crashed!") && count_text(b, "fainted!", -1) == 1);
+    y_more = y_endures; y_hp = 21; own_turn(b, 7765, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 - 10);
+    y_hp = 1; own_turn(b, 7766, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 - 1);
+    /* A Ghost: guarded or hidden the line alone; missed or not, no crash. */
+    static const Prep pale[] = {y_ghost_shield, y_ghost_gone, p_ghost, y_ghost_floor};
+    for (unsigned i = 0; i < 4; ++i) for (uint32_t k = 0; k < 12; ++k) {
+        y_more = pale[i]; own_turn(b, spread(k), 136, 150, y_plain, idle);
+        CHECK(lead(b)->hp == 999 && !first_damage(b) && count_text(b, "crashed!", -1) == (i < 2) && count_text(b, "It doesn't affect", 2) == (i > 1) && count_text(b, "missed!", -1) == (i == 1));
+    }
+
+    {   /* What a miss says. */
+        flagged_row(91, 0, 40, 4, 0); flagged_row(157, 0, 40, 5, 4); flagged_row(39, 19, 0, 1, 0); flagged_row(45, 18, 0, 0, 4); flagged_row(57, 0, 40, 5, 6); flagged_row(165, 0, 50, 0, 0);
+        static const struct { uint16_t move; Prep more; const char *said; int always; } lines[] = {{91, y_air_floor, "makes Ground moves miss with Levitate!", 1}, {33, y_ghost_floor, "It doesn't affect", 1}, {33, w_floor, "HERO's attack missed!", 0},
+            {39, y_ghost_floor, "HERO's attack missed!", 0}, {157, w_floor, "Foe FOE avoided the attack!", 0}, {45, w_floor, "Foe FOE avoided the attack!", 0}, {57, w_floor, "Foe FOE avoided the attack!", 0},
+            {157, y_single, "HERO's attack missed!", 0}, {165, y_ghost_floor, "HERO's attack missed!", 0}};
+        for (unsigned i = 0; i < sizeof lines / sizeof *lines; ++i) {unsigned n = 0, other = 0;
+            for (uint32_t k = 0; k < 40; ++k) {
+                y_more = lines[i].more; own_turn(b, spread(k), lines[i].move, 150, y_plain, idle);
+                n += count_text(b, lines[i].said, 2); other += count_text(b, "missed!", -1) + count_text(b, "avoided", -1) + count_text(b, "doesn't affect", -1) + count_text(b, "with Levitate", -1);
+            }
+            if (lines[i].always ? n != 40 : n < 15 || n > 38) fprintf(stderr, "miss line %u: %u\n", i, n);
+            CHECK(n == other && (lines[i].always ? n == 40 : n >= 15 && n <= 38));
+        }
+    }
+    {   /* A chance rounded down to none never hits. */
+        flagged_row(91, 0, 40, 4, 0); rows[91 * 56 + 4] = 1; y_more = w_floor;
+        for (uint32_t k = 0; k < 500; ++k) {own_turn(b, spread(k), 91, 150, y_plain, idle); CHECK(!first_damage(b));}
+    }
+    {   /* Triple Kick: 10, 20, 30, each with its own rolls. */
+        unsigned lo[3], hi[3], hit[3]; flagged_row(167, 104, 10, 1, 0); rows[167 * 56 + 4] = 0; rows[33 * 56 + 4] = 0; y_more = NULL;
+        for (unsigned h = 0; h < 3; ++h) {lo[h] = 999; hi[h] = 0; rows[33 * 56 + 23] = (uint8_t)(10 * (h + 1));
+            for (uint32_t k = 0; k < 120; ++k) {
+                own_turn(&a, spread(k), 33, 150, y_armor, idle); const unsigned v = first_damage(&a); if (v < lo[h]) lo[h] = v; if (v > hi[h]) hi[h] = v;
+                if (h) continue;
+                own_turn(b, spread(k), 167, 150, y_armor, idle); CHECK(first_damage(b) == v);
+            }}
+        CHECK(hi[0] < lo[1] && hi[1] < lo[2]);
+        unsigned seen[3] = {0};
+        for (uint32_t k = 0; k < 60; ++k) {
+            own_turn(b, spread(k), 167, 150, y_armor, idle); CHECK(y_kicks(b, hit) == 3 && count_text(b, "Hit 3 time(s)!", 2) == 1);
+            for (unsigned h = 0; h < 3; ++h) {CHECK(hit[h] >= lo[h] && hit[h] <= hi[h]); seen[h] |= 1u << (hit[h] - lo[h]);}
+        }
+        CHECK((seen[1] & (seen[1] - 1u)) && (seen[2] & (seen[2] - 1u)));
+        CHECK(own_draws(b, 7770, 167, 150, y_armor) == 4 && own_draws(b, 7771, 167, 150, y_plain) == 7);
+        rows[167 * 56 + 4] = 100; CHECK(own_draws(b, 7772, 167, 150, y_armor) == 7);
+        unsigned crits = 0; for (uint32_t k = 0; k < 60; ++k) {own_turn(b, spread(k), 167, 150, y_plain, idle); crits += count_text(b, "A critical hit!", -1);}
+        CHECK(crits > 3 && crits < 30);
+        rows[167 * 56 + 4] = 50; unsigned ends[4] = {0};
+        for (uint32_t k = 0; k < 80; ++k) {
+            const unsigned drawn = own_draws(b, spread(k), 167, 150, y_armor), n = y_kicks(b, hit); char line[24]; snprintf(line, sizeof line, "Hit %u time(s)!", n);
+            ++ends[n]; CHECK(drawn == (n == 0 ? 1u : n == 3 ? 7u : 2 * n + 2) && count_text(b, "time(s)!", -1) == (n > 0) && count_text(b, line, 2) == (n > 0) && count_text(b, "missed!", -1) == (n == 0) && lead(b)->pp[0] == 29);
+        }
+        CHECK(ends[0] && ends[1] && ends[2] && ends[3]);
+        rows[167 * 56 + 4] = 1; y_more = y_aimed; own_turn(b, 7773, 167, 150, y_armor, idle); CHECK(y_kicks(b, hit) == 3);
+        rows[167 * 56 + 4] = 0;
+        y_more = y_soft; own_turn(b, 7774, 167, 150, y_armor, idle); CHECK(text_at(b, "super effective!") > 0 && text_at(b, "Hit 3 time(s)!") == text_at(b, "super effective!") + 1 && count_text(b, "super effective!", -1) == 1);
+        y_more = y_holds; own_turn(b, 7775, 167, 150, y_armor, idle); CHECK(mark(b)->hp == 1 && count_text(b, "Hit 1 time(s)!", -1) == 1);
+        y_more = w_faint; own_turn(b, 7776, 167, 150, y_armor, idle); CHECK(count_text(b, "Hit 1 time(s)!", -1) == 1 && text_at(b, "Foe FOE fainted!") > text_at(b, "Hit 1 time(s)!"));
+        typed_row(99, 81, 20, 0, 0, 0); y_more = y_rage; own_turn(b, 7777, 167, 99, y_armor, idle); CHECK(count_text(b, "RAGE is building", -1) == 3);
+        rows[167 * 56 + 6] = 1; y_more = y_rough; own_turn(b, 7778, 167, 150, y_plain, idle); CHECK(!lead(b)->hp && y_kicks(b, hit) == 1 && count_text(b, "Hit 1 time(s)!", -1) == 1);
+        rows[167 * 56 + 6] = 0; y_more = p_ghost; own_turn(b, 7779, 167, 150, y_armor, idle); CHECK(!y_kicks(b, hit) && count_text(b, "It doesn't affect", 2) == 1 && count_text(b, "time(s)!", -1) == 0);
+    }
+    y_more = NULL; memcpy(chart, was, sizeof was);
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5550,7 +5678,8 @@ int main(void)
     check_sleep_and_seals(&b);
     check_magic_coat(&b);
     check_dream_eater_and_payback(&b);
+    check_kicks(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses ok");
     return 0;
 }

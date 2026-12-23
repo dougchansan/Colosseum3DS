@@ -485,7 +485,7 @@ enum {
     E_BELLY_DRUM=142,E_STOCKPILE=160,E_SPIT_UP=161,E_SWALLOW=162,
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
     E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,E_MAGIC_COAT=183,
-    E_DREAM_EATER=8,E_SMELLING_SALT=171,E_REVENGE=185,
+    E_DREAM_EATER=8,E_SMELLING_SALT=171,E_REVENGE=185,E_CRASH=45,E_TRIPLE_KICK=104,
     E_FOCUS_PUNCH=170,   /* named for the AI alone: not modelled yet */
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
@@ -607,7 +607,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
     case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
-    case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:return 1;
+    case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:return 1;
     default:return 0;
     }
 }
@@ -1263,11 +1263,13 @@ static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
     return id==MOVE_WEATHER_BALL&&w?ball[w]:mv[2];
 }
 /* stock: 0, or for Spit Up (fn_8021C308) the Stockpile count its damage is
- * multiplied by; its script has neither a critical hit nor the random factor. */
+ * multiplied by; its script has neither a critical hit nor the random factor.
+ * critical: NULL for a hit whose script never asks for one (a crash). */
 static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,
                   unsigned power,unsigned stock,uint32_t *out,int *critical,unsigned *num,unsigned *den)
 {
-    C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r;
+    C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r;int none=0,asked=critical!=NULL;
+    if(!asked)critical=&none;
     unsigned w=weather_now(b,1);
     /* Weather Ball: Water in rain, Rock in a sandstorm, Fire in sun, Ice in
      * hail (fn_80234A0C's type table) and double power in any weather. */
@@ -1285,7 +1287,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     /* doCriticalAttackFlag: colosseum and Mt. Battle kinds have none.
      * WS_CRITICAL_CHECK: Battle Armor (4) and Shell Armor (0x4B) on the
      * defender skip the roll (no draw) and the hit is never critical. */
-    if(stock||(!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)*critical=0;
+    if(stock||!asked||(!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)*critical=0;
     else{if(!roll(b,crit_rate,&r))return 0;*critical=r==0;
         if(!*critical&&x->hyper&&id==SHADOW_RUSH){if(!roll(b,100,&r))return 0;*critical=r<90;}}
     int as=x->stages[special?2:0],ds=y->stages[special?3:1];
@@ -1669,6 +1671,60 @@ static int force_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
     mark_faced(b);sent_out(b,p,s,list[r]);
     say(b,C3_GB_EVENT_SWITCH,d,255,0,"%s was dragged out!",who(b,d));
     return enter_field(b,d);
+}
+/* fn_802284B0's roll: Gen-3 stage table over accuracy minus evasion.
+ * Weather (WS_HITCHECK's helpers): Thunder never misses in rain
+ * (fn_80229B70) and has 50 accuracy in sun; Sand Veil (8) takes the chance
+ * to 80% in a sandstorm. No draw for a sure move. 0 when the RNG fails. */
+static int hit_roll(C3GeneralBattle *b,unsigned a,unsigned d,const uint8_t *mv,unsigned effect,int *hit)
+{
+    static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
+    const C3GeneralMon *x=at(b,a),*y=at(b,d);unsigned r,hw=weather_now(b,1);
+    *hit=1;
+    /* Mean Look's script (0x803771E9) checks only Protect, never accuracy. */
+    if(!mv[4]||y->locked_by==a+1u||effect==E_OHKO||effect==E_ALWAYS_HIT||effect==E_MEAN_LOOK||effect==E_YAWN||effect==E_ROLE_PLAY||
+       effect==E_SKILL_SWAP||effect==E_VITAL_THROW||(effect==E_THUNDER&&hw==W_RAIN))return 1;
+    /* An identified target (Foresight, Odor Sleuth) has its evasion stage ignored (fn_802284B0). */
+    int st=x->stages[5]-(y->identified?0:y->stages[6]);st=st<-6?-6:st>6?6:st;
+    unsigned base=effect==E_THUNDER&&hw==W_SUN?50u:mv[4];
+    unsigned chance=base*num[st+6]/100u;
+    /* fn_802284B0: Compound Eyes x1.3, then Sand Veil, then Hustle
+     * x0.8 on a physical move. */
+    if(x->ability==AB_COMPOUND_EYES)chance=chance*130u/100u;
+    if(hw==W_SAND&&y->ability==AB_SAND_VEIL)chance=chance*80u/100u;
+    if(x->ability==AB_HUSTLE&&mv[2]<10)chance=chance*80u/100u;
+    if(!roll(b,100,&r))return 0;
+    *hit=r<chance;return 1;
+}
+/* What a miss by the roll says (fn_802284B0 asks fn_802274F0 for the types
+ * of a move with power, then fn_8022631C): Levitate's line or "doesn't
+ * affect" before the miss itself, which for a move at several Pokemon in a
+ * double battle is told of the target (0x7542). */
+static int miss_line(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,int *immune)
+{
+    const C3GeneralMon *y=at(b,d);unsigned type=move_type(b,id,mv),en,ed;
+    *immune=0;
+    if(be16(mv+22)&&id!=STRUGGLE&&id!=SHADOW_RUSH){
+        if(levitates(y,type))return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s makes Ground moves miss with Levitate!",who(b,d));
+        if(!effectiveness(p,type,y,&en,&ed)){*immune=1;return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d));}}
+    if(b->active_count==2&&(mv[3]==4||mv[3]==6))return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s avoided the attack!",who(b,d));
+    return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a));
+}
+/* Jump Kick and Hi Jump Kick (0x803768FE, fn_8021C900): their user takes
+ * half of what the kick would have done to the target, without a critical
+ * hit but with a damage roll of its own (and never more than Endure would
+ * have let through), at least 1 and at most half the target's maximum HP.
+ * A target its type cannot touch costs nothing; the line is told all the
+ * same. */
+static int crash(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,unsigned power)
+{
+    const C3GeneralMon *x=at(b,a),*y=at(b,d);uint32_t v=0;unsigned num,den;
+    if(!damage(b,p,a,d,id,mv,power,0,&v,NULL,&num,&den))return 0;
+    if(num){
+        if(y->protect==2&&v>=y->hp)v=y->hp-1u;
+        v=v/2u?v/2u:1u;if(v>y->max_hp/2u)v=y->max_hp/2u;
+        if(v&&!hurt_as(b,a,v,0,0))return 0;}
+    return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s kept going and\ncrashed!",who(b,a))&&(x->hp||faint_message(b,a));
 }
 /* A miss: Rollout's lock ends (fn_80217E20), Fury Cutter's count resets
  * (fn_80217C04); a locked Thrash's miss goes to PrintMoveMissed, whose
@@ -2170,6 +2226,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!x->stockpile){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed to SPIT UP a thing!"))return 0;continue;}
                 x->stockpile=0;}
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;
+            if(effect==E_CRASH&&!crash(b,p,a,d,id,mv,power))return 0;
             continue;}
         if(!power){int go=status_move_checks(b,p,d,effect,mv[2]);if(!go)return 0;
             if(go==3)mirror_record(b,p,a,d,chosen);
@@ -2196,6 +2253,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * accuracy roll, never-miss moves included, unless the move reaches it. */
         if(y->vanish&&!(sure&&effect!=E_MEAN_LOOK)&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;
+            if(effect==E_CRASH&&!crash(b,p,a,d,id,mv,power))return 0;
             continue;}
         /* One-hit KO moves (0x8037658B, fn_8021AC1C): the types, then Sturdy
          * (5, script 0x803797A0), then the roll, which stages, abilities and
@@ -2210,31 +2268,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!hit){if(!(able?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)):
                                say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is unaffected!",who(b,d))))return 0;
                 continue;}}
-        /* Accuracy: Gen-3 stage table over accuracy minus evasion. Weather
-         * (WS_HITCHECK's helpers): Thunder never misses in rain
-         * (fn_80229B70) and has 50 accuracy in sun; Sand Veil (8) takes
-         * the chance to 80% in a sandstorm. */
-        unsigned hw=weather_now(b,1);
-        /* Mean Look's script (0x803771E9) checks only Protect, never accuracy. */
-        if(mv[4]&&!sure&&effect!=E_OHKO&&effect!=E_ALWAYS_HIT&&effect!=E_MEAN_LOOK&&effect!=E_YAWN&&effect!=E_ROLE_PLAY&&
-           effect!=E_SKILL_SWAP&&effect!=E_VITAL_THROW&&!(effect==E_THUNDER&&hw==W_RAIN)){
-            static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
-            /* An identified target (Foresight, Odor Sleuth) has its evasion stage ignored (fn_802284B0). */
-            int st=x->stages[5]-(y->identified?0:y->stages[6]);st=st<-6?-6:st>6?6:st;
-            unsigned base=effect==E_THUNDER&&hw==W_SUN?50u:mv[4];
-            unsigned chance=base*num[st+6]/100u;
-            /* fn_802284B0: Compound Eyes x1.3, then Sand Veil, then Hustle
-             * x0.8 on a physical move. */
-            if(x->ability==AB_COMPOUND_EYES)chance=chance*130u/100u;
-            if(hw==W_SAND&&y->ability==AB_SAND_VEIL)chance=chance*80u/100u;
-            if(x->ability==AB_HUSTLE&&mv[2]<10)chance=chance*80u/100u;
-            if(!roll(b,100,&r))return 0;
-            /* Leech Seed's miss goes on to its command, which says 0x759A. */
-            if(r>=chance){
+        {int hit,immune=0;
+            if(!hit_roll(b,a,d,mv,effect,&hit))return 0;
+            if(!hit){
                 missed_lock(x,effect,locked,c.slot);
-                int said=effect==E_LEECH_SEED?say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)):
-                                              say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a));
-                if(!said)return 0;
+                /* Leech Seed's miss goes on to its command, which says 0x759A. */
+                if(!(effect==E_LEECH_SEED?say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)):
+                                          miss_line(b,p,a,d,id,mv,&immune)))return 0;
+                if(effect==E_CRASH&&!immune&&!crash(b,p,a,d,id,mv,power))return 0;
                 continue;
             }
         }
@@ -2474,12 +2515,18 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned hits=1;
         if(effect==E_MULTI_HIT){if(!roll(b,8,&r))return 0;hits=r<3?2:r<6?3:r<7?4:5;}
         if(effect==E_DOUBLE_HIT||effect==E_TWINEEDLE)hits=2;
+        /* Triple Kick (0x80377092): power 10, 20, 30, each kick with its own
+         * accuracy roll; the first that misses, or that Endure stops, ends
+         * the series. */
+        int triple=effect==E_TRIPLE_KICK;
+        if(triple)hits=3;
         unsigned landed=0;
         /* The bond mark (hitmarker 0x40): a foe's move; Explosion's user is
          * already down in the original. */
         int bound=y->bond&&a/2!=d/2&&effect!=E_EXPLOSION;
         for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||effect==E_SNORE);++h){
-            uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
+            if(triple&&h){int hit;if(!hit_roll(b,a,d,mv,effect,&hit))return 0;if(!hit)break;}
+            uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
             if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
             unsigned before=y->hp;
@@ -2495,12 +2542,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(hits>1&&before>y->hp&&!rage_builds(b,a,d))return 0;
             if(hits==1)struck=before>y->hp;
             if(hits>1&&mv[6]&&!after_hit(b,a,d,1))return 0; /* each strike touches */
+            if(triple&&y->protect==2&&hv>=before)break;
         }
         if(landed){met=d;contact=hits==1&&mv[6]&&a!=d;}
-        if(hits>1&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Hit %u time(s)!",landed))return 0;
+        if(hits>1&&!triple&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Hit %u time(s)!",landed))return 0;
         if(effect==E_OHKO&&!y->hp&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's a one-hit KO!"))return 0;
         if(num>den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's super effective!"))return 0;
         if(num<den&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It's not very effective..."))return 0;
+        /* Triple Kick counts its kicks after that line, then draws for a
+         * side effect it does not have. */
+        if(triple&&(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"Hit %u time(s)!",landed)||!roll(b,100,&r)))return 0;
         /* fn_8021C0F4: half the HP taken, at least 1, a full user's too: its
          * bar, then the line. Absorb's script (0x803760BE) turns it round for
          * Liquid Ooze; Dream Eater's (0x80376243) does not ask. */
@@ -2765,7 +2816,7 @@ static unsigned ai_effect_code(const C3BattlePack *p,unsigned type,const C3Gener
 }
 /* The estimate: the engine's damage formula at the full roll, no critical
  * hit; fixed-damage effects give their amount. */
-static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see)
+static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see,unsigned kick)
 {
     C3GeneralMon *x=at(b,a),*y=at(b,d);uint8_t row[56];const uint8_t *mv=x?mon_row(p,x,id,row):NULL;
     if(!x||!y||!mv)return 0;
@@ -2773,6 +2824,7 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     if(be16(mv+26)==E_PAIN_SPLIT)return y->hp-((unsigned)x->hp+y->hp)/2u;
     unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
     if(!power)return 0;
+    if(kick)power=kick;
     if(!effectiveness(p,type,y,&num,&den))return 0;
     /* fightTrainerAiWazaDamage089 / 144 / 026 / 081 give 0, 088 the level, 189 the HP
      * difference; 126 counts power 70, 122 power 40; 099, 196 and 190 their
@@ -2816,6 +2868,14 @@ static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,un
     /* fightTrainerAiWazaDamage171: SmellingSalt doubles on a paralysis it sees. */
     if(effect==E_SMELLING_SALT&&see&&y->status==C3_GB_PARALYSIS)return v*num/den*2u;
     return effect==E_PURSUIT?v*num/den*2u:v*num/den;
+}
+/* fightTrainerAiWazaDamage104 adds up Triple Kick's three kicks; 029 counts
+ * a move of two to five hits as three, 044 and 077 those of two. */
+static uint32_t ai_damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,int see)
+{
+    const uint8_t *mv=move_row(p,id);unsigned eff=mv?be16(mv+26):0u;
+    if(eff==E_TRIPLE_KICK)return ai_damage_at(b,p,a,d,id,see,10)+ai_damage_at(b,p,a,d,id,see,20)+ai_damage_at(b,p,a,d,id,see,30);
+    return ai_damage_at(b,p,a,d,id,see,0)*(eff==E_MULTI_HIT?3u:eff==E_DOUBLE_HIT||eff==E_TWINEEDLE?2u:1u);
 }
 /* wazaIsWazaTypeId 1 (row bytes 52..54): what the AI counts as an attack.
  * The moves with power, but for the one-hit KO ones and Focus Punch (class
@@ -2915,6 +2975,9 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             if(ai[0x15]==1&&(ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43||
                 (eff==E_DREAM_EATER&&!(ai[5]==1&&y->status==C3_GB_SLEEP))||
                 (eff==E_OHKO&&(x->level<y->level||(ai[0xC]==1&&y->ability==AB_STURDY)))))can=0x3D;}
+        /* The attacks' hit functions (Hit000 and its kin) refuse what the
+         * type cannot touch; Pain Split's and Fake Out's do not ask. */
+        if(damaging&&y&&ai[0x15]==1&&eff!=E_PAIN_SPLIT&&eff!=E_FAKE_OUT&&ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43)can=0x3D;
         /* Magic Coat (ValueMajikkukooto): on its user's first turn out. */
         if(eff==E_MAGIC_COAT&&ai[0x13]==1&&x->fresh)sc=ai_add(sc,ai_code(p,0x166));
         /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
