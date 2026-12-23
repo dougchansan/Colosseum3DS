@@ -320,6 +320,9 @@ typedef struct C3GeneralBattle {
     uint8_t safeguard[2], mist[2];
     /* Spikes laid on each side's ground (side joutai 0x4A), 0..3 layers. */
     uint8_t spikes[2];
+    /* Follow Me (side joutai 0x4D): the position + 1 the side's last user of
+     * it stood at, until the turn's end. */
+    uint8_t follow[2];
     /* What waits at a battle position, whoever stands there by then (#120).
      * Wish (joutai 0x35): 2, then 1; wish_by is the wisher's party index on
      * that side, for its name. Future Sight and Doom Desire (0x34) by the

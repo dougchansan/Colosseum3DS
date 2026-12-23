@@ -907,6 +907,38 @@ int main(void)
             CHECK(ok);
         }
     }
+    {   /* Follow Me: a foe's type against the partner 0x1A6, a key partner
+         * of kind 2 0x1A7, a listed foe 0x1A8. 2 always, 1 as often, 0 never. */
+        enum { F_WEAK = 1, F_KEY = 2, F_KEY1 = 4, F_LISTED = 8, F_NOVALUE = 16, F_UNTYPED = 32, F_NOKEY = 64, F_GONE = 128 };
+        static const struct { uint16_t only, species; uint8_t how, want; } cases[] = {
+            {0x1A6, 1, F_WEAK, 2}, {0x1A6, 1, 0, 1}, {0x1A6, 1, F_WEAK | F_NOVALUE, 1}, {0x1A6, 1, F_WEAK | F_UNTYPED, 1}, {0x1A6, 1, F_WEAK | F_GONE, 1}, {0x1A6, 0x12E, F_KEY, 1},
+            {0x1A7, 1, F_KEY, 2}, {0x1A7, 1, F_KEY1, 1}, {0x1A7, 1, F_KEY | F_NOKEY, 1}, {0x1A7, 1, F_KEY | F_GONE, 1}, {0x1A7, 1, F_WEAK, 1},
+            {0x1A8, 0x12E, 0, 0}, {0x1A8, 0xD4, 0, 0}, {0x1A8, 0x177, 0, 0}, {0x1A8, 0x176, 0, 1}, {0x1A8, 0x12E, F_NOVALUE, 1}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42, 0x1A6, 0x1A7, 0x1A8};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how; load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] != cases[i].only ? 0 : codes[k] == 0x1A8 ? (uint32_t)-10 : 20);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40, *types = pack.bytes + pack.types_at;
+            row1[0x13] = !(how & F_NOVALUE); row1[0x15] = row1[5] = row1[0xC] = row1[0xE] = 1; row1[0xB] = !(how & F_UNTYPED); row1[4] = !(how & F_NOKEY); row1[0x19] = 0;
+            for (unsigned d = 0; d < 18; ++d) { p16(types + 14 * 44 + 8 + d * 2, d == 1 ? 0x41 : 0x3F); p16(types + 3 * 44 + 8 + d * 2, 0x3F); }
+            for (unsigned k = 0; k < 2; ++k) {uint8_t *m = pack.bytes + 128 + (k ? 6 : 266) * 56; memset(m, 0, 56); m[1] = 10; m[3] = 5; m[4] = 100; p16(m + 26, k ? 85 : 172);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                b.active_count = 2; b.party_count[1] = 2; b.active[1][1] = b.active[1][0] ? 0 : 1; b.active[0][1] = 255;
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *o = &b.party[1][b.active[1][1]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k; *o = *f;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 266; f->moves[1] = 6; f->pp[0] = f->pp[1] = 10; f->ability = 0; f->types[0] = f->types[1] = 1; f->key_player = 2;
+                memset(o->moves, 0, sizeof o->moves); o->moves[0] = 6; o->pp[0] = 10; o->ability = 0; o->types[0] = o->types[1] = how & F_WEAK ? 1 : 3; o->key_player = how & F_KEY ? 2 : how & F_KEY1 ? 1 : 0; if (how & F_GONE) o->hp = 0;
+                y->types[0] = 3; y->types[1] = 14; y->species = cases[i].species;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            const int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 103 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
     {   /* Beat Up counts as every living member of the side, 3 each here
          * (40 x 10 x 22 / 100 / 50 + 2), against an attack worth 5 or 7. */
         static const struct { uint8_t attack, how, want; } cases[] = {{18, 0, 2}, {29, 0, 0}, {18, 1, 0}, {18, 2, 2}, {18, 4, 2}};

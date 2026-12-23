@@ -6364,9 +6364,168 @@ static void check_metronome_sleep_talk(C3GeneralBattle *b)
     for (unsigned i = 0; i < pack.moves; ++i) { rows[i * 56 + 12] = keep[0][i]; rows[i * 56 + 15] = keep[1][i]; }
 }
 
-int main(void)
+/* Follow Me (266, fn_802165B4) and the target of an Encore. The foe at 2
+ * draws the hero's moves: fm_at sets its side's position + 1 beforehand. */
+static uint8_t fm_at; static Prep fm_more;
+static void fm_turn(C3GeneralBattle *b, uint32_t seed, uint16_t move, unsigned target, Prep prep)
 {
-    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
+    const unsigned sp[4] = {50, 40, 90, 30}; setup(b, seed, sp, 2);
+    foes_use(b, 150); lead(b)->moves[0] = move; partner(b)->moves[1] = 150; b->follow[1] = fm_at;
+    if (prep) prep(b);
+    if (fm_more) fm_more(b);
+    const C3GeneralCommand c[2] = {{0, 0, (uint8_t)target}, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static void fm_again(C3GeneralBattle *b, unsigned target)
+{ const C3GeneralCommand c[2] = {{0, 0, (uint8_t)target}, {0, 1, 0}}; for (unsigned q = 0; q < 4; ++q) { C3GeneralMon *m = &b->party[q / 2][b->active[q / 2][q % 2]]; if (m->hp) m->hp = m->max_hp; } b->follow[1] = fm_at; CHECK(c3_general_battle_turn(b, &pack, c, error)); }
+static unsigned fm_hurt(const C3GeneralBattle *b)
+{ unsigned k = 0; for (unsigned q = 0; q < 4; ++q) k |= hp_lost(b, q) ? 1u << q : 0; return k; }
+static unsigned fm_aim(const C3GeneralBattle *b, uint16_t id)
+{ for (uint32_t i = 0; i < b->event_count; ++i) if (b->events[i].kind == C3_GB_EVENT_MOVE && b->events[i].actor == 0 && b->events[i].move == id) return b->events[i].target; return 255; }
+static void fm_user(C3GeneralBattle *b) { mark(b)->moves[0] = 266; }
+static void fm_users(C3GeneralBattle *b) { mark(b)->moves[0] = other_foe(b)->moves[0] = 266; }
+static void fm_mate(C3GeneralBattle *b) { partner(b)->moves[1] = 266; partner(b)->stats[5] = 200; foes_use(b, 1); }
+static void fm_down(C3GeneralBattle *b) { mark(b)->hp = 0; }
+static void fm_lone(C3GeneralBattle *b) { partner(b)->hp = 0; }
+static void fm_one(C3GeneralBattle *b) { partner(b)->hp = other_foe(b)->hp = 0; }
+static void fm_foe(C3GeneralBattle *b) { other_foe(b)->hp = 0; }
+static void fm_ghost(C3GeneralBattle *b) { lead(b)->types[0] = 7; }
+static void fm_sun(C3GeneralBattle *b) { b->weather = 1; b->weather_turns = 5; }
+static void fm_encored(C3GeneralBattle *b) { lead(b)->encore_move = lead(b)->moves[0]; lead(b)->encore_slot = 0; lead(b)->encore_turns = 5; }
+static void fm_encored_lone(C3GeneralBattle *b) { fm_encored(b); fm_one(b); }
+static void fm_encored_pair(C3GeneralBattle *b) { fm_encored(b); fm_foe(b); }
+static void fm_encored_alone(C3GeneralBattle *b) { fm_encored(b); fm_lone(b); }
+static void fm_struck(C3GeneralBattle *b) { other_foe(b)->moves[0] = 2; other_foe(b)->stats[5] = 80; }
+static void fm_struck_down(C3GeneralBattle *b) { fm_struck(b); other_foe(b)->hp = 1; partner(b)->moves[0] = partner(b)->moves[1] = 5; partner(b)->stats[5] = 70; }
+static void fm_bide(C3GeneralBattle *b, unsigned by) { C3GeneralMon *m = lead(b); m->moves[0] = 117; m->bide = 1; m->bide_count = 1; m->bide_damage = 40; m->bide_by = (uint8_t)by; }
+static void fm_bide_gone(C3GeneralBattle *b) { fm_bide(b, 2); fm_lone(b); }
+static void fm_bide_up(C3GeneralBattle *b) { fm_bide(b, 4); }
+static void fm_coat(C3GeneralBattle *b) { mark(b)->coat = 1; }
+static void fm_coat_mate(C3GeneralBattle *b) { fm_coat(b); b->follow[0] = 2; }
+static void fm_slept(C3GeneralBattle *b) { lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; other_foe(b)->stats[5] = 80; }
+static void fm_tired(C3GeneralBattle *b) { lead(b)->recharge = 1; other_foe(b)->stats[5] = 80; }
+static void fm_pool(C3GeneralBattle *b) { partner(b)->moves[0] = 4; for (unsigned i = 1; i < 4; ++i) partner(b)->moves[i] = 150; }
+static void check_follow_me(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; uint8_t *rows = pack.bytes + 128; unsigned seen;
+    CHECK(c3_general_effect_modelled(172)); typed_row(266, 172, 0, 0, 5, 100); rows[266 * 56] = 3; typed_row(150, 85, 0, 0, 5, 0);
+    typed_row(1, 0, 40, 0, 0, 0); typed_row(2, 0, 40, 0, 1, 0); typed_row(3, 0, 40, 0, 4, 0); typed_row(6, 0, 40, 0, 6, 0); typed_row(7, 0, 40, 0, 3, 0);
+    {   /* The line, the state until the turn's end, the last user of a side; the hero's side draws nothing of its own. */
+        fm_turn(b, 8400, 1, 3, fm_user); const int at = text_at(b, "Foe FOE became the center\nof attention!");
+        CHECK(uses_of(b, 2, 266) == 1 && at > 0 && b->events[at].actor == 2 && fm_hurt(b) == 4 && fm_aim(b, 1) == 2 && !b->follow[0] && !b->follow[1] && mark(b)->own_pp[0] == 29);
+        fm_turn(b, 8401, 1, 2, fm_users); CHECK(count_text(b, "center\nof attention!", -1) == 2 && fm_hurt(b) == 8);
+        unsigned both = 0; for (uint32_t k = 0; k < 20; ++k) { fm_turn(b, spread(k), 1, 3, fm_mate); CHECK(!hp_lost(b, 0) && hp_lost(b, 1) && hp_lost(b, 3) && !hp_lost(b, 2)); fm_turn(b, spread(k), 1, 3, NULL); foes_use(b, 1); fm_again(b, 3); both |= fm_hurt(b); }
+        CHECK((both & 3) == 3);
+    }
+    {   /* What is redirected, by range and target: bits of who was hurt. */
+        static const struct { uint16_t id; uint8_t target, at, hurt; Prep prep; } cases[] = {
+            {1, 3, 3, 4, NULL}, {1, 2, 3, 4, NULL}, {1, 1, 3, 4, NULL}, {1, 3, 0, 8, NULL}, {1, 1, 0, 2, NULL}, {1, 2, 4, 8, NULL}, {2, 3, 3, 8, NULL}, {2, 1, 3, 2, NULL}, {3, 3, 3, 12, NULL}, {6, 3, 3, 14, NULL},
+            {1, 3, 3, 8, fm_down}, {1, 1, 3, 2, fm_down}, {1, 3, 3, 4, fm_lone}, {1, 2, 3, 4, fm_one}, {1, 1, 3, 4, fm_foe}, {1, 1, 0, 4, fm_lone}, {2, 1, 3, 4, fm_lone}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (uint32_t k = 0; k < 6; ++k) {
+            fm_at = cases[i].at; fm_turn(b, spread(k) + i, cases[i].id, cases[i].target, cases[i].prep);
+            if (fm_hurt(b) != cases[i].hurt) fprintf(stderr, "follow case %u: %x\n", i, fm_hurt(b));
+            CHECK(fm_hurt(b) == cases[i].hurt);
+        }
+        fm_at = 3; seen = 0; for (uint32_t k = 0; k < 20; ++k) { fm_turn(b, spread(k), 7, 2, NULL); seen |= fm_hurt(b); } CHECK(seen == 12);
+        /* A partner that is gone: the first foe, no draw. */
+        fm_at = 0; fm_turn(b, 8402, 1, 2, fm_lone); const uint64_t plain = b->rng.draws; fm_turn(b, 8402, 1, 1, fm_lone); CHECK(b->rng.draws == plain);
+        /* The redirect draws nothing. */
+        fm_at = 3; fm_turn(b, 8402, 1, 3, fm_lone); CHECK(b->rng.draws == plain);
+    }
+    {   /* Moves with a path of their own. */
+        typed_row(174, 109, 0, 9, 0, 0); typed_row(248, 148, 80, 14, 0, 0); typed_row(262, 168, 0, 17, 0, 0); typed_row(92, 33, 0, 3, 0, 0);
+        fm_turn(b, 8403, 174, 3, fm_ghost); CHECK(mark(b)->cursed && !other_foe(b)->cursed);
+        fm_turn(b, 8403, 174, 3, NULL); CHECK(!mark(b)->cursed && lead(b)->stages[0] == 1 && lead(b)->stages[4] == -1 && fm_aim(b, 174) == 0);
+        fm_turn(b, 8404, 248, 3, NULL); CHECK(b->future[2] && !b->future[3]);
+        fm_turn(b, 8405, 262, 3, NULL); CHECK(mark(b)->stages[0] == -2 && !other_foe(b)->stages[0]);
+        fm_turn(b, 8406, 92, 3, NULL); CHECK(mark(b)->status == C3_GB_TOXIC && !other_foe(b)->status);
+        /* Conversion 2's record of a move that sleep stopped is the redirected target's. */
+        fm_turn(b, 8407, 1, 3, fm_slept); CHECK(mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move);
+        fm_turn(b, 8407, 1, 3, fm_tired); CHECK(count_text(b, "must recharge!", 0) == 1 && mark(b)->landed_move == 0xFFFFu && !other_foe(b)->landed_move);
+        fm_at = 4; fm_turn(b, 8407, 1, 2, fm_tired); CHECK(!mark(b)->landed_move && other_foe(b)->landed_move == 0xFFFFu);
+        fm_at = 0; fm_turn(b, 8407, 1, 3, fm_slept); CHECK(!mark(b)->landed_move && other_foe(b)->landed_move == 0xFFFFu);
+    }
+    {   /* A charge turn is not drawn, its attack is, and Solar Beam in the sun. A lock keeps who its first turn struck. */
+        typed_row(76, 151, 40, 12, 0, 0); typed_row(205, 117, 30, 5, 0, 0); typed_row(150, 85, 0, 0, 5, 0);
+        fm_at = 3; fm_turn(b, 8408, 76, 3, NULL); CHECK(!fm_hurt(b) && lead(b)->charge && lead(b)->charge_target == 3 && fm_aim(b, 76) == 3);
+        a = *b; fm_again(b, 2); CHECK(fm_hurt(b) == 4 && fm_aim(b, 76) == 2);
+        *b = a; fm_at = 0; fm_again(b, 2); CHECK(fm_hurt(b) == 8);
+        fm_at = 3; fm_turn(b, 8409, 76, 3, fm_sun); CHECK(fm_hurt(b) == 4 && !lead(b)->charge);
+        fm_turn(b, 8410, 205, 3, NULL); CHECK(fm_hurt(b) == 4 && lead(b)->rampage && lead(b)->lock_target == 2);
+        fm_at = 0; fm_again(b, 3); CHECK(fm_hurt(b) == 4 && lead(b)->rollout == 2);
+        /* Drawn away later, it comes back. */
+        fm_at = 4; fm_again(b, 2); CHECK(fm_hurt(b) == 8 && lead(b)->rollout == 3 && lead(b)->lock_target == 2);
+        fm_at = 0; fm_again(b, 3); CHECK(fm_hurt(b) == 4 && lead(b)->rollout == 4);
+        /* Its chosen target gone, the lock takes who was struck. */
+        fm_turn(b, 8411, 205, 2, fm_down); CHECK(fm_hurt(b) == 8 && lead(b)->lock_target == 3);
+    }
+    {   /* A locked Thrash (range 3) is not drawn in. */
+        typed_row(37, 27, 40, 0, 3, 0); seen = 0; fm_at = 3;
+        for (uint32_t k = 0; k < 20; ++k) { fm_turn(b, spread(k), 37, 2, NULL); CHECK(lead(b)->rampage == 1); fm_again(b, 2); seen |= fm_hurt(b); } CHECK(seen == 12);
+        fm_at = 0; seen = 0; for (uint32_t k = 0; k < 20; ++k) { fm_turn(b, spread(k), 7, 1, fm_lone); seen |= fm_hurt(b); } CHECK(seen == 12);
+    }
+    {   /* A called move: the draw for its target is made all the same. */
+        typed_row(274, 180, 0, 0, 1, 0); for (unsigned i = 0; i < pack.moves; ++i) rows[i * 56 + 14] = i == 4; seen = 0;
+        static const uint8_t effects[3] = {0, 117, 151};
+        for (unsigned e = 0; e < 3; ++e) { typed_row(4, effects[e], 40, 0, 0, 0); rows[4 * 56 + 14] = 1;
+            for (uint32_t k = 0; k < 12; ++k) {
+                fm_at = 0; fm_turn(&a, spread(k), 274, 2, fm_pool); fm_at = 3; fm_turn(b, spread(k), 274, 2, fm_pool); const unsigned drawn = fm_aim(&a, 4);
+                CHECK(uses_of(b, 0, 4) == 1 && fm_aim(b, 4) == 2 && a.rng.draws == b->rng.draws); seen |= 1u << drawn;
+                CHECK(fm_hurt(b) == (e == 2 ? 0u : 4u) && (e != 1 || lead(b)->lock_target == 2) && (e != 2 || (lead(b)->charge_target == 2 && lead(&a)->charge_target == drawn)));
+            } }
+        CHECK(seen == 12); seen = 0; typed_row(4, 0, 40, 0, 3, 0); rows[4 * 56 + 14] = 1;
+        for (uint32_t k = 0; k < 12; ++k) { fm_turn(b, spread(k), 274, 2, fm_pool); seen |= fm_hurt(b); } CHECK(seen == 12);
+    }
+    {   /* Counter needs its hitter up, and then strikes the one that draws. */
+        typed_row(68, 89, 1, 1, 1, 0); rows[68 * 56] = 0xFB; typed_row(5, 0, 40, 0, 4, 0); unsigned hit = 0, gone = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            fm_at = 3; fm_turn(b, spread(k), 68, 2, fm_struck); if (hp_lost(b, 0)) { ++hit; CHECK(hp_lost(b, 2) == 2 * hp_lost(b, 0) && !hp_lost(b, 3)); }
+            fm_at = 0; fm_turn(b, spread(k), 68, 2, fm_struck); if (hp_lost(b, 0)) CHECK(hp_lost(b, 3) == 2 * hp_lost(b, 0) && !hp_lost(b, 2));
+            fm_at = 3; fm_turn(b, spread(k), 68, 2, fm_struck_down); if (hp_lost(b, 0)) { ++gone; CHECK(!lost_by(b, 2, 0) && count_text(b, "But it failed!", 0) == 1); }
+        }
+        CHECK(hit > 3 && gone > 3);
+        /* Bide: only when its hitter is gone, after the draw. */
+        typed_row(117, 26, 1, 0, 5, 0); seen = 0;
+        for (uint32_t k = 0; k < 12; ++k) {
+            fm_at = 3; fm_turn(b, spread(k), 117, 2, fm_bide_gone); CHECK(fm_hurt(b) == 4 && hp_lost(b, 2) == 80); const uint64_t n = b->rng.draws;
+            fm_at = 0; fm_turn(b, spread(k), 117, 2, fm_bide_gone); seen |= fm_hurt(b); CHECK(b->rng.draws == n);
+            fm_at = 3; fm_turn(b, spread(k), 117, 2, fm_bide_up); CHECK(fm_hurt(b) == 8);
+        }
+        CHECK(seen == 12);
+        /* Magic Coat sends it back at the one that draws on the first user's side. */
+        rows[92 * 56 + 8] = 1; fm_at = 0; fm_turn(b, 8412, 92, 2, fm_coat); CHECK(lead(b)->status == C3_GB_TOXIC && !partner(b)->status);
+        fm_turn(b, 8412, 92, 2, fm_coat_mate); CHECK(!lead(b)->status && partner(b)->status == C3_GB_TOXIC && !mark(b)->status);
+    }
+    {   /* An Encore's target: drawn each turn while two others are out, a foe's only, then drawn in. */
+        fm_at = 0; fm_turn(&a, 8413, 1, 2, NULL); const uint64_t plain = a.rng.draws;
+        for (unsigned t = 1; t < 4; ++t) { seen = 0; for (uint32_t k = 0; k < 16; ++k) { fm_turn(b, spread(k), 1, t, fm_encored); seen |= fm_hurt(b); CHECK(b->rng.draws == plain + 1); } CHECK(seen == 12); }
+        seen = 0; for (uint32_t k = 0; k < 16; ++k) { fm_turn(b, spread(k), 1, 2, fm_encored_alone); seen |= fm_hurt(b); } CHECK(seen == 12);
+        fm_turn(&a, 8414, 1, 2, fm_one); fm_turn(b, 8414, 1, 2, fm_encored_lone); CHECK(fm_hurt(b) == 4 && b->rng.draws == a.rng.draws);
+        fm_turn(&a, 8414, 1, 2, fm_foe); fm_turn(b, 8414, 1, 1, fm_encored_pair); CHECK(fm_hurt(b) == 4 && b->rng.draws == a.rng.draws + 1);
+        fm_turn(&a, 8415, 2, 3, NULL); fm_turn(b, 8415, 2, 3, fm_encored); CHECK(fm_hurt(b) == 4 && b->rng.draws == a.rng.draws);   /* range 1: the first foe */
+        fm_turn(b, 8415, 2, 1, fm_encored); CHECK(fm_hurt(b) == 4);
+        seen = 0; for (uint32_t k = 0; k < 16; ++k) { fm_turn(b, spread(k), 7, 2, fm_encored); seen |= fm_hurt(b); CHECK(b->rng.draws == plain + 1); } CHECK(seen == 12);
+        seen = 0; for (uint32_t k = 0; k < 20; ++k) { fm_turn(b, spread(k), 37, 2, NULL); fm_encored(b); fm_again(b, 2); seen |= fm_hurt(b); } CHECK(seen == 12);
+        /* A Curse on oneself is not drawn for; Struggle is not an Encore's. */
+        fm_turn(&a, 8417, 174, 2, NULL); fm_turn(b, 8417, 174, 2, fm_encored); CHECK(b->rng.draws == a.rng.draws && lead(b)->stages[0] == 1 && !mark(b)->cursed && !other_foe(b)->cursed);
+        typed_row(165, 0, 40, 9, 0, 0); { const unsigned sp[4] = {50, 40, 90, 30}; const C3GeneralCommand c[2] = {{0, 4, 3}, {0, 1, 0}}; setup(b, 8418, sp, 2); foes_use(b, 150); partner(b)->moves[1] = 150; fm_encored(b); for (unsigned i = 0; i < 4; ++i) lead(b)->pp[i] = 0; CHECK(c3_general_battle_turn(b, &pack, c, error) && uses_of(b, 0, 165) == 1 && fm_hurt(b) == 9); }
+        fm_at = 3; for (uint32_t k = 0; k < 8; ++k) { fm_turn(b, spread(k), 1, 3, fm_encored); CHECK(fm_hurt(b) == 4 && b->rng.draws == plain + 1); }
+        /* The action is built anew with that target: a charge and a lock keep it. */
+        for (uint32_t k = 0; k < 8; ++k) {
+            fm_turn(b, spread(k), 76, 3, fm_encored); CHECK(!fm_hurt(b) && lead(b)->charge_target == 2 && fm_aim(b, 76) == 2);
+            fm_turn(b, spread(k), 205, 3, fm_encored); CHECK(fm_hurt(b) == 4 && lead(b)->lock_target == 2);
+        }
+        fm_at = 0; seen = 0; for (uint32_t k = 0; k < 16; ++k) { fm_turn(b, spread(k), 205, 2, NULL); fm_encored(b); fm_again(b, 2); seen |= fm_hurt(b); CHECK(lead(b)->rollout == 2); } CHECK(seen == 12);
+    }
+    {   /* State: the hash and the other player's view. */
+        fm_turn(b, 8416, 150, 2, NULL); const uint32_t h = c3_general_battle_hash(b); b->follow[1] = 4; CHECK(c3_general_battle_hash(b) != h);
+        c3_general_battle_mirror(b, &a); CHECK(a.follow[0] == 2 && !a.follow[1]); b->follow[0] = 1; const uint32_t g = c3_general_battle_hash(b);
+        c3_general_battle_mirror(b, &a); CHECK(a.follow[0] == 2 && a.follow[1] == 3); c3_general_battle_mirror(&a, &a); CHECK(c3_general_battle_hash(&a) == g);
+    }
+    fm_at = 0;
+}
+
+int main(void)
+{    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
     move_row(1, 0, 0, 1);    /* TACKLE stand-in: power 1 so nobody faints */
     move_row(2, 0, 0, 1);
@@ -6533,6 +6692,7 @@ int main(void)
     check_conversion_2(&b);
     check_beat_up(&b);
     check_metronome_sleep_talk(&b);
+    check_follow_me(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;

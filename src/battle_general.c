@@ -495,7 +495,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,E_FOLLOW_ME=172,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -618,7 +618,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:case E_FOLLOW_ME:return 1;
     default:return 0;
     }
 }
@@ -1510,9 +1510,23 @@ static int absorbs(C3GeneralBattle *b,const C3BattlePack *p,unsigned d,uint16_t 
     }
     return 0;
 }
+/* The Follow Me user (fightGetFollowMeTarget) on the side facing a, up. */
+static unsigned follower(C3GeneralBattle *b,unsigned a)
+{unsigned q=b->follow[1u-a/2u];return q&&alive(b,q-1u)?q-1u:NO_MON;}
+/* fn_8022B2CC with its last argument set: a move of range 0 goes to that
+ * Pokemon, whatever it was aimed at (the attacker's partner too). */
+static uint8_t followed(C3GeneralBattle *b,unsigned a,unsigned target)
+{unsigned q=follower(b,a);return (uint8_t)(q!=NO_MON?q:target);}
+/* fn_802128D0: whether a's own move mv is open to that this turn. A charge
+ * turn is not, but for a Solar Beam that needs none. */
+static int drawn_in(const C3GeneralBattle *b,const C3GeneralMon *x,const uint8_t *mv,unsigned charged)
+{
+    uint16_t e=be16(mv+26);
+    return mv[3]==0&&!(e==E_CURSE&&!is_ghost(x))&&(charged||!two_turn(e)||(e==E_SOLARBEAM&&weather_now(b,1)==W_SUN));
+}
 /* fn_8022B2CC on the move's range ID (+3): 0 and 1 one chosen Pokemon,
  * 3 a random foe, 4 both foes, 6 every other Pokemon, 2/5/7 the user or
- * its side. A chosen target that is gone falls to a random live foe
+ * its side. A chosen foe that is gone falls to a random live foe
  * (fightFloorGetFightOutPokemonPtrRandom, one draw) when two remain, else
  * the one left. Returns -1 on an RNG failure. */
 static int targets_of(C3GeneralBattle *b,unsigned a,unsigned range,unsigned chosen,uint8_t list[3])
@@ -1526,7 +1540,8 @@ static int targets_of(C3GeneralBattle *b,unsigned a,unsigned range,unsigned chos
     }
     if(range!=3&&chosen<4&&alive(b,chosen)&&chosen!=a){list[0]=(uint8_t)chosen;return 1;}
     if(!nf)return 0;
-    if(nf==1){list[0]=(uint8_t)foes[0];return 1;}
+    /* Its own partner chosen and gone: the first foe up, no draw. */
+    if(nf==1||(range!=3&&chosen<4&&chosen/2==a/2)){list[0]=(uint8_t)foes[0];return 1;}
     if(!roll(b,nf,&r))return -1;
     list[0]=(uint8_t)foes[r];return 1;
 }
@@ -1868,7 +1883,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* A move stopped before it starts leaves no last move (#120). */
     const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
     x->last_move=0xFFFFu;
-    if(x->recharge){x->recharge=0;landing_guess(b,land,0,c.target);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
+    if(x->recharge){x->recharge=0;landing_guess(b,land,0,followed(b,a,c.target));return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
     /* The attack turn of a two-turn move (#102) runs the stored move at its
      * stored target, with no PP and no Hyper Mode check. The hidden state
      * ends as the Pokemon acts: sleep, a flinch, confusion or paralysis
@@ -1884,14 +1899,21 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(!charged&&x->bide){c.kind=0;c.slot=(uint8_t)(x->bide-1u);charged=x->bide;biding=1;}
     uint16_t called=charged?x->called_move:0;   /* the locks' stored move */
     x->charge=0;x->vanish=0;
-    /* Encore (fight_range 80211A00 :10153): any move but Struggle becomes
-     * the Encore slot's, at a foe (the command's when it is a foe still up). */
-    if(!charged&&x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move&&c.slot!=(x->encore_slot&3u)){
-        c.slot=(uint8_t)(x->encore_slot&3u);
-        if(c.target>=4||c.target/2==a/2||!alive(b,c.target)){unsigned foe=(1u-a/2u)*2u;
-            c.target=(uint8_t)(alive(b,foe)?foe:foe+1u);}
+    /* Encore (fn_802128D0, fight_range 80211A00 :10153): any move but
+     * Struggle becomes the Encore slot's and picks its target again,
+     * whatever was chosen, a locked move too: at range 0 a random foe (one
+     * draw) while two or more others are out, else the first one up. Follow
+     * Me is asked at once, a charge turn too, and a lock keeps what it says.
+     * Range 3 draws as it strikes. */
+    if(x->encore_turns&&c.slot<4&&x->moves[x->encore_slot&3u]==x->encore_move){
+        if(!charged)c.slot=(uint8_t)(x->encore_slot&3u);
+        const uint8_t *em=move_row(p,x->encore_move);unsigned foes[2],nf=0,foe=(1u-a/2u)*2u;
+        for(unsigned i=0;i<2;++i)if(alive(b,foe+i))foes[nf++]=foe+i;
+        if(em&&nf&&em[3]!=3){int own=be16(em+26)==E_CURSE&&!is_ghost(x);
+            c.target=(uint8_t)foes[0];
+            if(em[3]==0&&!own&&nf+(unsigned)alive(b,a^1u)>=2){if(!roll(b,nf,&r))return 0;c.target=followed(b,a,foes[r]);}}
     }
-    {const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],c.target);}
+    {const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],drawn_in(b,x,first,charged)?followed(b,a,c.target):c.target);}
     /* Canceller case 1: during an uproar a sleeper wakes at once (0x759F)
      * and goes on to its move. */
     if(x->status==C3_GB_SLEEP&&kept_awake(b,x)){x->status=0;x->status_turns=0;
@@ -1957,7 +1979,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(energy&&!alive(b,aim)){unsigned all[3],foes[2],na=0,nf=0;
             for(unsigned q=0;q<4;++q)if(q!=a&&alive(b,q)){all[na++]=q;if(q/2!=a/2)foes[nf++]=q;}
             aim=NO_MON;
-            if(na){if(!roll(b,na>1?nf:na,&r))return 0;aim=na>1?foes[r]:all[r];}}
+            if(na){if(!roll(b,na>1?nf:na,&r))return 0;aim=na>1?foes[r]:all[r];aim=followed(b,a,aim);}}
         if(!energy||aim==NO_MON)
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s unleashed energy!",who(b,a))&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     }
@@ -1989,6 +2011,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
     /* fn_8022B2CC (:140): the Curse of any but a Ghost is aimed at its user. */
     if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
+    /* Follow Me: the move's target from here on (fightFloorSetStatus 0x43
+     * writes it into the action), so a lock that starts now keeps it. */
+    if(drawn_in(b,x,mv,charged))c.target=followed(b,a,c.target);
     /* Snore in its user's sleep (0x80376ED8): 0x759C before the attack
      * string, but for a Soundproof target, which has blocked it by then. */
     if(be16(mv+26)==E_SNORE&&x->status==C3_GB_SLEEP){
@@ -2049,7 +2074,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         else{unsigned foes[2],nf=0;
             for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-a/2u)*2u+i;if(alive(b,q))foes[nf++]=q;}
             c.target=nf?(uint8_t)foes[0]:255;aimed=1;
-            if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
+            if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}
+            if(cm[3]==0)c.target=followed(b,a,c.target);}   /* after the draw */
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         /* The called move's own PP test (0x7662); none is taken from it. */
         if(talk&&!x->pp[c.slot]&&cid!=SHADOW_RUSH)
@@ -2362,6 +2388,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_CALM_MIND:return change_stage(b,a,2,1)&&change_stage(b,a,3,1);
         case E_DRAGON_DANCE:return change_stage(b,a,0,1)&&change_stage(b,a,4,1);
         case E_COSMIC_POWER:return change_stage(b,a,1,1)&&change_stage(b,a,3,1);
+        /* Follow Me (fn_802165B4, 0x75D5): never fails; the side's last
+         * user of it counts. */
+        case E_FOLLOW_ME:b->follow[a/2]=(uint8_t)(a+1u);
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s became the center\nof attention!",who(b,a));
         case E_SPLASH:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
         default:return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But nothing happened!");
         }
@@ -2374,7 +2404,8 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_COUNTER||effect==E_MIRROR_COAT){int phys=effect==E_COUNTER;
         unsigned got=phys?x->hit_physical:x->hit_special,by=phys?x->hit_physical_by:x->hit_special_by;
         if(!got||!by||(by-1u)/2u==a/2u||!alive(b,by-1u))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-        list[0]=(uint8_t)(by-1u);n=1;}
+        /* A Follow Me user takes it in the hitter's place. */
+        list[0]=followed(b,a,by-1u);n=1;}
     /* A locked turn's target was drawn as the action was built. */
     else if((locked||(aimed&&range==3))&&c.target<4&&c.target/2u!=a/2u&&alive(b,c.target)){list[0]=(uint8_t)c.target;n=1;}
     else if(biding){list[0]=(uint8_t)aim;n=1;}
@@ -2421,6 +2452,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!passed)x->last_move=before_last;   /* as with Snatch */
             land->a=d;
             a=d;x=y;x->last_move=chosen=id;
+            back=followed(b,a,back);   /* fn_8021D40C case 1 */
             list[0]=(uint8_t)back;n=1;
             if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
             t=-1;continue;}
@@ -3334,6 +3366,16 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *f=at(b,(1-pos/2)*2+i);
                 if(f&&f->hp&&(f->species==0x12E||f->species==0xD4||f->species==0x177)){sc=ai_add(sc,ai_code(p,0x1AA));break;}}
             if(x->last_move==id)sc=ai_add(sc,ai_code(p,0x1AB));}
+        /* Follow Me (ValueKonoyubitomare): a type of a foe out strikes the
+         * partner hard; the partner is a key Pokemon of kind 2; a foe out
+         * is NINJASK, SCIZOR or GOREBYSS. Never refused. */
+        if(eff==E_FOLLOW_ME&&ai[0x13]==1){const C3GeneralMon *o=at(b,pos^1u);int weak=0,listed=0;
+            for(unsigned i=0;i<b->active_count;++i){const C3GeneralMon *f=at(b,(1-pos/2)*2+i);if(!f||!f->hp)continue;
+                listed|=f->species==0x12E||f->species==0xD4||f->species==0x177;
+                for(unsigned j=0;o&&o->hp&&j<2;++j)weak|=ai_type_against(p,ai,f->types[j],o,(int16_t)be16(mv+22))==0x41;}
+            if(weak)sc=ai_add(sc,ai_code(p,0x1A6));
+            if(o&&o->hp&&ai[4]==1&&o->key_player==2)sc=ai_add(sc,ai_code(p,0x1A7));
+            if(listed)sc=ai_add(sc,ai_code(p,0x1A8));}
         /* Belly Drum (ValueHaradaiko, Hit142): the stages' sum against AI
          * +0xF, a partner with Follow Me, the user at half its HP. */
         if(eff==E_BELLY_DRUM){int sum=0,low=x->hp<=x->max_hp/2u;for(unsigned j=0;j<7;++j)sum+=6+x->stages[j];
@@ -4067,6 +4109,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
      * Light Screen, Mist, Safeguard. Reflect, Light Screen and Mist end
      * with 0x7598 "{20}'s {0d} wore off!", Safeguard with 0x757E. */
     static const char *const screen[2]={"REFLECT","LIGHT SCREEN"};
+    b->follow[0]=b->follow[1]=0;   /* fn_80213270, both sides */
     for(unsigned k=0;k<2;++k)for(unsigned s=0;s<2;++s)if(b->screens[s][k]&&!--b->screens[s][k])
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s's %s wore off!",side_word(b,s),screen[k]);
     for(unsigned s=0;s<2;++s)if(b->mist[s]&&!--b->mist[s])
@@ -4475,7 +4518,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
     buf[20]=b->active_count;buf[21]=b->party_count[0];buf[22]=b->party_count[1];
     memcpy(buf+23,b->active,4);memcpy(buf+27,b->screens,4);
     buf[31]=b->weather;buf[32]=b->weather_turns;buf[33]=b->weather_permanent;
-    memcpy(buf+34,b->safeguard,2);memcpy(buf+36,b->mist,2);memcpy(buf+38,b->spikes,2);n=40;MIX(n);
+    memcpy(buf+34,b->safeguard,2);memcpy(buf+36,b->mist,2);memcpy(buf+38,b->spikes,2);memcpy(buf+40,b->follow,2);n=42;MIX(n);
     memcpy(buf,b->wish,4);memcpy(buf+4,b->wish_by,4);memcpy(buf+8,b->future,4);memcpy(buf+12,b->future_by,4);
     for(unsigned q=0;q<4;++q){put16(buf+16+2*q,b->future_move[q]);put32(buf+24+4*q,b->future_damage[q]);}
     n=40;MIX(n);
@@ -4528,7 +4571,9 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
         if(m->rampage)m->lock_target=(uint8_t)flip(m->lock_target);}
     {uint8_t q=out->safeguard[0];out->safeguard[0]=out->safeguard[1];out->safeguard[1]=q;
      q=out->mist[0];out->mist[0]=out->mist[1];out->mist[1]=q;
-     q=out->spikes[0];out->spikes[0]=out->spikes[1];out->spikes[1]=q;}
+     q=out->spikes[0];out->spikes[0]=out->spikes[1];out->spikes[1]=q;
+     /* A position + 1: the two sides' are two apart. */
+     q=out->follow[0];out->follow[0]=(uint8_t)(out->follow[1]?out->follow[1]-2u:0);out->follow[1]=(uint8_t)(q?q+2u:0);}
 #define SWAP(f,type) do{type v=out->f[q];out->f[q]=out->f[q+2];out->f[q+2]=v;}while(0)
     for(unsigned q=0;q<2;++q){SWAP(wish,uint8_t);SWAP(wish_by,uint8_t);SWAP(future,uint8_t);SWAP(future_by,uint8_t);SWAP(future_move,uint16_t);SWAP(future_damage,uint32_t);}
 #undef SWAP
