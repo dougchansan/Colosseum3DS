@@ -152,6 +152,18 @@ int main(void)
         c3_general_ui_set_action_label(C3_GUI_CALL, "CALL");
     }
 
+    {   /* Only a range 0 move asks for its target (fn_8022B2CC). */
+        const uint16_t id = 41; uint8_t *row = pack.bytes + 128 + id * 56;
+        uint8_t keep[56]; memcpy(keep, row, 56);
+        for (unsigned range = 0; range < 8; ++range) {
+            memset(row, 0, 56); row[1] = 10; row[3] = (uint8_t)range;
+            b = start; C3GeneralMon *m = &b.party[0][b.active[0][0]]; m->moves[0] = id; m->pp[0] = 10;
+            loop_begin(&l, &b, &pack, 0); idle(&l, 30, 1);
+            next(&l, C3_PAD_A); next(&l, C3_PAD_A);
+            CHECK(l.ui.position == (range ? 1u : 0u) && l.ui.page == (range ? C3_GUI_ACTION : C3_GUI_TARGET) && l.ui.commands[0].target == 2);
+        }
+        memcpy(row, keep, 56);
+    }
     {   /* Curse asks for a target only when a Ghost uses it (#120). */
         const uint16_t id = 41; uint8_t *row = pack.bytes + 128 + id * 56;
         uint8_t keep[56]; memcpy(keep, row, 56);

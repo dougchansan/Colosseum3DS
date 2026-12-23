@@ -168,6 +168,9 @@ typedef struct C3GeneralMon {
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
      * stands in `ability`; it comes back when the Pokemon leaves. */
     uint8_t perish, own_ability;
+    /* Snatch (joutai 0x33) until the turn's end: 0 no, else its place among
+     * those waiting, 1 for who used it first. */
+    uint8_t snatch;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

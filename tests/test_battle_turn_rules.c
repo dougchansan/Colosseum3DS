@@ -4433,6 +4433,140 @@ static void check_spikes(C3GeneralBattle *b)
     }
 }
 
+/* #120, seventeenth batch: Snatch (195, fn_80214DB0 / fn_8022A504). */
+static void n_row(unsigned id, unsigned effect, unsigned range) { typed_row(id, effect, 0, 0, range, 0); pack.bytes[128 + id * 56 + 9] = 1; pack.bytes[128 + id * 56 + 10] = 0; }
+static void n_last(C3GeneralBattle *b) { p_alone(b); pack.bytes[128 + 150 * 56] = 5; }
+static void n_asleep(C3GeneralBattle *b) { mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 5; }
+static void n_partner(C3GeneralBattle *b) { partner(b)->moves[1] = 14; partner(b)->last_move = 77; }
+static void n_called(C3GeneralBattle *b) { partner(b)->moves[1] = 119; partner(b)->mirror_move = 14; partner(b)->last_move = 77; }
+static void n_known(C3GeneralBattle *b) { mark(b)->last_move = 77; }
+static void n_stages(C3GeneralBattle *b) { mark(b)->stages[1] = 3; mark(b)->stages[4] = -2; lead(b)->stages[1] = -1; mark(b)->last_move = 77; }
+static void n_pair(C3GeneralBattle *b) { partner(b)->moves[1] = 244; partner(b)->stages[1] = 4; mark(b)->stages[1] = -3; }
+static void n_two(C3GeneralBattle *b) { partner(b)->moves[1] = 14; }
+static void n_hurt(C3GeneralBattle *b) { lead(b)->hp = 400; mark(b)->hp = 300; }
+static void n_foe_hurt(C3GeneralBattle *b) { mark(b)->hp = 300; }
+static void n_dozing(C3GeneralBattle *b) { lead(b)->snatch = 1; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 5; lead(b)->hp = 400; }
+static void n_second_foe(C3GeneralBattle *b) { mark(b)->hp = 0; b->party[1][b->active[1][1]].hp = 999; }
+static unsigned dragged_at(const C3GeneralBattle *b, unsigned pos)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < b->event_count; ++i) n += b->events[i].actor == pos && strstr(b->events[i].text, "dragged out!") != NULL;
+    return n;
+}
+static void check_snatch(C3GeneralBattle *b)
+{
+    typed_row(289, 195, 0, 17, 1, 100); pack.bytes[128 + 289 * 56] = 4; pack.bytes[128 + 289 * 56 + 10] = 1;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(119, 9, 0, 2, 1, 0);
+    n_row(14, 50, 5); n_row(105, 32, 5); n_row(115, 65, 5); n_row(156, 37, 5); n_row(275, 181, 5); n_row(244, 143, 0);
+    CHECK(c3_general_effect_modelled(195));
+    {   /* The move, its PP and its line are the foe's; what it does is not. */
+        own_turn(b, 6800, 150, 14, n_known, idle);
+        const uint64_t draws = b->rng.draws;
+        CHECK(mark(b)->stages[0] == 2 && mark(b)->last_move == 14);
+        own_turn(b, 6800, 289, 14, n_known, idle);
+        CHECK(b->rng.draws == draws && lead(b)->stages[0] == 2 && !mark(b)->stages[0] && mark(b)->own_pp[0] == 29 && lead(b)->pp[0] == 29);   /* a Shadow foe: a stand-in slot */
+        int waits = text_at(b, "HERO waits for its target\nto make a move!"), took = text_at(b, "HERO SNATCHED\nFoe FOE's move!");
+        CHECK(waits > 0 && b->events[waits].target == 0 && took > waits && b->events[took].actor == 0 && b->events[took].target == 2);
+        CHECK(b->events[took - 1].kind == C3_GB_EVENT_MOVE && b->events[took - 1].actor == 2 && moved_by(b, 0) == 1 && moved_by(b, 2) == 1);
+        CHECK(!lead(b)->snatch && mark(b)->last_move == 77 && lead(b)->last_move == 289 && mark(b)->mirror_move == 289);
+        CHECK(count_text(b, "ATTACK", 0) == 1 && count_text(b, "ATTACK", 2) == 0);
+        vol_again(b, 1);   /* one move, and only this turn's */
+        CHECK(mark(b)->stages[0] == 2 && lead(b)->stages[0] == 2 && count_text(b, "SNATCHED", -1) == 0);
+    }
+    {   /* A move without the flag is left alone, and the wait ends with the turn. */
+        own_turn(b, 6801, 289, 150, NULL, idle);
+        CHECK(count_text(b, "SNATCHED", -1) == 0 && !lead(b)->snatch && count_text(b, "waits for", 0) == 1);
+        mark(b)->moves[0] = 14; vol_again(b, 1);
+        CHECK(mark(b)->stages[0] == 2 && !lead(b)->stages[0]);
+    }
+    {   /* Nobody left to act: it fails, its PP spent, nothing for Mirror Move. */
+        own_turn(b, 6802, 289, 150, n_last, idle); pack.bytes[128 + 150 * 56] = 0;
+        CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "waits for", -1) == 0 && lead(b)->pp[0] == 29 && !mark(b)->mirror_move);
+        pack.bytes[128 + 150 * 56] = 5; own_turn(b, 6802, 289, 150, NULL, idle); pack.bytes[128 + 150 * 56] = 0;
+        CHECK(count_text(b, "waits for", 0) == 1);   /* the partner still is */
+        own_turn(b, 6803, 289, 14, n_asleep, idle);  /* so is a sleeper, whose move never comes */
+        CHECK(count_text(b, "waits for", 0) == 1 && count_text(b, "fast asleep", 2) == 1 && count_text(b, "SNATCHED", -1) == 0);
+        own_turn(b, 6804, 289, 150, n_second_foe, idle);
+        CHECK(b->party[1][b->active[1][1]].mirror_move == 289);
+    }
+    {   /* Somebody Roar has just brought in has no turn left. */
+        const unsigned sp[4] = {90, 1, 2, 3}; unsigned seen = 0;
+        typed_row(46, 28, 0, 0, 0, 0); pack.bytes[128 + 46 * 56] = 5;
+        for (uint32_t seed = 1; seed < 40; ++seed) {
+            setup(b, seed, sp, 3); lead(b)->moves[0] = 289; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 46);
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (dragged_at(b, 1) != 1 || b->active[0][0] != 0) continue;
+            ++seen; CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "waits for", -1) == 0);
+        }
+        CHECK(seen > 5);
+        /* A thief sent away and brought back in the same turn waits no more. */
+        pack.bytes[128 + 46 * 56] = 0; seen = 0;
+        const unsigned fast[4] = {2, 1, 90, 80};
+        for (uint32_t seed = 1; seed < 200; ++seed) {
+            setup(b, seed, fast, 3); lead(b)->moves[0] = 289; partner(b)->moves[1] = 14; foes_use(b, 46);
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            if (dragged_at(b, 0) != 2 || b->active[0][0] != 0) continue;
+            ++seen; CHECK(moved_by(b, 1) == 1 && count_text(b, "SNATCHED", -1) == 0 && partner(b)->stages[0] == 2);
+        }
+        CHECK(seen > 5);
+    }
+    {   /* The partner's move goes too; so does one another move called. */
+        own_turn(b, 6805, 289, 150, n_partner, idle);
+        CHECK(lead(b)->stages[0] == 2 && !partner(b)->stages[0] && count_text(b, "HERO SNATCHED", 1) == 1 && partner(b)->last_move == 77);
+        own_turn(b, 6806, 289, 150, n_called, idle);
+        CHECK(lead(b)->stages[0] == 2 && !partner(b)->stages[0] && count_text(b, "HERO SNATCHED", 1) == 1 && partner(b)->last_move == 77);
+        /* Snatch is itself what a foe's Mirror Move copies. */
+        own_turn(b, 6806, 289, 119, n_partner, idle);
+        CHECK(count_text(b, "Foe FOE waits for", 2) == 1 && lead(b)->stages[0] == 0 && mark(b)->stages[0] == 2 && count_text(b, "SNATCHED", 1) == 2);
+    }
+    {   /* Psych Up copies the one it was taken from, whoever it was aimed at. */
+        own_turn(b, 6807, 289, 244, n_stages, idle);
+        CHECK(lead(b)->stages[1] == 3 && lead(b)->stages[4] == -2 && mark(b)->stages[1] == 3 && mark(b)->last_move == 244 && count_text(b, "SNATCHED", 2) == 1);
+        const C3GeneralCommand at_foe = {0, 1, 2};
+        own_turn(b, 6808, 289, 150, n_pair, at_foe);
+        CHECK(lead(b)->stages[1] == 4 && partner(b)->stages[1] == 4 && mark(b)->stages[1] == -3);
+    }
+    {   /* One Snatch takes one move: the next one the same turn goes through. */
+        own_turn(b, 6817, 289, 14, n_two, idle);
+        CHECK(lead(b)->stages[0] == 2 && !mark(b)->stages[0] && partner(b)->stages[0] == 2 && count_text(b, "SNATCHED", -1) == 1);
+    }
+    {   /* Two thieves: both have their line in the order they acted, the
+         * last of them has the move. */
+        const unsigned sp[2][4] = {{90, 1, 20, 3}, {20, 1, 90, 3}};
+        for (unsigned i = 0; i < 2; ++i) {
+            setup(b, 6809, sp[i], 2); lead(b)->moves[0] = 289; b->party[1][b->active[1][1]].hp = 0; foes_use(b, 289); n_two(b);
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+            CHECK(c3_general_battle_turn(b, &pack, c, error));
+            int hero = text_at(b, "HERO SNATCHED"), foe = text_at(b, "Foe FOE SNATCHED");
+            CHECK(hero > 0 && foe == (i ? hero - 1 : hero + 1) && !lead(b)->snatch && !mark(b)->snatch);
+            CHECK(lead(b)->stages[0] == (i ? 2 : 0) && mark(b)->stages[0] == (i ? 0 : 2) && !partner(b)->stages[0]);
+        }
+    }
+    {   /* HP, a side's screen, roots and sleep all go to the thief; what
+         * fails, fails for the thief. */
+        own_turn(b, 6810, 289, 105, n_hurt, idle); CHECK(lead(b)->hp == 899 && mark(b)->hp == 300);
+        own_turn(b, 6810, 289, 105, n_foe_hurt, idle); CHECK(mark(b)->hp == 300 && count_text(b, "HERO's HP is full!", 0) == 1);
+        own_turn(b, 6811, 289, 115, NULL, idle); CHECK(b->screens[0][0] && !b->screens[1][0]);
+        own_turn(b, 6812, 289, 275, NULL, idle); CHECK(lead(b)->rooted && !mark(b)->rooted);
+        own_turn(b, 6813, 289, 156, n_hurt, idle); CHECK(lead(b)->hp == 999 && lead(b)->status == C3_GB_SLEEP && !mark(b)->status && mark(b)->hp == 300);
+        own_turn(b, 6814, 150, 156, n_dozing, idle);   /* put to sleep while it waited */
+        CHECK(count_text(b, "HERO SNATCHED", 2) == 1 && count_text(b, "HERO is already asleep!", 0) == 1 && lead(b)->hp == 400 && lead(b)->status_turns == 4 && !mark(b)->status);
+    }
+    {   /* A thief that has fainted takes nothing. */
+        const unsigned sp[4] = {90, 1, 50, 20};
+        typed_row(57, 0, 40, 0, 4, 0);
+        setup(b, 6815, sp, 2); lead(b)->moves[0] = 289; lead(b)->hp = 1; foes_use(b, 57);
+        C3GeneralMon *other = &b->party[1][b->active[1][1]]; other->moves[0] = 14;
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && !b->party[0][0].hp && other->stages[0] == 2 && count_text(b, "SNATCHED", -1) == 0);
+    }
+    {   own_turn(b, 6816, 289, 150, NULL, idle); uint32_t h = c3_general_battle_hash(b);
+        ++lead(b)->snatch; CHECK(c3_general_battle_hash(b) != h); --lead(b)->snatch; CHECK(c3_general_battle_hash(b) == h);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -4589,7 +4723,8 @@ int main(void)
     check_role_play(&b);
     check_perish(&b);
     check_spikes(&b);
+    check_snatch(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch ok");
     return 0;
 }

@@ -481,7 +481,7 @@ enum {
     E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
     /* The battle terrain's moves (#120). */
     E_NATURE_POWER=173,E_SECRET_POWER=197,E_BATON_PASS=127,
-    E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,E_SPIKES=112,
+    E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,E_SPIKES=112,E_SNATCH=195,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -592,7 +592,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
     case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
     case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:
-    case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:return 1;
+    case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:case E_SNATCH:return 1;
     default:return 0;
     }
 }
@@ -887,7 +887,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->cursed=0;m->perish=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->perish=0;m->snatch=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -1619,6 +1619,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* Canceller case 0: Destiny Bond ends as its user acts, even asleep. */
     x->bond=0;
     /* A move stopped before it starts leaves no last move (#120). */
+    const uint16_t before_last=x->last_move;   /* a snatched move's user keeps it */
     x->last_move=0xFFFFu;
     if(x->recharge){x->recharge=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s must recharge!",who(b,a));}
     /* The attack turn of a two-turn move (#102) runs the stored move at its
@@ -1766,6 +1767,22 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+    /* Snatch (fn_8022A504, in WS_HITCHECK): a move with row byte 9 goes to
+     * whoever waits for it, foe or partner, in the order they acted: every
+     * one of them has its line (0x75F0) and stops waiting, the last gets
+     * the move. The thief is its user from here on, its own sleep or
+     * paralysis not asked, and Psych Up copies the one it was taken from.
+     * The victim has spent its PP. Its last move stays the one before, but
+     * for Psych Up: moveend case 14 swaps the two back first, and only then
+     * writes the attacker's (read from the code, not seen in the game). */
+    if(mv[9]==1){unsigned thief=NO_MON;
+        for(unsigned k=1;k<=4;++k)for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
+            if(!m||!m->hp||m->snatch!=k)continue;
+            m->snatch=0;thief=q;
+            if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
+        if(thief!=NO_MON){
+            if(range==5)x->last_move=before_last;
+            c.target=(uint8_t)(range==5?thief:a);a=thief;x=at(b,a);}}
     /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
      * effect at the row's chance, stopped silently by whatever stops it. */
     if(effect==E_SECRET_POWER)effect=terrain_table[terrain_of(b)].effect;
@@ -1797,6 +1814,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_HELPING_HAND){unsigned q=a^1u;C3GeneralMon *y=b->active_count>1?at(b,q):NULL;
         if(!y||!y->hp||x->helping||y->helping)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         y->helping=1;return say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s is ready to help %s!",who(b,a),who(b,q));}
+    /* Snatch (fn_80214DB0): fails only when nobody who is out has still to
+     * act; no draw. It counts as a hit on the first foe for Mirror Move. */
+    if(effect==E_SNATCH){int later=0;unsigned last=0,foe=(1u-a/2u)*2u;
+        for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
+            if(m&&m->snatch>last)last=m->snatch;
+            later|=q!=a&&alive(b,q)&&!acted[q]&&!(b->dragged>>q&1u);}
+        if(!later)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        x->snatch=(uint8_t)(last+1u);
+        mirror_record(b,p,a,alive(b,foe)?foe:foe+1u,chosen);
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s waits for its target\nto make a move!",who(b,a));}
     /* Fake Out (WS_NEKODAMASHI): only while the user's first-turn count
      * (0xED) is up; else 0x7647 after the attack string, no accuracy roll. */
     if(effect==E_FAKE_OUT&&!x->fresh)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
@@ -1838,15 +1865,15 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_MUD_SPORT:case E_WATER_SPORT:{uint8_t *f=effect==E_MUD_SPORT?&x->mud_sport:&x->water_sport;
             if(*f)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             *f=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's power was weakened!",effect==E_MUD_SPORT?"Electricity":"Fire");}
-        /* Perish Song (fn_80218018): everyone out, the user and its partner
-         * too, but for those already counting and the Soundproof; it fails
-         * only when that leaves nobody. No roll; Protect does not stop it.
-         * 0x7660, then 0x7614 for each Soundproof Pokemon. */
         /* Spikes (fn_802182D4): a layer more on the other side's ground, up
          * to three; no roll, nobody need be there. 0x75C4. */
         case E_SPIKES:{unsigned o=1u-a/2u;
             if(b->spikes[o]>=3)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             ++b->spikes[o];return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s\nteam had SPIKES scattered around it!",side_word(b,o));}
+        /* Perish Song (fn_80218018): everyone out, the user and its partner
+         * too, but for those already counting and the Soundproof; it fails
+         * only when that leaves nobody. No roll; Protect does not stop it.
+         * 0x7660, then 0x7614 for each Soundproof Pokemon. */
         case E_PERISH_SONG:{unsigned took=0;
             for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
                 if(m&&m->hp&&!m->perish&&m->ability!=AB_SOUNDPROOF){m->perish=4;++took;}}
@@ -1893,6 +1920,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_RAIN_DANCE:case E_SUNNY_DAY:case E_SANDSTORM:case E_HAIL:
             return set_weather(b,a,effect==E_SUNNY_DAY?W_SUN:effect==E_RAIN_DANCE?W_RAIN:effect==E_SANDSTORM?W_SAND:W_HAIL);
         case E_REST:
+            if(x->status==C3_GB_SLEEP)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is already asleep!",who(b,a));   /* a stolen one's */
             if(kept_awake(b,x))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,awake_text(x),who(b,a));
             if(status_guard(x,C3_GB_SLEEP))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s stayed awake using its %s!",who(b,a),ability_name(x->ability));
             if(x->hp==x->max_hp)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
@@ -2623,6 +2651,14 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
             for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *f=at(b,(1-pos/2)*2+i);
                 new+=f&&f->hp&&!(ai[5]==1&&f->perish)&&!(ai[0xC]==1&&f->ability==AB_SOUNDPROOF);}
             if(ai[0x15]==1&&!new)can=0x3D;}
+        /* Snatch (ValueYokodori): the target last used a move that raises
+         * its own stages (class 4, row bytes 52..54); a foe out is NINJASK,
+         * SCIZOR or GOREBYSS; the user's own last move was Snatch. */
+        if(eff==E_SNATCH&&ai[0x13]==1){uint16_t lm=y?y->last_move:0;const uint8_t *lv=lm&&lm!=0xFFFFu?move_row(p,lm):NULL;
+            if(lv&&lm!=C3_SHADOW_HIDDEN_MOVE&&lm!=0x163&&(lv[52]==4||lv[53]==4||lv[54]==4))sc=ai_add(sc,ai_code(p,0x1A9));
+            for(unsigned i=0;i<b->active_count;++i){C3GeneralMon *f=at(b,(1-pos/2)*2+i);
+                if(f&&f->hp&&(f->species==0x12E||f->species==0xD4||f->species==0x177)){sc=ai_add(sc,ai_code(p,0x1AA));break;}}
+            if(x->last_move==id)sc=ai_add(sc,ai_code(p,0x1AB));}
         /* Role Play (ValueRandamuSentaku, Hit178): 0..0x1CB's 20, one draw
          * at every scoring. */
         if(eff==E_ROLE_PLAY){unsigned r;
@@ -3397,8 +3433,9 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         unsigned left=--m->perish;
         if(!left&&!hurt_as(b,pos,m->hp,0,0))return 0;
         if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;}
-    /* The turn's end (fn_80213558 mode 0): the first-turn counts go down. */
-    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i)if(b->party[s][i].fresh)--b->party[s][i].fresh;
+    /* The turn's end (fn_80213558 mode 0): the first-turn counts go down,
+     * nobody waits to Snatch any more. */
+    for(unsigned s=0;s<2;++s)for(unsigned i=0;i<C3_GB_PARTY;++i){C3GeneralMon *m=&b->party[s][i];if(m->fresh)--m->fresh;m->snatch=0;}
     return c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
 }
 int c3_general_battle_command_valid(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C3GeneralCommand c)
@@ -3670,7 +3707,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[18]=m->bide;buf[19]=m->bide_count;buf[20]=m->bide_by;buf[21]=m->bond;buf[22]=m->rage;put16(buf+23,m->bide_damage);
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
         buf[34]=m->cursed;buf[35]=m->knocked_off;
-        buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;n=39;MIX(n);
+        buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;n=40;MIX(n);
     }
 #undef MIX
     return h;

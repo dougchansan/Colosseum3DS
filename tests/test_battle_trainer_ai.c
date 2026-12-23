@@ -39,7 +39,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30},
         {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10},
         {0x197, 20}, {0x198, 10}, {0x1CB, 20},
-        {0x1AC, 20}, {0x1AD, 5}, {0x1AE, 10}, {0x1AF, 15}, {0x1C4, 15}, {0x1C5, 10}, {0x1C6, 5}};
+        {0x1AC, 20}, {0x1AD, 5}, {0x1AE, 10}, {0x1AF, 15}, {0x1C4, 15}, {0x1C5, 10}, {0x1C6, 5},
+        {0x1A9, 20}, {0x1AA, 10}, {0x1AB, -30}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -506,6 +507,34 @@ int main(void)
             }
             int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
             if (!ok) fprintf(stderr, "round 89 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* Snatch (289), each value code alone. */
+        static const struct { uint16_t only, last; uint8_t value, at; uint16_t species, own; uint8_t want; } cases[] = {
+            {0x1A9, 14, 1, 52, 0, 0, 2}, {0x1A9, 14, 1, 53, 0, 0, 2}, {0x1A9, 14, 1, 54, 0, 0, 2}, {0x1A9, 14, 1, 51, 0, 0, 1}, {0x1A9, 14, 0, 52, 0, 0, 1},
+            {0x1A9, 0, 1, 52, 0, 0, 1}, {0x1A9, 0xFFFF, 1, 52, 0, 0, 1}, {0x1A9, 0x163, 1, 52, 0, 0, 1}, {0x1A9, 0x165, 1, 52, 0, 0, 1},
+            {0x1AA, 0, 1, 52, 0x12E, 0, 2}, {0x1AA, 0, 1, 52, 0xD4, 0, 2}, {0x1AA, 0, 1, 52, 0x177, 0, 2}, {0x1AA, 0, 1, 52, 0x12F, 0, 1}, {0x1AA, 0, 0, 52, 0x12E, 0, 1},
+            {0x1AB, 0, 1, 52, 0, 289, 0}, {0x1AB, 0, 1, 52, 0, 14, 1}, {0x1AB, 289, 1, 52, 0, 0, 1}, {0x1AB, 0, 0, 52, 0, 289, 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            for (unsigned k = 0x1A9; k <= 0x1AB; ++k) if (k != cases[i].only) p32(pack.bytes + pack.ai_value_at + k * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = 1; row1[5] = 1; row1[0x19] = 0; row1[0xE] = 0;
+            static const struct { uint16_t id, effect; uint8_t range; } rows[] = {{289, 195, 1}, {6, 85, 5}, {14, 50, 5}, {0x163, 0, 5}, {0x165, 0, 5}};
+            for (unsigned k = 0; k < 5; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[3] = rows[k].range; p16(m + 26, rows[k].effect); if (k > 1) m[cases[i].at] = 4;}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 289; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                y->last_move = cases[i].last; f->last_move = cases[i].own; if (cases[i].species) y->species = cases[i].species;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 90 score case %u: %u\n", i, picks);
             CHECK(ok);
         }
     }
