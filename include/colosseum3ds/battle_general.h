@@ -160,6 +160,10 @@ typedef struct C3GeneralMon {
      * rooted: Ingrain (joutai 0x25) (#120). */
     uint16_t mirror_move, mirror_from[2], called_move;
     uint8_t rooted;
+    /* cursed: a Ghost's Curse (joutai 0x18). knocked_off: Knock Off (joutai
+     * 0x3D of the fight record) switched its item off for the whole battle,
+     * on the bench too; held_item stays, and the Pokemon has it afterwards. */
+    uint8_t cursed, knocked_off;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

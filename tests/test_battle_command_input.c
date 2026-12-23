@@ -152,6 +152,20 @@ int main(void)
         c3_general_ui_set_action_label(C3_GUI_CALL, "CALL");
     }
 
+    {   /* Curse asks for a target only when a Ghost uses it (#120). */
+        const uint16_t id = 41; uint8_t *row = pack.bytes + 128 + id * 56;
+        uint8_t keep[56]; memcpy(keep, row, 56);
+        memset(row, 0, 56); row[1] = 10; row[2] = 9; row[27] = 109;
+        for (unsigned ghost = 0; ghost < 3; ++ghost) {
+            b = start; C3GeneralMon *m = &b.party[0][b.active[0][0]];
+            m->moves[0] = id; m->pp[0] = 10; m->types[0] = ghost == 1 ? 7 : 0; m->types[1] = ghost == 2 ? 7 : 0;
+            loop_begin(&l, &b, &pack, 0); idle(&l, 30, 1);
+            next(&l, C3_PAD_A); CHECK(l.ui.page == C3_GUI_MOVES && l.ui.position == 0);
+            next(&l, C3_PAD_A);
+            CHECK(l.ui.position == (ghost ? 0u : 1u) && l.ui.page == (ghost ? C3_GUI_TARGET : C3_GUI_ACTION));
+        }
+        memcpy(row, keep, 56);
+    }
     /* Before the gate: an A whose edge falls on the frame the command page
      * opens acts on the action menu, which only opens FIGHT's move list. */
     b = start; loop_begin(&l, &b, &pack, 30);

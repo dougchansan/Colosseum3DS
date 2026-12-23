@@ -473,6 +473,8 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
                 c->slot = (uint8_t)ui->cursor;
                 const C3GeneralMon *m = hero(b, ui->position);
                 int single = c3_battle_pack_move(pack, m->moves[ui->cursor], &move) && move.range <= 3;
+                /* A Curse that is not a Ghost's asks for no target (fn_8022B2CC). */
+                if (single && move.effect == 109 && m->types[0] != 7 && m->types[1] != 7) single = 0;
                 if (single && n > 1) { ui->page = C3_GUI_TARGET; ui->target_cursor = 0; }
                 else submit = 1;
             }

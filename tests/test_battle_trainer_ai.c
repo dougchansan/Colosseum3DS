@@ -36,7 +36,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
     p32(s, CODES); s += 4;
     static const struct { unsigned code; int value; } codes[] = {
         {6, 20}, {7, -30}, {0x3D, -200}, {0x3E, 20}, {0x40, -100}, {0x44, 15}, {0x46, 20}, {0x47, 20},
-        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30}};
+        {0x21, 50}, {0x23, -60}, {0x1D2, 10}, {0x1D3, -50}, {0x199, 10}, {0x19A, 20}, {0x19B, 30}, {0x214, 30},
+        {0x174, 10}, {0x175, 20}, {0x176, 20}, {0x177, -5}, {0x178, -20}, {0x55, 5}, {0x126, 10}, {0x127, -10}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -359,6 +360,58 @@ int main(void)
                 picks += k.slot == 0;
             }
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "pass score case %u: %u\n", i, picks);
+            CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+    }
+    {   /* Curse (174), Assist (274), Knock Off (282) against a move worth 0:
+         * 2 always picked, 1 a tie, 0 never. */
+        static const struct { uint16_t move; uint8_t value, hit, see, types, ability, limit; uint8_t ghost; uint8_t hp; int8_t atk, def, spe, y_atk, y_def, y_spe; uint8_t cursed, hidden, item, off, sticky, mates, want; } cases[] = {
+            /* a Ghost: +5 from half its HP up, -5 below, +15 from a quarter down */
+            {174, 1, 1, 1, 1, 0, 43, 1, 100, .want = 2}, {174, 1, 1, 1, 1, 0, 43, 1, 50, .want = 2}, {174, 1, 1, 1, 1, 0, 43, 1, 49, .want = 0},
+            {174, 1, 1, 1, 1, 0, 43, 1, 26, .want = 0}, {174, 1, 1, 1, 1, 0, 43, 1, 25, .want = 2}, {174, 0, 1, 1, 1, 0, 43, 1, 25, .want = 1},
+            {174, 1, 1, 1, 1, 0, 43, 1, 100, .cursed = 1, .want = 0}, {174, 1, 1, 1, 1, 0, 43, 1, 100, .hidden = 1, .want = 0},
+            {174, 1, 1, 0, 1, 0, 43, 1, 100, .cursed = 1, .want = 2}, {174, 1, 0, 1, 1, 0, 43, 1, 100, .hidden = 1, .want = 2},
+            {174, 1, 1, 1, 0, 0, 43, 1, 40, .want = 2},   /* its types unseen: as any other */
+            /* any other: +20 while the stages add up to less than AI +0xF, else -20 */
+            {174, 1, 1, 1, 1, 0, 43, 0, 100, .want = 2}, {174, 1, 1, 1, 1, 0, 42, 0, 100, .want = 0}, {174, 1, 1, 1, 1, 0, 43, 0, 100, .atk = 1, .want = 0},
+            {174, 1, 1, 1, 1, 0, 43, 0, 100, .cursed = 1, .want = 2}, {174, 0, 1, 1, 1, 0, 43, 0, 100, .want = 1},
+            {174, 1, 1, 1, 1, 0, 60, 0, 100, .atk = 6, .def = 6, .spe = -6, .want = 0}, {174, 1, 0, 1, 1, 0, 60, 0, 100, .atk = 6, .def = 6, .spe = -6, .want = 2},
+            {174, 1, 1, 1, 1, 0, 60, 0, 100, .atk = 6, .def = 6, .spe = -5, .want = 2}, {174, 1, 1, 1, 1, 0, 60, 0, 100, .atk = 5, .def = 6, .spe = -6, .want = 2},
+            {174, 1, 1, 1, 1, 0, 60, 0, 100, .atk = 6, .def = 5, .spe = -6, .want = 2},
+            {174, 1, 1, 1, 1, 0, 43, 0, 100, .y_atk = 6, .y_def = 6, .y_spe = -6, .want = 0}, {174, 1, 1, 1, 1, 0, 43, 0, 100, .y_atk = 5, .y_def = 6, .y_spe = -6, .want = 2},
+            {174, 1, 1, 1, 1, 0, 43, 0, 100, .y_atk = 6, .y_def = 5, .y_spe = -6, .want = 2}, {174, 1, 1, 1, 1, 0, 43, 0, 100, .y_atk = 6, .y_def = 6, .y_spe = -5, .want = 2},
+            /* +5, with somebody's move to call */
+            {274, 1, 1, 1, 1, 0, 43, 0, 100, .mates = 1, .want = 2}, {274, 1, 1, 1, 1, 0, 43, 0, 100, .want = 0},
+            {274, 1, 0, 1, 1, 0, 43, 0, 100, .want = 2}, {274, 0, 1, 1, 1, 0, 43, 0, 100, .mates = 1, .want = 1},
+            /* +10 for an item to lose, -10 for Sticky Hold (AI +0xC to see it) */
+            {282, 1, 1, 1, 1, 1, 43, 0, 100, .item = 1, .want = 2}, {282, 1, 1, 1, 1, 1, 43, 0, 100, .want = 1}, {282, 1, 1, 1, 1, 1, 43, 0, 100, .item = 1, .off = 1, .want = 1},
+            {282, 1, 1, 1, 1, 1, 43, 0, 100, .item = 1, .sticky = 1, .want = 1}, {282, 1, 1, 1, 1, 1, 43, 0, 100, .sticky = 1, .want = 0},
+            {282, 1, 1, 1, 1, 0, 43, 0, 100, .item = 1, .sticky = 1, .want = 2}, {282, 0, 1, 1, 1, 1, 43, 0, 100, .item = 1, .want = 1}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xB] = cases[i].types; row1[0xC] = cases[i].ability;
+            row1[0xF] = cases[i].limit; row1[0x19] = 0; row1[0xE] = 0;
+            /* no power: what is under test is the value, not the damage */
+            static const struct { uint16_t id, effect; uint8_t type, range; } rows[] = {{174, 109, 9, 0}, {274, 180, 0, 1}, {282, 188, 17, 0}, {6, 85, 0, 5}, {5, 0, 0, 0}};
+            for (unsigned k = 0; k < 5; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = rows[k].range; m[14] = k == 4; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *g = &b.party[1][1 - b.active[1][0]], *y = &b.party[0][0]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                memset(g->moves, 0, sizeof g->moves); g->moves[0] = cases[i].mates ? 5 : 6; g->pp[0] = 10;
+                f->types[0] = 0; f->types[1] = cases[i].ghost ? 7 : 0; f->max_hp = 101; f->hp = cases[i].hp;
+                f->stages[0] = cases[i].atk; f->stages[1] = cases[i].def; f->stages[4] = cases[i].spe;
+                y->stages[0] = cases[i].y_atk; y->stages[1] = cases[i].y_def; y->stages[4] = cases[i].y_spe;
+                y->cursed = cases[i].cursed; y->vanish = cases[i].hidden; y->held_item = cases[i].item ? 200 : 0; y->knocked_off = cases[i].off;
+                y->ability = cases[i].sticky ? 0x3C : 0;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "round 87 score case %u: %u\n", i, picks);
             CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
         }
     }

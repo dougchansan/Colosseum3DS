@@ -480,6 +480,7 @@ enum {
     E_THRASH=27,E_ROLLOUT=117,E_FURY_CUTTER=119,E_UPROAR=159,
     /* The battle terrain's moves (#120). */
     E_NATURE_POWER=173,E_SECRET_POWER=197,E_BATON_PASS=127,
+    E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -589,7 +590,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
     case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
     case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
-    case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:return 1;
+    case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:
+    case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:return 1;
     default:return 0;
     }
 }
@@ -603,6 +605,9 @@ static unsigned staged(unsigned v,int s)
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
 #define QUICK_CLAW_BUFF 20u
+/* The item as the battle sees it: none once knocked off. */
+static unsigned live_item(const C3GeneralMon *m){return m->knocked_off?0u:m->held_item;}
+static int is_ghost(const C3GeneralMon *m){return m->types[0]==7||m->types[1]==7;}
 /* fightOutPokemonGetNowNimbleness (fight_out_pokemon.c:455): Speed, the
  * stage multiplier, Macho Brace >>1, paralysis >>2, and Quick Claw wins
  * outright (0xFFFFFFFF) when the turn's shared roll is under buff*0xFFFF/100.
@@ -614,9 +619,9 @@ static uint32_t speed_of(const C3GeneralBattle *b,const C3GeneralMon *m)
     unsigned w=weather_now(b,1),base=m->stats[5];
     if((m->ability==AB_SWIFT_SWIM&&w==W_RAIN)||(m->ability==AB_CHLOROPHYLL&&w==W_SUN))base<<=1;
     uint32_t v=staged(base,m->stages[4]);
-    if(m->held_item==ITEM_MACHO_BRACE)v>>=1;
+    if(live_item(m)==ITEM_MACHO_BRACE)v>>=1;
     if(m->status==C3_GB_PARALYSIS)v>>=2;
-    if(m->held_item==ITEM_QUICK_CLAW&&(int32_t)b->quick_claw_roll<(int32_t)(QUICK_CLAW_BUFF*0xFFFFu)/100)v=0xFFFFFFFFu;
+    if(live_item(m)==ITEM_QUICK_CLAW&&(int32_t)b->quick_claw_roll<(int32_t)(QUICK_CLAW_BUFF*0xFFFFu)/100)v=0xFFFFFFFFu;
     return v;
 }
 static unsigned effectiveness(const C3BattlePack *p,unsigned type,const C3GeneralMon *d,unsigned *num,unsigned *den)
@@ -882,7 +887,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -1012,23 +1017,48 @@ static void bide_store(C3GeneralMon *m,uint32_t v,unsigned from)
 /* Thief and Covet's side effect (SetMoveEffect case 31, script 0x8037958A):
  * after the HP and its lines, before the faint, so a Pokemon knocked out is
  * robbed too. Where the battle kind reserves it (hero_steals), a foe's is a
- * plain hit. Sticky Hold (0x3C) keeps any item and says so; otherwise a user
+ * plain hit, and so is that of a user whose own item is knocked off;
+ * elsewhere that user steals, its own item lost. Sticky Hold (0x3C) keeps any item and says so; otherwise a user
  * holding nothing takes it, but for an Enigma Berry; the rest is silent.
  * The original equips it at the move's end: nothing reads it before then.
  * Its Sticky Hold branch jumps past the faint check (0x803798D8); how such a
  * knock-out is then told is not resolved, so the usual faint line stays. */
 static int steal_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,C3GeneralMon *x,C3GeneralMon *y,uint16_t id)
 {
-    if(b->info.hero_steals&&(a>=2||b->info.cpu_side0))return 1;
-    if(!y->held_item)return 1;
+    if(b->info.hero_steals&&(a>=2||b->info.cpu_side0||x->knocked_off))return 1;
+    if(!live_item(y))return 1;
     if(y->ability==AB_STICKY_HOLD){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,id,mn);
         return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s ineffective!",who(b,d),ability_name(y->ability),mn);}
-    if(x->held_item||y->held_item==ITEM_ENIGMA_BERRY)return 1;
+    if(live_item(x)||y->held_item==ITEM_ENIGMA_BERRY)return 1;
     x->held_item=y->held_item;y->held_item=0;
     if(y->item_name[0])memcpy(x->item_name,y->item_name,sizeof x->item_name);
     else snprintf(x->item_name,sizeof x->item_name,"ITEM %u",(unsigned)x->held_item);
     y->item_name[0]=0;
     return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s stole %s's %s!",who(b,a),who(b,d),x->item_name);
+}
+/* Knock Off's side effect (fn_802249B8 case 54, script 0x8037913D), on a
+ * target the hit left standing: its item is off, not gone. Sticky Hold
+ * keeps it on; any battle kind, foes too. */
+static int knock_off_item(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,C3GeneralMon *y,uint16_t id)
+{
+    if(!y->hp||!live_item(y))return 1;
+    if(y->ability==AB_STICKY_HOLD){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,id,mn);
+        return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s made %s ineffective!",who(b,d),ability_name(y->ability),mn);}
+    y->knocked_off=1;
+    if(!y->item_name[0])snprintf(y->item_name,sizeof y->item_name,"ITEM %u",(unsigned)y->held_item);
+    return say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s knocked off\n%s's %s!",who(b,a),who(b,d),y->item_name);
+}
+/* Assist's pool (fn_80215008): the moves shown by the user's own team mates
+ * that can still battle, on the field or not, PP or not; row byte 14 is
+ * clear for the ones the table 0x80279FA0 leaves out. */
+static unsigned assist_pool(const C3GeneralBattle *b,const C3BattlePack *p,unsigned a,uint16_t out[24])
+{
+    unsigned n=0,s=a/2u;
+    for(unsigned i=0;i<b->party_count[s]&&i<C3_GB_PARTY;++i){const C3GeneralMon *m=&b->party[s][i];
+        if(i==b->active[s][a%2u]||!m->hp||(b->owner_split&&b->owner[s][i]!=a%2u))continue;
+        for(unsigned k=0;k<4;++k){const uint8_t *mv=m->moves[k]?move_row(p,m->moves[k]):NULL;
+            if(mv&&mv[14]&&n<24)out[n++]=m->moves[k];}}
+    return n;
 }
 /* The checks the status moves' scripts make before the accuracy roll
  * (0x80375FF6 sleep, 0x803765E1 poison, 0x80376AB9 bad poison, 0x80376B1D
@@ -1346,7 +1376,7 @@ static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsi
 {
     C3GeneralMon *m=&b->party[side][index];
     /* fn_8022D084 on every appearance: soubi 0x20 sets the trainer's OkaneBai to 2. */
-    if(!side&&m->held_item==ITEM_AMULET_COIN)b->okane_bai=2;
+    if(!side&&live_item(m)==ITEM_AMULET_COIN)b->okane_bai=2;
     if(m->gauge_dropped||!hyper_capable(b,p,side*2,m))return;
     m->gauge_dropped=1;gauge_filter(p,m,0);
 }
@@ -1494,7 +1524,7 @@ static int baton_pass(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,unsi
     for(unsigned i=0;i<C3_GB_PARTY;++i)if(held_foes>>i&1u)b->party[1-s][i].trapped_by=(uint8_t)(pos+1u);
     C3GeneralMon *m=&b->party[s][index];
     memcpy(m->stages,old.stages,sizeof m->stages);m->focus_energy=old.focus_energy;m->confusion=old.confusion;
-    m->trapped_by=old.trapped_by;m->seeded_by=old.seeded_by;m->rooted=old.rooted;
+    m->trapped_by=old.trapped_by;m->seeded_by=old.seeded_by;m->rooted=old.rooted;m->cursed=old.cursed;
     m->mud_sport=old.mud_sport;m->water_sport=old.water_sport;
     b->active[s][pos%2]=(uint8_t)index;b->dragged|=(uint8_t)(1u<<pos);m->fresh=2;
     mark_faced(b);sent_out(b,p,s,index);announce_send(b,s,pos%2,m);dark_check_appear(b,pos);
@@ -1641,6 +1671,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         else if(x->hidden>>c.slot&1u){unsigned left=x->pp[c.slot]-1u;x->own_pp[c.slot]=(uint8_t)(left<x->own_pp_max[c.slot]?left:x->own_pp_max[c.slot]);}
         else --x->pp[c.slot];}
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
+    /* fn_8022B2CC (:140): the Curse of any but a Ghost is aimed at its user. */
+    if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
@@ -1654,8 +1686,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * accuracy and effects. A one-target move goes to a random foe (one
      * draw, a lone foe too) whatever was chosen; spread moves draw none.
      * The last move stays Nature Power (Disable, Encore, Torment). */
-    if(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE){uint16_t cid=0;char cn[C3_GB_NAME];
+    /* Assist (script 0x80377FE0, fn_80214F10): one draw among its pool, or
+     * 0x7647 with the PP spent. It may call Nature Power, which calls on. */
+    while(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE||effect==E_ASSIST){uint16_t cid=0;char cn[C3_GB_NAME];
         if(effect==E_NATURE_POWER)cid=terrain_table[terrain_of(b)].move;
+        else if(effect==E_ASSIST){uint16_t pool[24];unsigned k=assist_pool(b,p,a,pool);
+            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            if(!roll(b,k,&r))return 0;
+            cid=pool[r];}
         /* Mirror Move (callmirrormove, fn_8021CCE0): the last copyable move
          * that hit the user; that record gone, one draw among the foes' own
          * (a lone one too); none, 0x7649 with the PP spent. */
@@ -1668,13 +1706,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!cm)return 0;
         c3_battle_pack_move_name(p,cid,cn);
         if(effect==E_NATURE_POWER&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s turned into %s!",name,cn))return 0;
-        /* fn_8022B2CC: range 0 or 3 a random foe, else the first one up. */
-        {unsigned foes[2],nf=0;
+        /* fn_8022B2CC: range 0 or 3 a random foe, else the first one up;
+         * the Curse of any but a Ghost its user. */
+        if(be16(cm+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
+        else{unsigned foes[2],nf=0;
             for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-a/2u)*2u+i;if(alive(b,q))foes[nf++]=q;}
             c.target=nf?(uint8_t)foes[0]:255;aimed=1;
             if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
-        id=called=cid;mv=cm;effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+        id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
+        effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
     /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
      * effect at the row's chance, stopped silently by whatever stops it. */
     if(effect==E_SECRET_POWER)effect=terrain_table[terrain_of(b)].effect;
@@ -1711,6 +1752,23 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_FAKE_OUT&&!x->fresh)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     /* Bide (setbide, fn_8021B760): the lock is set, no line of its own. */
     if(effect==E_BIDE&&!biding&&c.slot<4){cancel_multi(x);x->bide=(uint8_t)(c.slot+1u);x->called_move=called;return 1;}
+    /* Curse (0x80377269), not a Ghost's: Speed -1, Attack +1, Defense +1,
+     * each with its line, a stage at its limit too; it fails only with all
+     * three there. No draw; Mist and Clear Body do not stop it. */
+    if(effect==E_CURSE&&!is_ghost(x)){
+        if(x->stages[4]<=-6&&x->stages[0]>=6&&x->stages[1]>=6)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        return change_stage(b,a,4,-1)&&change_stage(b,a,0,1)&&change_stage(b,a,1,1);}
+    /* A Ghost's (0x8037730B): no accuracy roll, past Protect; a hidden or
+     * already cursed target fails it. Half its max HP, down to a faint. */
+    if(effect==E_CURSE){uint8_t one[3];int k=targets_of(b,a,range,c.target,one);
+        if(k<0)return 0;
+        if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
+        unsigned d=one[0];C3GeneralMon *y=at(b,d);
+        if(!y||y->vanish||y->cursed)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+        y->cursed=1;
+        if(!hurt_as(b,a,x->max_hp/2u,0,0)||
+           !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s cut its own HP and\nlaid a CURSE on %s!",who(b,a),who(b,d)))return 0;
+        return x->hp?1:faint_message(b,a);}
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -2091,6 +2149,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(effect==E_ABSORB&&x->hp&&landed)heal(b,a,dealt_total/2u?dealt_total/2u:1u);
         /* The row's chance is 100: one draw, always met. */
         if(effect==E_THIEF){if(!roll(b,100,&r)||!steal_item(b,p,a,d,x,y,id))return 0;}
+        if(effect==E_KNOCK_OFF){if(!roll(b,100,&r)||!knock_off_item(b,p,a,d,y,id))return 0;}
         /* Recoil (fn_802249B8 effects 14 and 38, script 0x8037952F), before
          * the target's faint is told: Shadow Rush takes its user's max
          * HP/16, give or take 1 (a draw % 3 - 1), not a share of the damage;
@@ -2427,6 +2486,25 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_BATON_PASS){int sum=0;for(unsigned j=0;j<7;++j)sum+=6+x->stages[j];
             if(ai[0x13]==1&&sum>=ai[0xF])sc=ai_add(sc,ai_code(p,0x214));
             if(ai[0x15]==1&&next_healthy(b,pos/2,pos%2)<0)can=0x3D;}
+        /* Curse (ValueNoroi, Hit109). Its types are seen with AI +0xB. The
+         * other kind's Hit refuses at the target's stage limits, though the
+         * move is the user's own, and at the user's, as the original does. */
+        if(eff==E_CURSE){int ghost=ai[0xB]==1&&is_ghost(x),sum=0;for(unsigned j=0;j<7;++j)sum+=6+x->stages[j];
+            if(ai[0x13]==1&&ghost){
+                if(x->hp>=x->max_hp/2u)sc=ai_add(sc,ai_code(p,0x174));
+                else if(x->hp<=x->max_hp/4u)sc=ai_add(sc,ai_code(p,0x175));
+                sc=ai_add(sc,ai_code(p,0x177));}
+            else if(ai[0x13]==1)sc=ai_add(sc,ai_code(p,sum<ai[0xF]?0x176:0x178));
+            if(ai[0x15]==1&&y&&(ghost?ai[5]==1&&(y->cursed||y->vanish):
+                (y->stages[4]<=-6&&y->stages[0]>=6&&y->stages[1]>=6)||(x->stages[4]<=-6&&x->stages[0]>=6&&x->stages[1]>=6)))can=0x3D;}
+        /* Assist (ValueTokubetuYuusen, Hit180). */
+        if(eff==E_ASSIST){uint16_t pool[24];
+            if(ai[0x13]==1)sc=ai_add(sc,ai_code(p,0x55));
+            if(ai[0x15]==1&&!assist_pool(b,p,pos,pool))can=0x3D;}
+        /* Knock Off (ValueHatakiotosu): an item to lose, Sticky Hold. */
+        if(eff==E_KNOCK_OFF&&ai[0x13]==1&&y){
+            if(live_item(y))sc=ai_add(sc,ai_code(p,0x126));
+            if(ai[0xC]==1&&y->ability==AB_STICKY_HOLD)sc=ai_add(sc,ai_code(p,0x127));}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
             for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
@@ -3120,6 +3198,10 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by poison!",who(b,pos))||
                !hurt(b,pos,(m->max_hp/16u?m->max_hp/16u:1u)*m->toxic_count,0))return 0;}
         if(!m->hp)continue;
+        /* Curse (fn_80230568 :7271): max HP/4, the bar before 0x75C3. */
+        if(m->cursed){
+            if(!hurt_as(b,pos,m->max_hp/4u,0,0)||!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is afflicted by\nthe CURSE!",who(b,pos)))return 0;
+            if(!m->hp){if(!faint_message(b,pos))return 0;continue;}}
         /* A bind (fn_80230568, after Curse): max HP/16 for its 2..5 turns
          * (0x758E), then freed the turn after (0x758F). */
         if(m->bound_by){char mn[C3_GB_NAME];c3_battle_pack_move_name(p,m->bound_move,mn);
@@ -3436,7 +3518,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[15]=m->mud_sport;buf[16]=m->water_sport;buf[17]=m->charged;
         buf[18]=m->bide;buf[19]=m->bide_count;buf[20]=m->bide_by;buf[21]=m->bond;buf[22]=m->rage;put16(buf+23,m->bide_damage);
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
-        n=34;MIX(n);
+        buf[34]=m->cursed;buf[35]=m->knocked_off;n=36;MIX(n);
     }
 #undef MIX
     return h;
