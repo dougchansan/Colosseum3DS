@@ -200,6 +200,56 @@ int main(void)
         }
         memcpy(row, keep, 56);
     }
+    {   /* The target page: the foes, then the partner, whoever is out; it
+         * opens for two or more (_fightMenu...SelectDefensePokemon). */
+        const uint16_t id = 41; uint8_t *row = pack.bytes + 128 + id * 56;
+        static C3BottomUi screen; static unsigned char pixels[320 * 240 * 3], font[128 * 8];
+        uint8_t keep[56]; memcpy(keep, row, 56); memset(font, 0xff, sizeof font);
+        memset(row, 0, 56); row[1] = 10; row[23] = 40;
+        for (unsigned pos = 0; pos < 2; ++pos) for (unsigned down = 0; down < 8; ++down) {
+            unsigned at[3], n = 0; const unsigned all[3] = {2, 3, pos ^ 1u};
+            for (unsigned k = 0; k < 3; ++k) if (!(down >> k & 1u)) at[n++] = all[k];
+            if ((down & 3u) == 3u) continue;
+            for (unsigned way = 0; way < 4; ++way) for (unsigned steps = 0; steps < 5; ++steps) {
+                static const uint16_t pad[4] = {C3_PAD_DOWN, C3_PAD_RIGHT, C3_PAD_UP, C3_PAD_LEFT};
+                b = start; for (unsigned k = 0; k < 3; ++k) if (down >> k & 1u) b.party[all[k] / 2][b.active[all[k] / 2][all[k] % 2]].hp = 0;
+                C3GeneralMon *m = &b.party[0][b.active[0][pos]]; m->moves[0] = id; m->pp[0] = 10;
+                memset(&l, 0, sizeof l); l.b = &b; l.pack = &pack; l.ui.position = pos; l.ui.page = C3_GUI_MOVES;
+                int r = c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL);
+                if (n < 2) { CHECK(l.ui.page != C3_GUI_TARGET && l.ui.commands[pos].target == at[0]); continue; }
+                CHECK(!r && l.ui.page == C3_GUI_TARGET && l.ui.position == pos && l.ui.target_cursor == 0);
+                for (unsigned k = 0; k < steps; ++k) CHECK(!c3_general_ui_press(&l.ui, &pack, &b, pad[way], NULL));
+                const unsigned want = at[(way < 2 ? steps : steps * (n - 1)) % n];
+                c3_ui_begin(&screen, pixels, C3_UI_RGB8, NULL, font); screen_at = &screen; c3_general_ui_draw(&pack, &b, &l.ui, NULL); screen_at = NULL;
+                for (unsigned q = 0; q < 4; ++q) {   /* one box is framed */
+                    const unsigned char *p = pixels + (((q > 1 ? 2u : 47u) + 42u) * 320 + 5 + q % 2 * 159 + 75) * 3;
+                    CHECK((((unsigned)p[0] << 16 | (unsigned)p[1] << 8 | p[2]) == C3_UI_GOLD) == (q == want));
+                }
+                for (unsigned k = 0; k < 4; ++k) {   /* and one row each, of letters */
+                    unsigned ink = 0; for (unsigned y = 150 + k * 19; y < 164 + k * 19; ++y) for (unsigned x = 46; x < 60; ++x) { const unsigned char *p = pixels + (y * 320 + x) * 3; ink += ((unsigned)p[0] << 16 | (unsigned)p[1] << 8 | p[2]) == C3_UI_WHITE; }
+                    CHECK((ink != 0) == (k < n));
+                }
+                {   /* A ball is for a foe: the partner is not in its list. */
+                    C3GeneralUi ball = l.ui; unsigned gold = 0; ball.commands[pos].kind = 2; ball.target_cursor = 2;
+                    c3_ui_begin(&screen, pixels, C3_UI_RGB8, NULL, font); screen_at = &screen; c3_general_ui_draw(&pack, &b, &ball, NULL); screen_at = NULL;
+                    for (unsigned q = 0; q < 4; ++q) { const unsigned char *p = pixels + (((q > 1 ? 2u : 47u) + 42u) * 320 + 5 + q % 2 * 159 + 75) * 3; if (((unsigned)p[0] << 16 | (unsigned)p[1] << 8 | p[2]) == C3_UI_GOLD) gold |= 1u << q; }
+                    CHECK(gold == 4u || gold == 8u);
+                }
+                (void)c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL);
+                CHECK(l.ui.commands[pos].kind == 0 && l.ui.commands[pos].slot == 0 && l.ui.commands[pos].target == want && l.ui.page != C3_GUI_TARGET);
+            }
+        }
+        {   /* The partner chosen is the one struck. */
+            b = start; for (unsigned q = 0; q < 2; ++q) { C3GeneralMon *m = &b.party[0][b.active[0][q]]; m->moves[0] = id; m->pp[0] = 10; m->ability = 0; }
+            memset(&l.ui, 0, sizeof l.ui); l.ui.page = C3_GUI_MOVES; const unsigned mate = b.active[0][1]; int struck = 0;
+            (void)c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL); (void)c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_UP, NULL); (void)c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL);
+            CHECK(l.ui.position == 1 && l.ui.commands[0].target == 1); l.ui.page = C3_GUI_MOVES;
+            (void)c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL); CHECK(c3_general_ui_press(&l.ui, &pack, &b, C3_PAD_A, NULL) == 1);
+            for (unsigned e = 0; e < b.event_count; ++e) struck |= b.events[e].kind == C3_GB_EVENT_MOVE && b.events[e].actor == 0 && b.events[e].target == 1;
+            CHECK(struck && b.party[0][mate].hp < b.party[0][mate].max_hp);
+        }
+        memcpy(row, keep, 56);
+    }
     /* Before the gate: an A whose edge falls on the frame the command page
      * opens acts on the action menu, which only opens FIGHT's move list. */
     b = start; loop_begin(&l, &b, &pack, 30);
@@ -259,8 +309,9 @@ int main(void)
         CHECK(l.ui.page == C3_GUI_MOVES && l.ui.position == 0 && l.ui.cursor == 0);
     }
 
-    /* "Go, ESPEON!" with one foe left: the move list commits a move with
-     * no target page. Even a carried press only opens FIGHT now. */
+    /* "Go, ESPEON!" with one foe left: the move list still asks, as the
+     * partner is out too, on that foe first; alone against it there is no
+     * target page. Even a carried press only opens FIGHT now. */
     {
         C3GeneralBattle one = start;
         one.party[1][one.active[1][1]].hp = 0;
@@ -275,7 +326,14 @@ int main(void)
         next(&l, C3_PAD_A);
         CHECK(l.ui.page == C3_GUI_MOVES && l.ui.position == 0);
         next(&l, C3_PAD_A);
+        CHECK(l.ui.page == C3_GUI_TARGET && l.ui.position == 0);
+        next(&l, C3_PAD_A);
         CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 1 && l.ui.commands[0].target == 2);
+        one.party[0][one.active[0][1]].hp = 0;
+        b = one; loop_begin(&l, &b, &pack, 20); idle(&l, 20, 1); next(&l, C3_PAD_A);
+        CHECK(l.ui.page == C3_GUI_MOVES && l.ui.position == 0);
+        const uint32_t turn = b.turn; next(&l, C3_PAD_A);
+        CHECK(l.ui.page != C3_GUI_TARGET && b.turn == turn + 1);
     }
 
     /* B held from the log (the "hurry" button) does not back out of the
@@ -392,7 +450,7 @@ int main(void)
     {
         static const struct { uint16_t item, count; uint8_t use, pocket, at, value; const char *name; } rows[] = {
             { 21, 2, C3_GB_USE_MEDICINE, 0, 10, 200, "HYPER POTION" }, { 34, 1, C3_GB_USE_PP, 0, 11, 10, "ETHER" },
-            { 80, 1, C3_GB_USE_REFUSED, 0, 16, 0, "POKE DOLL" }, { 63, 1, C3_GB_USE_NONE, 0, 8, 10, "HP UP" },
+            { 80, 1, C3_GB_USE_REFUSED, 0, 0, 0, "POKE DOLL" }, { 63, 1, C3_GB_USE_NONE, 0, 8, 10, "HP UP" },
             { 139, 1, C3_GB_USE_MEDICINE, 4, 10, 10, "ORAN BERRY" } };
         bag.bag_count = 5;
         for (unsigned k = 0; k < 5; ++k) {

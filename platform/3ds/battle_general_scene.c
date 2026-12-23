@@ -43,6 +43,16 @@ static const C3GeneralMon *hero(const C3GeneralBattle *b, unsigned pos)
     uint8_t m = pos < b->active_count ? b->active[0][pos] : 255;
     return m != 255 ? &b->party[0][m] : NULL;
 }
+/* The target page's Pokemon, in the original's order (menuFightOpenTarget:
+ * fight targets 0xF, 0x10, 0xE): the foes, then the partner, whoever of them
+ * is out. A ball is thrown at a foe only. */
+static unsigned page_targets(const C3GeneralBattle *b, const C3GeneralUi *ui, unsigned out[3])
+{
+    unsigned n = living_foes(b, out);
+    const C3GeneralMon *mate = ui->commands[ui->position].kind == 2 ? NULL : hero(b, ui->position ^ 1u);
+    if (mate && mate->hp) out[n++] = ui->position ^ 1u;
+    return n;
+}
 static unsigned snag_targets(const C3GeneralBattle *b, const C3BattlePack *pack, unsigned pos, unsigned ball, unsigned out[2])
 {
     unsigned n = 0;
@@ -259,7 +269,16 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         int width = b->active_count == 2 ? 151 : 310;
         unsigned face_width = 0, face_height = 0;
         const uint8_t *face = mon ? c3_general_ui_face(side, m, &face_width, &face_height) : NULL;
-        c3_ui_hp_face(s, 5 + (int)slot * 159, side ? 2 : 47, width, text, hp, max ? max : 1, face, face_width, face_height);
+        const int x = 5 + (int)slot * 159, y = side ? 2 : 47;
+        c3_ui_hp_face(s, x, y, width, text, hp, max ? max : 1, face, face_width, face_height);
+        if (ui->page == C3_GUI_TARGET) {
+            /* The original's target menu moves over these boxes. */
+            unsigned at[3], n = page_targets(b, ui, at);
+            if (n && at[ui->target_cursor % n] == pos) {
+                c3_ui_rect(s, x, y, width, 2, C3_UI_GOLD); c3_ui_rect(s, x, y + 41, width, 2, C3_UI_GOLD);
+                c3_ui_rect(s, x, y, 2, 43, C3_UI_GOLD); c3_ui_rect(s, x + width - 2, y, 2, 43, C3_UI_GOLD);
+            }
+        }
     }
     const char *message = e ? c3_general_ui_event_text(b, e) : ui->error[0] ? ui->error : "";
     if (ui->page == C3_GUI_RESULT && b->event_count) message = b->events[b->event_count - 1].text;
@@ -343,9 +362,9 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         }
         c3_ui_footer(s, "A: use  B: back");
     } else if (ui->page == C3_GUI_TARGET) {
-        unsigned foes[2], n = living_foes(b, foes);
+        unsigned at[3], n = page_targets(b, ui, at);
         for (unsigned i = 0; i < n; ++i) {
-            const C3GeneralMon *m = &b->party[1][b->active[1][foes[i] - 2]];
+            const C3GeneralMon *m = &b->party[at[i] / 2][b->active[at[i] / 2][at[i] % 2]];
             c3_ui_row(s, 148 + (int)i * 19, m->name, ui->target_cursor == i, 0);
         }
         c3_ui_footer(s, "A: target  B: back");
@@ -483,7 +502,10 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
                 int single = c3_battle_pack_move(pack, m->moves[ui->cursor], &move) && move.range == 0;
                 /* A Curse that is not a Ghost's asks for no target (fn_8022B2CC). */
                 if (single && move.effect == 109 && m->types[0] != 7 && m->types[1] != 7) single = 0;
-                if (single && n > 1) { ui->page = C3_GUI_TARGET; ui->target_cursor = 0; }
+                /* Two others out are a choice, the partner one of them; a lone
+                 * foe is not. */
+                unsigned at[3];
+                if (single && page_targets(b, ui, at) > 1) { ui->page = C3_GUI_TARGET; ui->target_cursor = 0; }
                 else submit = 1;
             }
         }
@@ -530,12 +552,13 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
                    c->kind = 4; c->slot = (uint8_t)entry; c->target = (uint8_t)(ui->target_cursor | ui->cursor << 4); submit = 1; }
         }
     } else if (ui->page == C3_GUI_TARGET) {
-        unsigned foes[2], n = living_foes(b, foes);
+        unsigned at[3], n = page_targets(b, ui, at);
         C3GeneralCommand *c = &ui->commands[ui->position];
-        if (pressed & (C3_PAD_UP | C3_PAD_DOWN | C3_PAD_LEFT | C3_PAD_RIGHT)) ui->target_cursor = n ? (ui->target_cursor + 1) % n : 0;
+        if (pressed & (C3_PAD_UP | C3_PAD_LEFT)) ui->target_cursor = n ? (ui->target_cursor + n - 1) % n : 0;
+        else if (pressed & (C3_PAD_DOWN | C3_PAD_RIGHT)) ui->target_cursor = n ? (ui->target_cursor + 1) % n : 0;
         if (pressed & C3_PAD_B) { if (c->kind == 2) { ui->page = C3_GUI_BAG; ui->bag_confirm = 0; } else { ui->page = C3_GUI_MOVES; ui->cursor = 0; } }
         else if ((pressed & C3_PAD_A) && n) {
-            unsigned target = foes[ui->target_cursor % n];
+            unsigned target = at[ui->target_cursor % n];
             if (c->kind == 2 && !c3_general_battle_can_snag(b, pack, ui->position, c->slot, target))
                 snprintf(ui->error, sizeof ui->error, "Only a Shadow Pokemon can be snagged.");
             else { c->target = (uint8_t)target; submit = 1; }

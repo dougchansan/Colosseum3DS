@@ -7,7 +7,7 @@
  *   render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [page]
  *
  * page: bag (default), confirm, party, switch, action, single, event (a
- * battle text of three rows), refusal (one over the moves); check only
+ * battle text of three rows), refusal (one over the moves), target; check only
  * reports how many faces the pack supplies. pda.c3pd "-" draws a plain
  * numbered marker in each face's place (layout checks without a pack). */
 #include "battle_general_scene.h"
@@ -55,7 +55,7 @@ static void mon(C3GeneralMon *m, unsigned species, const char *name, unsigned le
 
 int main(int argc, char **argv)
 {
-    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single|event|refusal]\n"); return 1; }
+    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single|event|refusal|target]\n"); return 1; }
     const char *page = argc == 5 ? argv[4] : "bag";
     size_t ui_size, pda_size = 0;
     int markers = !strcmp(argv[2], "-");
@@ -120,6 +120,7 @@ int main(int argc, char **argv)
     else if (!strcmp(page, "party")) { ui.page = C3_GUI_BAG_PARTY; ui.cursor = 3; }
     else if (!strcmp(page, "switch")) { ui.page = C3_GUI_SWITCH; ui.cursor = 2; }
     else if (!strcmp(page, "action") || single) { ui.page = C3_GUI_ACTION; }
+    else if (!strcmp(page, "target")) { ui.page = C3_GUI_TARGET; ui.target_cursor = 2; }
     else if (!strcmp(page, "refusal")) { ui.page = C3_GUI_MOVES; snprintf(ui.error, sizeof ui.error, "SUDOWOODO can't use the same move twice in a row due to the TORMENT!"); }
     else if (!strcmp(page, "event")) {
         ui.page = C3_GUI_EVENTS; b.event_count = 1; b.events[0].kind = C3_GB_EVENT_MESSAGE;
