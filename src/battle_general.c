@@ -511,6 +511,10 @@ enum {
 #define MOVE_REVENGE 279u
 #define MOVE_HEAL_BELL 215u
 #define MOVE_SNORE 173u
+#define MOVE_PERISH_SONG 195u
+#define MOVE_MAGIC_COAT 277u
+#define MOVE_IMPRISON 286u
+#define MOVE_SNATCH 289u
 #define MOVE_SLEEP_TALK 214u
 #define MOVE_RAGE 99u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
@@ -686,7 +690,7 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_CUTE_CHARM=0x38};
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
@@ -851,6 +855,38 @@ static void spend_pp(C3GeneralMon *m,unsigned slot)
     if(slot>=4||!m->pp[slot])return;
     if(m->hidden>>slot&1u){unsigned left=m->pp[slot]-1u;m->own_pp[slot]=(uint8_t)(left<m->own_pp_max[slot]?left:m->own_pp_max[slot]);}
     else --m->pp[slot];
+}
+/* What a move costs beyond that one PP. own: the slot's own move is meant,
+ * whatever Mimic has put over it. */
+static void spend_more(C3GeneralMon *m,unsigned slot,unsigned n,int own)
+{
+    if(slot>=4)return;
+    uint8_t *pp=(m->hidden|(own?m->mimicked:0u))>>slot&1u?&m->own_pp[slot]:&m->pp[slot];
+    *pp=(uint8_t)(*pp>n?*pp-n:0u);
+}
+/* pokemonSearchWazaDataId: the slot that holds a move of the Pokemon's own;
+ * one it only called costs nothing more. */
+static void spend_known(C3GeneralMon *m,uint16_t id,unsigned n)
+{for(unsigned k=0;k<4;++k)if(m->own_moves[k]==id){spend_more(m,k,n,1);return;}}
+/* fn_801F3624(0x2E): the others out with Pressure, a's partner too, or the
+ * foes alone. */
+static unsigned pressure_count(const C3GeneralBattle *b,unsigned a,int foes)
+{
+    unsigned n=0;
+    for(unsigned q=0;q<4;++q){const C3GeneralMon *m=q==a||(foes&&q/2u==a/2u)?NULL:cat(b,q);n+=m&&m->hp&&m->ability==AB_PRESSURE;}
+    return n;
+}
+/* ppreduce's rule (fn_8022808C) for what Pressure adds: by the range of the
+ * move used, one for each holder it reaches, else one when its target holds
+ * it. A target that is gone, or none, is the first foe up. */
+static unsigned pressure_on(const C3GeneralBattle *b,unsigned a,unsigned range,unsigned target)
+{
+    if(range==6)return pressure_count(b,a,0);
+    if(range==4||range==7)return pressure_count(b,a,1);
+    if(range==2||range==5||target==a)return 0;
+    const C3GeneralMon *y=target<4?cat(b,target):NULL;
+    for(unsigned i=0;i<2&&!(y&&y->hp);++i)y=cat(b,(1u-a/2u)*2u+i);
+    return y&&y->hp&&y->ability==AB_PRESSURE;
 }
 static int status_guard(const C3GeneralMon *m,unsigned status)
 {
@@ -1905,11 +1941,11 @@ static int crash(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,
 /* A miss: Rollout's lock ends (fn_80217E20), Fury Cutter's count resets
  * (fn_80217C04); a locked Thrash's miss goes to PrintMoveMissed, whose
  * ppreduce is not skipped. */
-static void missed_lock(C3GeneralMon *x,unsigned effect,unsigned locked,unsigned slot)
+static void missed_lock(C3GeneralMon *x,const C3GeneralMon *y,unsigned effect,unsigned locked,unsigned slot)
 {
     if(effect==E_ROLLOUT)cancel_multi(x);
     if(effect==E_FURY_CUTTER)x->fury=0;
-    if(locked&&(effect==E_THRASH||effect==E_UPROAR))spend_pp(x,slot);
+    if(locked&&(effect==E_THRASH||effect==E_UPROAR)){spend_pp(x,slot);spend_more(x,slot,y->ability==AB_PRESSURE,0);}
 }
 static const uint8_t *ai_row(const C3GeneralBattle *b,const C3BattlePack *p,unsigned side);
 static int ai_select_dasu(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned s,const uint8_t reserved[C3_GB_PARTY],int pass);
@@ -2033,7 +2069,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(!mv)return 0;
     /* A stand-in slot reads its 5 PP again next time: the decrement lands
      * in the Pokemon's own slot (pokemonBiosSetPokemonWazaPp, mode 0, at
-     * most that move's maximum). */
+     * most that move's maximum). Shadow Rush, like Struggle, takes none
+     * (fn_802128D0 sets 0x800, which ppreduce asks). What Pressure adds
+     * comes once the move and its target are known. */
     if(c.slot<4&&!charged){
         /* WS_HITCHECK's PP test: a chosen move emptied before its turn (Spite)
          * is named and comes to nothing (0x80379021, 0x7662); it leaves no
@@ -2042,19 +2080,19 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(id!=SHADOW_RUSH){c3_battle_pack_move_name(p,id,en);
                 return say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),en)&&
                     say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no PP left\nfor the move!");}}
-        else if(x->hidden>>c.slot&1u){unsigned left=x->pp[c.slot]-1u;x->own_pp[c.slot]=(uint8_t)(left<x->own_pp_max[c.slot]?left:x->own_pp_max[c.slot]);}
-        else --x->pp[c.slot];}
-    /* Focus Punch (0x80377E2D, fn_80216264): HP lost this turn to a move,
-     * a partner's too, breaks it: the PP is spent, the attack string is not
-     * told and it leaves no last move. */
-    if(be16(mv+26)==E_FOCUS_PUNCH&&(x->hit_physical||x->hit_special))
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s lost its focus and\ncouldn't move!",who(b,a));
+        else if(id!=SHADOW_RUSH)spend_pp(x,c.slot);}
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
     /* fn_8022B2CC (:140): the Curse of any but a Ghost is aimed at its user. */
     if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
     /* Follow Me: the move's target from here on (fightFloorSetStatus 0x43
      * writes it into the action), so a lock that starts now keeps it. */
     if(drawn_in(b,x,mv,charged))c.target=followed(b,a,c.target);
+    /* Focus Punch (0x80377E2D, fn_80216264): HP lost this turn to a move,
+     * a partner's too, breaks it: the PP is spent, the attack string is not
+     * told and it leaves no last move. */
+    if(be16(mv+26)==E_FOCUS_PUNCH&&(x->hit_physical||x->hit_special)){
+        spend_more(x,c.slot,pressure_on(b,a,mv[3],c.target),0);
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s lost its focus and\ncouldn't move!",who(b,a));}
     /* Snore in its user's sleep (0x80376ED8): 0x759C before the attack
      * string, but for a Soundproof target, which has blocked it by then. */
     if(be16(mv+26)==E_SNORE&&x->status==C3_GB_SLEEP){
@@ -2079,11 +2117,16 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * 0x7647 with the PP spent. It may call Nature Power, which calls on. */
     /* Metronome (0x80376D6D): one draw among its pool. Sleep Talk
      * (0x80376F94): only in its user's sleep; one draw among its pool, or
-     * 0x7647, and the picked move's slot is the one in use from here on. */
+     * 0x7647, and the picked move's slot is the one in use from here on.
+     * Pressure: the called move pays by its own range and target; Sleep
+     * Talk pays for itself, and then its move is free (0x800). */
+    int free_pp=charged||c.slot>=4||id==SHADOW_RUSH;
     while(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE||effect==E_ASSIST||effect==E_METRONOME||effect==E_SLEEP_TALK){uint16_t cid=0;char cn[C3_GB_NAME];
         int talk=effect==E_SLEEP_TALK;
+        if(talk&&!free_pp){spend_more(x,c.slot,pressure_on(b,a,1,NO_MON),0);free_pp=1;}
         if(effect==E_NATURE_POWER)cid=terrain_table[terrain_of(b)].move;
         else if(effect==E_ASSIST){uint16_t pool[24];unsigned k=assist_pool(b,p,a,pool);
+            if(!k&&!free_pp)spend_more(x,c.slot,pressure_on(b,a,1,NO_MON),0);
             if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             if(!roll(b,k,&r))return 0;
             cid=pool[r];}
@@ -2124,6 +2167,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         id=called=cid;mv=cm;memcpy(name,cn,sizeof name);
         effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
     landing_undo(land);if(c.target!=a)landing_guess(b,land,range,c.target);   /* a called move's; a's own Curse has none */
+    /* The rest of ppreduce. A move of range 3, and Counter, pay when their
+     * target is known; Snatch, Magic Coat and Spikes that find no room
+     * (0x118) never pay more. */
+    if(!free_pp&&range!=1&&range!=3&&!(effect==E_SPIKES&&b->spikes[1u-a/2u]>=3))spend_more(x,c.slot,pressure_on(b,a,range,c.target),0);
     uint8_t own_row[56];
     if(effect==E_HIDDEN_POWER){mv=mon_row(p,x,id,own_row);power=be16(mv+22);}
     /* Snatch (fn_8022A504, in WS_HITCHECK): a move with row byte 9 goes to
@@ -2138,6 +2185,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         for(unsigned k=1;k<=4;++k)for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
             if(!m||!m->hp||m->snatch!=k)continue;
             m->snatch=0;thief=q;
+            if(x->ability==AB_PRESSURE)spend_known(m,MOVE_SNATCH,1);
             if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
         if(thief!=NO_MON){
             if(range==5)x->last_move=before_last;
@@ -2302,6 +2350,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_PERISH_SONG:{unsigned took=0;
             for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
                 if(m&&m->hp&&!m->perish&&m->ability!=AB_SOUNDPROOF){m->perish=4;++took;}}
+            spend_known(x,MOVE_PERISH_SONG,pressure_count(b,a,0));   /* done or not */
             if(!took)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"All affected POK\xC3\xA9MON will faint in\nthree turns!"))return 0;
             for(unsigned q=0;q<4;++q){C3GeneralMon *m=at(b,q);
@@ -2350,6 +2399,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         case E_IMPRISON:{int shared=0;
             for(unsigned q=(1u-a/2u)*2u,e=q+2u;q<e;++q){const C3GeneralMon *m=at(b,q);
                 for(unsigned k=0;m&&m->hp&&k<4;++k)shared|=x->moves[k]!=0x163&&slot_of(m,x->moves[k])>=0;}
+            if(!x->imprison)spend_known(x,MOVE_IMPRISON,pressure_count(b,a,1));
             if(x->imprison||!shared)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             x->imprison=1;
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sealed the\nopponent's move!",who(b,a));}
@@ -2454,13 +2504,15 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned got=phys?x->hit_physical:x->hit_special,by=phys?x->hit_physical_by:x->hit_special_by;
         if(!got||!by||(by-1u)/2u==a/2u||!alive(b,by-1u))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         /* A Follow Me user takes it in the hitter's place. */
-        list[0]=followed(b,a,by-1u);n=1;}
+        list[0]=followed(b,a,by-1u);n=1;
+        if(!free_pp)spend_more(x,c.slot,pressure_on(b,a,range,list[0]),0);}
     /* A locked turn's target was drawn as the action was built. */
     else if((locked||(aimed&&range==3))&&c.target<4&&c.target/2u!=a/2u&&alive(b,c.target)){list[0]=(uint8_t)c.target;n=1;}
     else if(biding){list[0]=(uint8_t)aim;n=1;}
     else n=targets_of(b,a,range,c.target,list);
     if(n<0)return 0;
     if(!n)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
+    if(range==3&&!free_pp)spend_more(x,c.slot,pressure_on(b,a,range,list[0]),0);
     /* Magnitude (fn_802177E4): one draw % 100 for the whole use, and
      * 0x75CA before any accuracy roll. Eruption / Water Spout
      * (fn_80215720): 150 x HP / max HP, at least 1, once for both foes. */
@@ -2497,6 +2549,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(t)passed=1;
         if(y->coat&&mv[8]==1){char bn[C3_GB_NAME];unsigned back=a;
             c3_battle_pack_move_name(p,id,bn);y->coat=0;
+            if(x->ability==AB_PRESSURE)spend_known(y,MOVE_MAGIC_COAT,1);
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
             if(!passed)x->last_move=before_last;   /* as with Snatch */
             land->a=d;
@@ -2516,7 +2569,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
             /* A locked turn blocked so still spends its PP (the cancel comes
              * before the scripts' 0x22 test); Fury Cutter's count resets. */
-            if(x->rampage){if(locked)spend_pp(x,c.slot);cancel_multi(x);}
+            if(x->rampage){if(locked){spend_pp(x,c.slot);spend_more(x,c.slot,y->ability==AB_PRESSURE,0);}cancel_multi(x);}
             if(effect==E_FURY_CUTTER)x->fury=0;
             /* Spit Up (0x80377BD1): the stock is spent on it; none, 0x7658. */
             if(effect==E_SPIT_UP){
@@ -2563,7 +2616,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
-        if(y->vanish&&!(sure&&effect!=E_MEAN_LOOK)&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
+        if(y->vanish&&!(sure&&effect!=E_MEAN_LOOK)&&!reaches(y->vanish,id,effect)){missed_lock(x,y,effect,locked,c.slot);
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)))return 0;
             if(effect==E_CRASH&&!crash(b,p,a,d,id,mv,power))return 0;
             continue;}
@@ -2583,7 +2636,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         {int hit,immune=0;
             if(!hit_roll(b,a,d,mv,effect,&hit))return 0;
             if(!hit){
-                missed_lock(x,effect,locked,c.slot);
+                missed_lock(x,y,effect,locked,c.slot);
                 /* Leech Seed's miss goes on to its command, which says 0x759A. */
                 if(!(effect==E_LEECH_SEED?say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s evaded the attack!",who(b,d)):
                                           miss_line(b,p,a,d,id,mv,&immune)))return 0;
@@ -3067,6 +3120,7 @@ int c3_general_battle_move_refusal(const C3GeneralBattle *b,const C3BattlePack *
     if(text&&size)text[0]=0;
     if(!m||slot>=4)return 7;
     unsigned code=move_block(b,p,pos,m,slot);
+    if(text&&size&&code==6)snprintf(text,size,"There's no PP left for this move!");
     if(!text||!size||code<1||code>4)return (int)code;
     c3_battle_pack_move_name(p,m->moves[slot],mn);
     if(code==1)snprintf(text,size,"%s's %s is disabled!",m->name,mn);
@@ -4029,7 +4083,7 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(!pursuer(b,cmd,pos,q))continue;
         acted[q]=1;
         if(!say(b,C3_GB_EVENT_MOVE,q,pos,MOVE_PURSUIT,"%s used %s!",who(b,q),name))return 0;
-        spend_pp(x,cmd[q].slot);
+        spend_pp(x,cmd[q].slot);spend_more(x,cmd[q].slot,y->ability==AB_PRESSURE,0);
         uint32_t v=0;int critical=0,ok;unsigned num=1,den=1;
         b->pursuing=1;ok=damage(b,p,q,pos,MOVE_PURSUIT,mv,(unsigned)(int16_t)be16(mv+22),0,&v,&critical,&num,&den);b->pursuing=0;
         if(!ok)return 0;

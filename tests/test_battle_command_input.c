@@ -23,8 +23,9 @@
 static char error[256];
 #include "battle_pack_fixture.h"
 
-/* battle_general_scene.c's modal loop and draw are not run here. */
-C3BottomUi *c3_bottom_screen_begin(void) { return NULL; }
+/* battle_general_scene.c's modal loop is not run here; its draw is, once. */
+static C3BottomUi *screen_at;
+C3BottomUi *c3_bottom_screen_begin(void) { return screen_at; }
 void c3_bottom_screen_present(void) {}
 int c3_music_play(int slot, uint32_t sound, uint32_t volume, uint32_t fade_ms) { (void)slot; (void)sound; (void)volume; (void)fade_ms; return 0; }
 void c3_music_stop_slot(int slot, uint32_t fade_ms) { (void)slot; (void)fade_ms; }
@@ -138,6 +139,27 @@ int main(void)
                 unsigned f = c3_general_ui_list_first(c, n);
                 CHECK(c >= f && c < f + C3_GUI_LIST_ROWS);
             }
+    }
+
+    {   /* The message box: a text of three rows shows them all, above the
+         * menus at 148; a shorter one keeps its place. The font is solid
+         * blocks, in the panel's inside. */
+        static C3BottomUi screen; static unsigned char pixels[320 * 240 * 3], font[128 * 8];
+        static const char *const texts[] = {"One", "One\ntwo", "Foe GOLDUCK's Damp\nprevents HERO from\nusing BOOM!"};
+        memset(font, 0xff, sizeof font);
+        for (unsigned i = 0; i < 6; ++i) {
+            C3GeneralUi ui; memset(&ui, 0, sizeof ui); b = start; b.event_count = 1; memset(&b.events[0], 0, sizeof b.events[0]);
+            b.events[0].kind = C3_GB_EVENT_MESSAGE; snprintf(b.events[0].text, sizeof b.events[0].text, "%s", texts[i % 3]);
+            ui.page = i < 3 ? C3_GUI_EVENTS : C3_GUI_TARGET; if (i > 2) snprintf(ui.error, sizeof ui.error, "%s", texts[i % 3]);
+            c3_ui_begin(&screen, pixels, C3_UI_RGB8, NULL, font); screen_at = &screen;
+            c3_general_ui_draw(&pack, &b, &ui, i < 3 ? &b.events[0] : NULL); screen_at = NULL;
+            unsigned rows = 0, first = 0, last = 0, on = 0;
+            for (unsigned y = 90; y < 148; ++y) {
+                const unsigned char *p = pixels + (y * 320 + 15) * 3; const int ink = ((unsigned)p[0] << 16 | (unsigned)p[1] << 8 | p[2]) == C3_UI_WHITE;
+                rows += ink && !on; on = (unsigned)ink; if (ink) last = y; if (ink && !first) first = y;
+            }
+            CHECK(rows == i % 3 + 1 && last < 144 && first == (rows == 3 ? 99u : 103u)); /* the font's rows start 3 down */
+        }
     }
 
     {   /* The entries' texts: stand-ins until the game's messages are set. */

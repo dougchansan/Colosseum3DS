@@ -6,7 +6,8 @@
  *
  *   render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [page]
  *
- * page: bag (default), confirm, party, switch, action, single; check only
+ * page: bag (default), confirm, party, switch, action, single, event (a
+ * battle text of three rows), refusal (one over the moves); check only
  * reports how many faces the pack supplies. pda.c3pd "-" draws a plain
  * numbered marker in each face's place (layout checks without a pack). */
 #include "battle_general_scene.h"
@@ -54,7 +55,7 @@ static void mon(C3GeneralMon *m, unsigned species, const char *name, unsigned le
 
 int main(int argc, char **argv)
 {
-    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single]\n"); return 1; }
+    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single|event|refusal]\n"); return 1; }
     const char *page = argc == 5 ? argv[4] : "bag";
     size_t ui_size, pda_size = 0;
     int markers = !strcmp(argv[2], "-");
@@ -119,8 +120,14 @@ int main(int argc, char **argv)
     else if (!strcmp(page, "party")) { ui.page = C3_GUI_BAG_PARTY; ui.cursor = 3; }
     else if (!strcmp(page, "switch")) { ui.page = C3_GUI_SWITCH; ui.cursor = 2; }
     else if (!strcmp(page, "action") || single) { ui.page = C3_GUI_ACTION; }
+    else if (!strcmp(page, "refusal")) { ui.page = C3_GUI_MOVES; snprintf(ui.error, sizeof ui.error, "SUDOWOODO can't use the same move twice in a row due to the TORMENT!"); }
+    else if (!strcmp(page, "event")) {
+        ui.page = C3_GUI_EVENTS; b.event_count = 1; b.events[0].kind = C3_GB_EVENT_MESSAGE;
+        for (unsigned i = 0; i < 4; ++i) { const C3GeneralMon *m = &b.party[i / 2][i % 2]; b.events[0].mon[i] = (uint8_t)(i % 2); b.events[0].hp[i] = m->hp; b.events[0].max_hp[i] = m->max_hp; }
+        snprintf(b.events[0].text, sizeof b.events[0].text, "Foe GOLDUCK's Damp\nprevents FORRETRESS from using\nSELFDESTRUCT!");
+    }
     c3_ui_begin(&screen, pixels, 0, &ui_assets, NULL);
-    c3_general_ui_draw(&pack, &b, &ui, NULL);
+    c3_general_ui_draw(&pack, &b, &ui, ui.page == C3_GUI_EVENTS ? &b.events[0] : NULL);
 
     FILE *f = fopen(argv[3], "wb");
     if (!f) failed = 1;

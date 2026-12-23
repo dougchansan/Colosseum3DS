@@ -1225,7 +1225,7 @@ static void check_volatile_moves(C3GeneralBattle *b)
         lead(b)->taunt = 1; lead(b)->moves[1] = 202;
         CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 3 && strstr(text, "HERO can't use ") && strstr(text, " after the TAUNT!"));
         CHECK(c3_general_battle_move_refusal(b, &pack, 0, 0, text, sizeof text) == 0 && !text[0]);
-        lead(b)->pp[1] = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 6);
+        lead(b)->pp[1] = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 6 && !strcmp(text, "There's no PP left for this move!"));
         lead(b)->pp[1] = 5; lead(b)->disabled_move = 202; lead(b)->disable_turns = 2;
         CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 3);
         lead(b)->taunt = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 0, 1, text, sizeof text) == 1 && strstr(text, " is disabled!"));
@@ -5900,7 +5900,7 @@ static void check_grudge_and_camouflage(C3GeneralBattle *b)
     typed_row(248, 148, 80, 14, 0, 100); own_turn(b, 8006, 288, 150, gc_due, idle); CHECK(!b->party[0][0].hp && count_text(b, " took\n", -1) == 1 && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
     /* Neither Struggle nor Shadow Rush; Explosion's and recoil's victims are down. */
     own_turn(b, 8007, 288, 1, gc_struggle, idle); CHECK(!b->party[0][0].hp && uses_of(b, 2, 165) == 1 && b->party[1][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[2] == 7);
-    own_turn(b, 8008, 288, 0x164, gc_low, idle); CHECK(!b->party[0][0].hp && uses_of(b, 2, 0x164) == 1 && b->party[1][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
+    own_turn(b, 8008, 288, 0x164, gc_low, idle); CHECK(!b->party[0][0].hp && uses_of(b, 2, 0x164) == 1 && b->party[1][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 30);   /* Shadow Rush takes no PP */
     own_turn(b, 8009, 288, 153, gc_low, idle); CHECK(!b->party[0][0].hp && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
     own_turn(b, 8010, 2, 36, gc_frail, away); CHECK(!b->party[0][0].hp && !b->party[1][0].hp && count_text(b, "hit with recoil!", -1) == 1 && count_text(b, "lost all", -1) == 0 && b->party[1][0].pp[0] == 29);
     own_turn(b, 8010, 2, 36, gc_held, away); gc_name(36, line, sizeof line); CHECK(text_at(b, line) > text_at(b, "hit with recoil!") && !b->party[1][0].pp[0]);
@@ -6772,6 +6772,137 @@ static void check_set_off(C3GeneralBattle *b)
     memcpy(chart, was, sizeof was);
     for (unsigned i = 0; i < pack.moves; ++i) rows[i * 56 + 12] = keep[i];
 }
+/* Pressure (0x2E): fn_8022808C's PP step. All four are out, the foes at 999
+ * HP; mask names the positions that hold it. */
+static void pr_turn(C3GeneralBattle *b, uint32_t seed, uint16_t move, unsigned target, unsigned mask, uint16_t foe_move, Prep more)
+{
+    const unsigned sp[4] = {90, 1, 2, 3};
+    setup(b, seed, sp, 2); foes_use(b, foe_move); lead(b)->moves[0] = move; partner(b)->moves[1] = 150;
+    mark(b)->hp = mark(b)->max_hp = other_foe(b)->hp = other_foe(b)->max_hp = 999; lead(b)->hp = lead(b)->max_hp = partner(b)->hp = partner(b)->max_hp = 999;
+    for (unsigned q = 0; q < 4; ++q) b->party[q / 2][b->active[q / 2][q % 2]].ability = mask >> q & 1u ? 0x2E : 0;
+    if (more) more(b);
+    const C3GeneralCommand c[2] = {{0, 0, (uint8_t)target}, {0, 1, 0}};
+    CHECK(c3_general_battle_turn(b, &pack, c, error));
+}
+static void pr_alone(C3GeneralBattle *b) { other_foe(b)->hp = 0; }
+static void pr_gone(C3GeneralBattle *b) { mark(b)->hp = 0; }
+static void pr_slow(C3GeneralBattle *b) { lead(b)->stats[5] = 0; }
+static void pr_laid(C3GeneralBattle *b) { b->spikes[1] = 3; }
+static void pr_two_laid(C3GeneralBattle *b) { b->spikes[1] = 2; }
+static void pr_mirror(C3GeneralBattle *b) { lead(b)->mirror_move = 354; }
+static void pr_mirror_all(C3GeneralBattle *b) { lead(b)->mirror_move = 353; }
+static void pr_sung(C3GeneralBattle *b) { for (unsigned q = 0; q < 4; ++q) b->party[q / 2][b->active[q / 2][q % 2]].perish = 3; }
+static void pr_sealed(C3GeneralBattle *b) { lead(b)->imprison = 1; }
+static void pr_shares(C3GeneralBattle *b) { lead(b)->moves[1] = 150; }
+static void pr_draws_in(C3GeneralBattle *b) { b->follow[1] = 4; }
+static void pr_damp(C3GeneralBattle *b) { partner(b)->ability = 0x06; }
+static void pr_locked(C3GeneralBattle *b) { lead(b)->rampage = 1; lead(b)->rampage_turns = 3; }
+static void pr_last_pp(C3GeneralBattle *b) { lead(b)->pp[0] = 1; }
+static void pr_pool(C3GeneralBattle *b) { memset(partner(b)->moves, 0, sizeof partner(b)->moves); partner(b)->moves[1] = 150; }
+static void pr_pool_all(C3GeneralBattle *b) { pr_pool(b); partner(b)->moves[2] = 353; }
+static void pr_hidden(C3GeneralBattle *b) { lead(b)->hidden = 1; lead(b)->own_moves[0] = 33; lead(b)->own_pp[0] = 20; lead(b)->own_pp_max[0] = 35; lead(b)->pp[0] = lead(b)->pp_max[0] = 5; }
+static uint16_t pr_called;
+static void pr_dreams(C3GeneralBattle *b)
+{ C3GeneralMon *m = lead(b); m->status = C3_GB_SLEEP; m->status_turns = 5; m->moves[1] = pr_called; m->pp[1] = 20; m->moves[2] = m->moves[3] = 0; }
+/* The Pokemon's own slot of a move Metronome may call. */
+static void pr_knows(C3GeneralBattle *b) { C3GeneralMon *m = lead(b); m->moves[2] = m->own_moves[2] = 195; m->pp[2] = 5; m->own_moves[0] = 118; m->own_moves[1] = m->own_moves[3] = 0; }
+static void pr_own(C3GeneralBattle *b) { memcpy(lead(b)->own_moves, lead(b)->moves, sizeof lead(b)->own_moves); for (unsigned i = 0; i < b->party_count[1]; ++i) memcpy(b->party[1][i].own_moves, b->party[1][i].moves, sizeof b->party[1][i].own_moves); mark(b)->hidden = other_foe(b)->hidden = 0; }
+static void pr_own_sung(C3GeneralBattle *b) { pr_own(b); pr_sung(b); }
+static void pr_own_shares(C3GeneralBattle *b) { pr_own(b); pr_shares(b); lead(b)->own_moves[1] = 150; }
+static void pr_unshared(C3GeneralBattle *b) { pr_own(b); C3GeneralMon *m = lead(b); for (unsigned i = 1; i < 4; ++i) m->moves[i] = m->own_moves[i] = 0; }
+static void pr_own_sealed(C3GeneralBattle *b) { pr_own(b); pr_sealed(b); }
+/* The song learned by Mimic over another move: that one's PP is safe, and so is the song's. */
+static void pr_copied(C3GeneralBattle *b) { pr_own(b); C3GeneralMon *m = lead(b); m->own_moves[0] = 102; m->mimicked = 1; m->own_pp[0] = 9; m->own_pp_max[0] = 10; }
+/* The song's own slot with another move over it. */
+static void pr_covered(C3GeneralBattle *b) { pr_own(b); C3GeneralMon *m = lead(b); m->own_moves[2] = 195; m->moves[2] = 1; m->mimicked = 4; m->own_pp[2] = 9; m->own_pp_max[2] = 10; m->pp[2] = 7; }
+static void check_pressure(C3GeneralBattle *b)
+{
+    uint8_t *rows = pack.bytes + 128; const unsigned all = 15;
+    const uint16_t one = 354, both = 353;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(2, 85, 0, 0, 5, 0); typed_row(354, 0, 40, 1, 0, 0); typed_row(353, 0, 40, 5, 4, 0); typed_row(352, 7, 40, 5, 6, 0); typed_row(351, 0, 40, 1, 0, 1); typed_row(348, 0, 40, 4, 6, 0);
+    typed_row(350, 85, 0, 0, 0, 0); typed_row(37, 27, 40, 0, 3, 0); typed_row(349, 27, 40, 0, 3, 1); typed_row(19, 155, 40, 2, 0, 0); typed_row(191, 112, 0, 4, 7, 0); typed_row(182, 111, 0, 0, 5, 0); rows[182 * 56] = 3;
+    typed_row(118, 83, 0, 0, 1, 0); typed_row(119, 9, 0, 2, 1, 0); typed_row(274, 180, 0, 0, 1, 0); typed_row(214, 97, 0, 0, 1, 0); typed_row(267, 173, 0, 0, 1, 0); typed_row(68, 89, 1, 1, 1, 0);
+    typed_row(195, 114, 0, 0, 5, 0); typed_row(286, 192, 0, 14, 5, 0); typed_row(289, 195, 0, 17, 1, 0); rows[289 * 56] = 4; typed_row(277, 183, 0, 14, 1, 0); rows[277 * 56] = 4;
+    typed_row(264, 170, 50, 0, 0, 0); typed_row(174, 109, 0, 9, 0, 0); typed_row(0x164, 48, 90, 0, 0, 0); typed_row(165, 48, 50, 0, 0, 0); typed_row(14, 50, 0, 0, 5, 0); typed_row(92, 33, 0, 3, 0, 0); typed_row(244, 143, 0, 0, 0, 0);
+    rows[354 * 56 + 7] = rows[349 * 56 + 7] = rows[37 * 56 + 7] = 1; rows[353 * 56 + 7] = 0;
+    for (unsigned i = 0; i < pack.moves; ++i) { rows[i * 56 + 9] = i == 14 || i == 244; rows[i * 56 + 8] = i == 92; rows[i * 56 + 14] = i == 353; }
+    { const struct { uint16_t move; uint8_t target, mask; uint16_t foe; Prep more; uint8_t cost; } cases[] = {
+        /* The target's, at range 0: nobody else's, a partner's as well. */
+        {one, 2, 0, 150, NULL, 1}, {one, 2, 4, 150, NULL, 2}, {one, 2, 11, 150, NULL, 1}, {one, 3, 8, 150, NULL, 2}, {one, 3, 7, 150, NULL, 1}, {one, 1, 2, 150, NULL, 2}, {one, 1, 13, 150, NULL, 1},
+        {350, 2, 4, 150, NULL, 2}, {351, 2, 4, 150, NULL, 2}, {one, 2, 4, 182, NULL, 2}, {one, 2, 4, 150, pr_last_pp, 1},
+        /* One that is gone: whoever is hit in its place. One that is drawn off. */
+        {one, 2, 8, 150, pr_gone, 2}, {one, 3, 4, 150, pr_alone, 2}, {one, 3, 8, 150, pr_alone, 1}, {one, 2, 8, 150, pr_draws_in, 2}, {one, 2, 4, 150, pr_draws_in, 1},
+        /* Range 4 and 7 count the foes, 6 everyone else. */
+        {both, 2, all, 150, NULL, 3}, {both, 2, 4, 150, NULL, 2}, {both, 2, 8, 150, NULL, 2}, {both, 2, 3, 150, NULL, 1}, {both, 2, 12, 150, pr_alone, 2},
+        {191, 2, all, 150, NULL, 3}, {191, 2, 8, 150, pr_two_laid, 2}, {191, 2, all, 150, pr_laid, 1}, {352, 2, 13, 150, pr_damp, 3}, {348, 2, all, 150, NULL, 4}, {348, 2, 2, 150, NULL, 2}, {348, 2, 1, 150, NULL, 1},
+        /* Range 5, and a Curse that is not a Ghost's: the user is its target. */
+        {150, 2, all, 150, NULL, 1}, {174, 2, all, 150, NULL, 1},
+        /* Range 3: whoever it strikes. */
+        {37, 2, 12, 150, NULL, 2}, {37, 2, 3, 150, NULL, 1}, {37, 2, 4, 150, pr_alone, 2}, {37, 2, 8, 150, pr_alone, 1},
+        /* A locked turn: nothing, but for a miss and for Protect. */
+        {37, 2, 12, 150, pr_locked, 0}, {349, 2, 12, 150, pr_locked, 2}, {349, 2, 3, 150, pr_locked, 1}, {37, 2, 12, 182, pr_locked, 2}, {37, 2, 3, 182, pr_locked, 1},
+        /* Called moves pay by their own range and target; a failure is one. */
+        {119, 2, all, 150, NULL, 1}, {119, 2, 12, 150, pr_mirror, 2}, {119, 2, 3, 150, pr_mirror, 1}, {119, 2, 12, 150, pr_mirror_all, 3},
+        {274, 2, 12, 150, pr_pool_all, 3}, {274, 2, 4, 150, pr_pool_all, 2}, {274, 2, 4, 150, pr_pool, 2}, {274, 2, 8, 150, pr_pool, 1}, {274, 2, 8, 150, pr_gone, 2},
+        /* Sleep Talk pays for itself, by the first foe, asleep or not. */
+        {214, 3, 4, 150, NULL, 2}, {214, 3, 8, 150, NULL, 1}, {214, 2, 4, 150, pr_dreams, 2}, {214, 2, 8, 150, pr_dreams, 1}, {214, 2, 8, 150, pr_gone, 2},
+        /* Never more: Snatch, Magic Coat; nothing at all: Struggle, Shadow Rush. */
+        {289, 2, all, 150, NULL, 1}, {277, 2, all, 150, NULL, 1}, {0x164, 2, 12, 150, NULL, 0}, {0x164, 2, 0, 150, NULL, 0},
+        {286, 2, 2, 150, pr_own, 1}, {286, 2, all, 150, pr_own, 3}, {286, 2, all, 150, pr_own_shares, 3}, {286, 2, all, 150, pr_own_sealed, 1}, {286, 2, all, 150, pr_unshared, 3},
+        {195, 2, all, 150, pr_own, 4}, {195, 2, 9, 150, pr_own, 2}, {195, 2, 14, 150, pr_own_sung, 4}, {195, 2, all, 150, pr_copied, 1}, {one, 2, 4, 150, pr_copied, 2},
+    };
+    pr_called = both; for (unsigned i = 0; i < pack.moves; ++i) rows[i * 56 + 15] = i == both;
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (uint32_t k = 0; k < 6; ++k) {
+        pr_turn(b, spread(k) + 9001, cases[i].move, cases[i].target, cases[i].mask, cases[i].foe, cases[i].more);
+        const unsigned had = cases[i].more == pr_last_pp ? 1 : 30;
+        if (cases[i].move == 37 && cases[i].more == NULL && count_text(b, "missed", -1)) continue;
+        if (had - ab_mon(b, 0)->pp[0] != cases[i].cost) fprintf(stderr, "case %u: move %u mask %u cost %u, not %u\n", i, cases[i].move, cases[i].mask, had - ab_mon(b, 0)->pp[0], cases[i].cost);
+        CHECK(had - ab_mon(b, 0)->pp[0] == cases[i].cost);
+        if (cases[i].more == pr_dreams) CHECK(uses_of(b, 0, both) == 1 && lead(b)->pp[1] == 20);
+        if (cases[i].more == pr_unshared) CHECK(count_text(b, "But it failed!", 0) == 1);
+        if (cases[i].more == pr_copied) CHECK(lead(b)->own_pp[0] == 9);
+    } }
+    {   /* Range 3 again: the one struck holds it, or the other does. */
+        unsigned seen = 0;
+        for (uint32_t k = 0; k < 16; ++k) { pr_turn(b, spread(k), 37, 2, 4, 150, NULL); const int at = hp_lost(b, 2) > 0; CHECK(at != (hp_lost(b, 3) > 0) && lead(b)->pp[0] == 30 - 1 - at); seen |= 1u << at; }
+        CHECK(seen == 3);
+        /* Its next turn and a charge's strike are free. */
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        pr_turn(b, 9002, 37, 2, 12, 150, NULL); CHECK(lead(b)->pp[0] == 28 && lead(b)->rampage); CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b)->pp[0] == 28 && uses_of(b, 0, 37) == 1);
+        pr_turn(b, 9003, 19, 2, 4, 150, NULL); CHECK(lead(b)->pp[0] == 28 && lead(b)->charge); CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(lead(b)->pp[0] == 28 && hp_lost(b, 2) > 0);
+    }
+    /* Metronome: the called move's range; the song costs its own slot more. */
+    ms_lists(12, &both, 1); pr_turn(b, 9004, 118, 2, 12, 150, NULL); CHECK(lead(b)->pp[0] == 27);
+    { const uint16_t song = 195; ms_lists(12, &song, 1); }
+    pr_turn(b, 9005, 118, 2, all, 150, pr_knows); CHECK(uses_of(b, 0, 195) == 1 && lead(b)->pp[0] == 29 && lead(b)->pp[2] == 2);
+    pr_turn(b, 9005, 195, 2, all, 150, pr_covered); CHECK(lead(b)->pp[0] == 26 && lead(b)->pp[2] == 7 && lead(b)->own_pp[2] == 9);   /* the first slot that holds it */
+    pr_turn(b, 9005, 118, 2, all, 150, pr_covered); CHECK(lead(b)->pp[0] == 29 && lead(b)->pp[2] == 7 && lead(b)->own_pp[2] == 6);
+    {   /* Counter: whoever hit; none did, one PP. Focus Punch broken pays too. */
+        unsigned hit = 0, none = 0;
+        for (uint32_t k = 0; k < 16; ++k) {
+            pr_turn(b, spread(k), 68, 2, 12, one, pr_slow); const int f = count_text(b, "But it failed!", 0) > 0; CHECK(lead(b)->pp[0] == (f ? 29 : 28)); hit += !f; none += f;
+            pr_turn(b, spread(k), 68, 2, 3, one, pr_slow); CHECK(lead(b)->pp[0] == 29);
+            pr_turn(b, spread(k), 264, 3, 8, one, pr_slow); CHECK(lead(b)->pp[0] == 28); none += count_text(b, "lost its focus", 0) ? 100 : 0;
+            pr_turn(b, spread(k), 264, 2, 8, one, pr_slow); CHECK(lead(b)->pp[0] == 29);
+        }
+        CHECK(hit > 3 && none % 100 > 0 && none / 100 > 3);
+    }
+    /* Snatch: the thief's slot loses one more when the victim holds it, and
+     * the stolen move costs its user what it would have. */
+    for (unsigned who = 0; who < 2; ++who) {
+        pr_turn(b, 9006, 14, 2, who ? 1 : 14, 289, pr_own); CHECK(lead(b)->pp[0] == 29 && count_text(b, "SNATCHED", -1) == 2 && mark(b)->pp[0] == 29 - who && other_foe(b)->pp[0] == 29 - who);
+        pr_turn(b, 9006, 244, 2, who ? 1 : 4, 289, pr_own); CHECK(lead(b)->pp[0] == (who ? 29 : 28) && mark(b)->pp[0] == 29 - who);
+        /* Magic Coat, the same for the one that sends the move back. */
+        pr_turn(b, 9007, 92, 2, who ? 1 : 4, 277, pr_own); CHECK(count_text(b, "MAGIC COAT!", -1) > 0 && lead(b)->pp[0] == (who ? 29 : 28) && mark(b)->pp[0] == 29 - who && other_foe(b)->pp[0] == 29);
+    }
+    /* A Shadow Pokemon's stand-in: the move under Shadow Rush keeps its PP; any other pays in its own slot. */
+    pr_turn(b, 9008, 0x164, 2, 4, 150, pr_hidden); CHECK(uses_of(b, 0, 0x164) == 1 && lead(b)->pp[0] == 5 && lead(b)->own_pp[0] == 20);
+    pr_turn(b, 9008, one, 2, 4, 150, pr_hidden); CHECK(lead(b)->pp[0] == 5 && lead(b)->own_pp[0] == 3);
+    /* Pursuit at a switch. */
+    typed_row(228, 128, 40, 17, 0, 100);
+    for (unsigned who = 0; who < 2; ++who) { chase_setup(b, 9009); hero_at(b, 0)->ability = who ? 0x2E : 0x04; const unsigned pp = mark(b)->pp[0]; chase_turn(b, go2, stay, chase0, rest_foe); CHECK(uses_of(b, 2, 228) == 1 && mark(b)->pp[0] == pp - 1 - who); }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -6943,7 +7074,8 @@ int main(void)
     check_follow_me(&b);
     check_mimic(&b);
     check_set_off(&b);
+    check_pressure(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;
 }

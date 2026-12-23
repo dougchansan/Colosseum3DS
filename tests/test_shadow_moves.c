@@ -125,8 +125,8 @@ static void snag_then_battle(void)
         CHECK(c3_general_battle_choose(&b, &pack, 1, &c[1]));
         CHECK(c3_general_battle_turn(&b, &pack, c, error)); }
     for (unsigned i = 0; i < b.party_count[1]; ++i) if (b.party[1][i].hp) b.party[1][i].hp = 1;
-    /* Shadow Rush reads its 5 PP again; the use lands in TACKLE's own slot (at most 4). */
-    CHECK(m->moves[0] == SR && m->pp[0] == 5 && m->own_pp[0] == 4);
+    /* Shadow Rush takes no PP (0x80212B0C: 0x164 sets ppreduce's 0x800): TACKLE behind it keeps its own. */
+    CHECK(m->moves[0] == SR && m->pp[0] == 5 && m->own_pp[0] == 35);
     /* The gauge opening shows each move with its own PP. */
     m->dp = 2100; c3_general_shadow_moves(m);
     CHECK(m->moves[1] == GROWL && m->pp[1] == 40 && m->pp_max[1] == 40 && m->moves[2] == HIDDEN && c3_general_battle_legal_moves(&b, &pack, 0) == 3);
@@ -144,7 +144,7 @@ static void snag_then_battle(void)
     memcpy(copy, party, sizeof copy);
     CHECK(c3_general_battle_writeback(&b, &pack, copy, &rw) && rw.written);
     CHECK(g16(copy[0] + 0x78) == TACKLE && g16(copy[0] + 0x7c) == GROWL && g16(copy[0] + 0x80) == BURN && !g16(copy[0] + 0x84));
-    CHECK(copy[0][0x7a] == 4 && copy[0][0x7e] <= 39 && g32(copy[0] + 0xdc) == 500u);
+    CHECK(copy[0][0x7a] == 35 && copy[0][0x7e] <= 39 && g32(copy[0] + 0xdc) == 500u);
 
     /* Purified (+0xDC = -100): its own four moves, all selectable. */
     p32(party[0] + 0xdc, (uint32_t)-100);

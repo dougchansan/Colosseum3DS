@@ -611,8 +611,9 @@ int c3_general_effect_modelled(uint16_t effect);
  * fight_common 0x76FB "{0d} can't be switched out!"). */
 int c3_general_battle_trapped(const C3GeneralBattle *battle, unsigned position);
 /* Why the Pokemon at position can't pick the move in slot (fn_801FFEC8):
- * 0 usable, 1 Disable, 2 Torment, 3 Taunt, 6 no PP, 7 no move. For 1-3 the
- * menu's refusal (fight_common 0x75FD / 0x75FE / 0x75FF) goes to text. */
+ * 0 usable, 1 Disable, 2 Torment, 3 Taunt, 4 Imprison, 6 no PP, 7 no move.
+ * The menu's refusal (fight_common 0x75FD-0x7600, no PP 0x7661) goes to
+ * text, which stays empty where there is none. */
 int c3_general_battle_move_refusal(const C3GeneralBattle *battle, const C3BattlePack *pack, unsigned position,
                                    unsigned slot, char *text, size_t size);
 /* Encore's slot + 1 for the Pokemon at position, 0 when it has none: its

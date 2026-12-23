@@ -261,7 +261,6 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         const uint8_t *face = mon ? c3_general_ui_face(side, m, &face_width, &face_height) : NULL;
         c3_ui_hp_face(s, 5 + (int)slot * 159, side ? 2 : 47, width, text, hp, max ? max : 1, face, face_width, face_height);
     }
-    c3_ui_panel(s, 5, 94, 310, 50);
     const char *message = e ? c3_general_ui_event_text(b, e) : ui->error[0] ? ui->error : "";
     if (ui->page == C3_GUI_RESULT && b->event_count) message = b->events[b->event_count - 1].text;
     if (ui->page == C3_GUI_WAIT) message = "Waiting for the other players...";
@@ -285,7 +284,11 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         snprintf(text, sizeof text, "Choose a Pokemon to send out.");
         message = ui->error[0] ? ui->error : text;
     }
-    c3_ui_text(s, 13, 100, 294, 2, message, C3_UI_WHITE);
+    /* Two rows, or three (Damp, Torment): those start higher and still end
+     * above the menus at 148. */
+    int tall = c3_ui_text_rows(s, 294, message, NULL) > 2;
+    c3_ui_panel(s, 5, 94, 310, tall ? 53 : 50);
+    c3_ui_text(s, 13, tall ? 96 : 100, 294, tall ? 3 : 2, message, C3_UI_WHITE);
     if (ui->page == C3_GUI_ACTION) {
         int unavailable[C3_GUI_ACTIONS] = { 0, !b->info.use_item || b->link || b->info.cpu_side0, 0, !c3_general_battle_can_call(b, ui->position) };
         c3_ui_panel(s, 5, 148, 310, 68);
@@ -464,8 +467,10 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             c->kind = 0; c->target = n ? (uint8_t)foes[0] : 2;
             if (!legal) { c->slot = 4; submit = 1; }
             else if (!(legal >> ui->cursor & 1u)) {
-                /* Disable, Torment, Taunt, Imprison (#120): fight_menu.c's 0x75FD-0x7600. */
-                if (c3_general_battle_move_refusal(b, pack, ui->position, ui->cursor, ui->error, sizeof ui->error) > 4 || !ui->error[0])
+                /* Disable, Torment, Taunt, Imprison (#120): fight_menu.c's 0x75FD-0x7600;
+                 * no PP: 0x7661. */
+                (void)c3_general_battle_move_refusal(b, pack, ui->position, ui->cursor, ui->error, sizeof ui->error);
+                if (!ui->error[0])
                     snprintf(ui->error, sizeof ui->error, "That move cannot be used.");
             }
             else {
