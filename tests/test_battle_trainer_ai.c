@@ -237,14 +237,15 @@ int main(void)
          * move, 2 always, 1 as often as not, 0 never. */
         static const struct { uint16_t move, other; uint8_t value, hit, see, on, want; } cases[] = {
             {300, 6, 1, 1, 1, 0, 2}, {346, 6, 1, 1, 1, 0, 2}, {300, 6, 1, 1, 1, 1, 0}, {346, 6, 1, 1, 1, 1, 0},
-            {300, 6, 1, 0, 1, 1, 2}, {300, 6, 1, 1, 0, 1, 2}, {300, 6, 0, 1, 1, 0, 1},
+            {300, 6, 1, 0, 1, 1, 2}, {300, 6, 1, 1, 0, 1, 2}, {300, 6, 0, 1, 1, 0, 2},
+            {275, 6, 1, 1, 1, 0, 2}, {275, 6, 1, 1, 1, 1, 0}, {275, 6, 1, 0, 1, 1, 2}, {275, 6, 1, 1, 0, 1, 2},
             {268, 7, 1, 1, 1, 0, 2}, {268, 6, 1, 1, 1, 0, 1}, {268, 7, 1, 1, 1, 1, 0}, {268, 7, 1, 1, 0, 1, 2}, {268, 7, 0, 1, 1, 0, 1}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             load(1, 1, 0);
             uint8_t *row1 = pack.bytes + pack.ai_at + 40;
             row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see;
-            static const struct { uint16_t id, effect; uint8_t type; } rows[] = {{300, 201, 4}, {346, 210, 11}, {268, 174, 13}, {6, 85, 0}, {7, 85, 13}};
-            for (unsigned k = 0; k < 5; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+            static const struct { uint16_t id, effect; uint8_t type; } rows[] = {{300, 201, 4}, {346, 210, 11}, {268, 174, 13}, {6, 85, 0}, {7, 85, 13}, {275, 181, 12}};
+            for (unsigned k = 0; k < 6; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
                 memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = 5; m[4] = 100; p16(m + 26, rows[k].effect);}
             unsigned picks = 0;
             for (uint32_t seed = 0; seed < 24; ++seed) {
@@ -253,7 +254,7 @@ int main(void)
                 C3GeneralMon *f = &b.party[1][b.active[1][0]];
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = cases[i].other; f->pp[1] = 10;
                 f->stats[5] = 999;
-                if (cases[i].on) { f->mud_sport = cases[i].move == 300; f->water_sport = cases[i].move == 346; f->charged = cases[i].move == 268 ? 2 : 0; }
+                if (cases[i].on) { f->mud_sport = cases[i].move == 300; f->water_sport = cases[i].move == 346; f->charged = cases[i].move == 268 ? 2 : 0; f->rooted = cases[i].move == 275; }
                 C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
                 CHECK(c3_general_battle_turn(&b, &pack, c, error));
                 picks += foe_move(&b) == cases[i].move;
@@ -285,6 +286,53 @@ int main(void)
             }
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "bond score case %u: %u\n", i, picks);
             CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+    }
+    {   /* Mirror Move (119) with nothing to copy and Roar (18) at a rooted
+         * Pokemon score -200. When only the foes' own records are left, the
+         * value (row +0x13) and the hit check (+0x15) draw once each. */
+        static const struct { uint16_t move, last, from; uint8_t value, hit, see, rooted, want, draws; } cases[] = {
+            {119, 0, 0, 1, 1, 1, 0, 0, 0}, {119, 0, 0, 1, 0, 1, 0, 1, 0}, {119, 1, 0, 1, 1, 1, 0, 1, 0}, {119, 1, 1, 1, 1, 1, 0, 1, 0},
+            {119, 0, 1, 1, 1, 1, 0, 1, 2}, {119, 0, 1, 0, 1, 1, 0, 1, 1}, {119, 0, 1, 1, 0, 1, 0, 1, 1},
+            {18, 0, 0, 1, 1, 1, 1, 0, 0}, {18, 0, 0, 1, 1, 1, 0, 1, 0}, {18, 0, 0, 1, 0, 1, 1, 1, 0}, {18, 0, 0, 1, 1, 0, 1, 1, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0x19] = 0;
+            static const struct { uint16_t id, effect; } rows[] = {{119, 9}, {18, 28}, {6, 85}};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56;
+                memset(m, 0, 56); m[1] = 10; m[3] = k == 1 ? 0 : 5; p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 24; ++seed) {
+                make_party(party, 1, 50, 1, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]];
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10;
+                f->mirror_move = cases[i].last; f->mirror_from[0] = cases[i].from; b.party[0][0].rooted = cases[i].rooted;
+                C3GeneralBattle quiet = b; C3GeneralCommand k, q;
+                C3GeneralMon *g = &quiet.party[1][quiet.active[1][0]];
+                g->mirror_move = 1; g->mirror_from[0] = 0;
+                uint64_t start = b.rng.draws;
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k) && c3_general_battle_choose(&quiet, &pack, 2, &q));
+                /* one scoring pass for the target, one for the choice */
+                CHECK(b.rng.draws >= start && (cases[i].want != 1 || b.rng.draws - start == quiet.rng.draws - start + 2u * cases[i].draws));
+                picks += k.slot == 0;
+            }
+            if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "mirror score case %u: %u\n", i, picks);
+            CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
+        }
+        /* Nor does an AI trainer switch a rooted Pokemon out. */
+        load(1, 1, 100);
+        for (uint32_t seed = 0; seed < 20; ++seed) for (unsigned rooted = 0; rooted < 2; ++rooted) {
+            make_party(party, 1, 50, 1, 0);
+            CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+            b.party[0][0].types[0] = b.party[0][0].types[1] = 7;
+            unsigned act = b.active[1][0];
+            C3GeneralMon *f = &b.party[1][act], *g = &b.party[1][1 - act];
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10; f->rooted = (uint8_t)rooted;
+            memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
+            CHECK(c3_general_battle_turn(&b, &pack, c, error) && (b.active[1][0] == act) == (rooted != 0));
         }
     }
     {   /* The estimates count them: move 4 against a Ground 40 (move 5). */

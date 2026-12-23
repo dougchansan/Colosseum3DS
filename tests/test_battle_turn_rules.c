@@ -3274,6 +3274,200 @@ static void check_rage(C3GeneralBattle *b)
     }
 }
 
+/* #120, twelfth batch: Ingrain (181) and Mirror Move (9). Row byte 11 lets
+ * Mirror Move copy a move. */
+static void flagged_row(unsigned id, unsigned effect, unsigned power, unsigned type, unsigned range)
+{
+    typed_row(id, effect, power, type, range, 100);
+    pack.bytes[128 + id * 56 + 11] = 1;
+}
+static uint16_t m_last, m_from[2];
+static void m_alone(C3GeneralBattle *b) { p_alone(b); lead(b)->mirror_move = m_last; lead(b)->mirror_from[0] = m_from[0]; lead(b)->mirror_from[1] = m_from[1]; }
+static void m_stale(C3GeneralBattle *b) { p_alone(b); lead(b)->called_move = 1; }
+static void m_pair(C3GeneralBattle *b) { m_alone(b); b->party[1][b->active[1][1]].hp = 999; }
+static void m_ghost(C3GeneralBattle *b) { p_alone(b); lead(b)->types[0] = lead(b)->types[1] = 7; }
+static void g_rooted(C3GeneralBattle *b) { p_alone(b); lead(b)->rooted = 1; lead(b)->hp = 500; }
+static void g_rooted_most(C3GeneralBattle *b) { g_rooted(b); lead(b)->hp = 980; }
+static void g_rooted_small(C3GeneralBattle *b) { g_rooted(b); lead(b)->max_hp = 10; lead(b)->hp = 5; }
+static void g_rooted_ill(C3GeneralBattle *b) { g_rooted(b); lead(b)->status = C3_GB_POISON; }
+static void g_rooted_rain(C3GeneralBattle *b) { g_rooted(b); lead(b)->ability = 0x2C; b->weather = 2; b->weather_turns = 5; }
+static void g_foe_rooted(C3GeneralBattle *b) { p_reserves(b); mark(b)->rooted = 1; lead(b)->stages[5] = -6; }
+static void g_foe_rooted_cups(C3GeneralBattle *b) { g_foe_rooted(b); mark(b)->ability = 0x15; }
+static void g_rooted_dying(C3GeneralBattle *b) { p_alone(b); lead(b)->rooted = 1; lead(b)->hp = 1; lead(b)->mirror_move = lead(b)->mirror_from[0] = 1; }
+static void check_ingrain(C3GeneralBattle *b)
+{
+    typed_row(275, 181, 0, 12, 5, 100);
+    typed_row(150, 85, 0, 0, 5, 0);
+    typed_row(1, 0, 40, 0, 0, 100);
+    typed_row(201, 28, 0, 0, 0, 100);
+    CHECK(c3_general_effect_modelled(181) && c3_general_effect_modelled(9));
+    {   /* Once; the command to switch is refused from then on. */
+        own_turn(b, 5400, 275, 150, p_alone, idle);
+        CHECK(count_text(b, "HERO planted its roots!", 0) == 1 && lead(b)->rooted == 1 && lead(b)->pp[0] == 29);
+        CHECK(c3_general_battle_trapped(b, 0) && count_text(b, "nutrients", -1) == 0);
+        vol_again(b, 0);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && lead(b)->rooted == 1 && lead(b)->pp[0] == 28);
+        const unsigned sp[4] = {90, 1, 2, 3};
+        setup(b, 5401, sp, 3);
+        C3GeneralCommand away = {1, 2, 0};
+        CHECK(c3_general_battle_command_valid(b, &pack, 0, away));
+        lead(b)->rooted = 1;
+        CHECK(!c3_general_battle_command_valid(b, &pack, 0, away) && c3_general_battle_command_valid(b, &pack, 1, away));
+    }
+    {   /* max HP/16 at the end of the turn, at least 1, up to the maximum,
+         * the bar before the text, before Rain Dish and poison. */
+        own_turn(b, 5410, 150, 150, g_rooted, idle);
+        int text = text_at(b, "HERO absorbed nutrients\nwith its roots!");
+        CHECK(lead(b)->hp == 562 && text > 0 && b->events[text - 1].kind == C3_GB_EVENT_HP && b->events[text - 1].hp[0] == 562);
+        own_turn(b, 5411, 150, 150, g_rooted_most, idle); CHECK(lead(b)->hp == 999);
+        own_turn(b, 5412, 150, 150, g_rooted_small, idle); CHECK(lead(b)->hp == 6);
+        own_turn(b, 5413, 150, 150, g_rooted_ill, idle);
+        CHECK(lead(b)->hp == 562 - 124 && text_at(b, "nutrients") < text_at(b, "is hurt by its poison!"));
+        own_turn(b, 5414, 150, 150, g_rooted_rain, idle);
+        CHECK(lead(b)->hp == 624 && text_at(b, "nutrients") < text_at(b, "Rain Dish restored"));
+    }
+    for (uint32_t k = 0; k < 10; ++k) {   /* Roar: after Suction Cups, before accuracy */
+        own_turn(b, spread(k) + 5420, 201, 150, g_foe_rooted, idle);
+        CHECK(count_text(b, "Foe FOE anchored itself with\nits roots!", 2) == 1 && count_text(b, "dragged", -1) == 0);
+        own_turn(b, spread(k) + 5420, 201, 150, g_foe_rooted_cups, idle);
+        CHECK(count_text(b, "anchors itself with", 2) == 1 && count_text(b, "its roots", -1) == 0);
+    }
+    own_turn(b, 5440, 150, 1, g_rooted_dying, idle);
+    CHECK(!b->party[0][0].hp && !b->party[0][0].rooted && !b->party[0][0].mirror_move && !b->party[0][0].mirror_from[0]);
+}
+static void check_mirror_move(C3GeneralBattle *b)
+{
+    typed_row(119, 9, 0, 2, 1, 0);
+    typed_row(182, 111, 0, 0, 5, 0); pack.bytes[128 + 182 * 56] = 3;   /* Protect */
+    flagged_row(1, 0, 40, 0, 0); pack.bytes[128 + 56 + 7] = 1;   /* Protect stops it */
+    flagged_row(2, 0, 40, 0, 0);
+    flagged_row(4, 0, 40, 0, 4);
+    flagged_row(19, 155, 40, 2, 0);      /* Fly */
+    flagged_row(37, 27, 40, 0, 3);       /* Thrash */
+    flagged_row(253, 159, 40, 0, 3);     /* Uproar */
+    flagged_row(205, 117, 20, 5, 0);     /* Rollout */
+    flagged_row(117, 26, 1, 0, 5);       /* Bide */
+    flagged_row(165, 254, 50, 0, 0);     /* Struggle */
+    flagged_row(321, 205, 0, 0, 0);      /* Tickle */
+    typed_row(36, 0, 40, 0, 0, 100);     /* not copyable */
+    m_from[0] = m_from[1] = 0; m_last = 0;
+    {   /* The foe's last move comes back, with its own attack string, a
+         * draw for the lone foe and one PP of Mirror Move. */
+        own_turn(b, 5500, 150, 1, p_alone, idle);
+        CHECK(lead(b)->mirror_move == 1 && lead(b)->mirror_from[0] == 1 && !lead(b)->mirror_from[1]);
+        lead(b)->moves[1] = 119;
+        vol_again(b, 1);
+        CHECK(uses_of(b, 0, 119) == 1 && uses_of(b, 0, 1) == 1 && lost_by(b, 2, 0) > 0);
+        CHECK(lead(b)->pp[1] == 29 && lead(b)->last_move == 119 && !mark(b)->mirror_move);
+        uint64_t plain, copied;
+        own_turn(b, 5501, 1, 150, p_alone, idle); plain = b->rng.draws;
+        m_last = 1; own_turn(b, 5501, 119, 150, m_alone, idle); copied = b->rng.draws;
+        CHECK(copied == plain + 1);
+        m_last = 0; m_from[0] = 1; own_turn(b, 5501, 119, 150, m_alone, idle);
+        CHECK(uses_of(b, 0, 1) == 1 && b->rng.draws == plain + 2);
+        m_from[0] = 0; own_turn(b, 5502, 119, 150, m_alone, idle);
+        CHECK(count_text(b, "The MIRROR MOVE failed!", 0) == 1 && lead(b)->pp[0] == 29 && hp_lost(b, 2) == 0);
+    }
+    {   /* What is kept: a hit by a flagged move, the partner's too; not a
+         * blocked or useless one, not another move, not a called one. */
+        m_last = 2;
+        own_turn(b, 5510, 150, 36, m_alone, idle); CHECK(hp_lost(b, 0) > 0 && lead(b)->mirror_move == 2 && !lead(b)->mirror_from[0]);
+        own_turn(b, 5511, 182, 1, p_alone, idle); CHECK(!lead(b)->mirror_move);
+        own_turn(b, 5512, 150, 1, m_ghost, idle); CHECK(hp_lost(b, 0) == 0 && !lead(b)->mirror_move);
+        own_turn(b, 5513, 150, 321, p_alone, idle); CHECK(lead(b)->mirror_move == 321 && lead(b)->mirror_from[0] == 321);
+        own_turn(b, 5514, 150, 150, NULL, idle); CHECK(lead(b)->mirror_move == 2 && !lead(b)->mirror_from[0] && !lead(b)->mirror_from[1]);
+        own_turn(b, 5515, 1, 150, p_alone, idle); CHECK(mark(b)->mirror_move == 1 && mark(b)->mirror_from[0] == 1);
+    }
+    {   /* A foe leaves: the last record goes, whoever's it was, and that
+         * foe's own; the other foe's is used. A partner's leaving is nothing. */
+        const unsigned sp[4] = {90, 80, 2, 3};
+        const C3GeneralCommand rest = {0, 0, 2}, kill = {0, 1, 2}, copy = {0, 1, 2};
+        setup(b, 5520, sp, 2); foes_use(b, 150);
+        lead(b)->moves[0] = 150; lead(b)->moves[1] = 119; partner(b)->status = C3_GB_POISON; partner(b)->hp = 1;
+        lead(b)->mirror_move = 2; lead(b)->mirror_from[0] = 2; lead(b)->mirror_from[1] = 1;
+        C3GeneralCommand c[2] = {rest, {0, 2, 0}};
+        typed_row(3, 85, 0, 0, 5, 0);
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(!b->party[0][1].hp && lead(b)->mirror_move == 2 && lead(b)->mirror_from[0] == 2 && lead(b)->mirror_from[1] == 1);
+        setup(b, 5521, sp, 2); foes_use(b, 150);
+        lead(b)->moves[0] = 150; lead(b)->moves[1] = 119; mark(b)->hp = 1;
+        lead(b)->mirror_move = 2; lead(b)->mirror_from[0] = 2; lead(b)->mirror_from[1] = 1;
+        c[0] = rest; c[1] = kill;
+        CHECK(c3_general_battle_turn(b, &pack, c, error));
+        CHECK(!b->party[1][0].hp && !lead(b)->mirror_move && !lead(b)->mirror_from[0] && lead(b)->mirror_from[1] == 1);
+        c[0] = copy; c[1].slot = 2;
+        CHECK(c3_general_battle_turn(b, &pack, c, error) && uses_of(b, 0, 1) == 1 && lost_by(b, 3, 0) > 0);
+    }
+    {   /* A one-target move goes at either foe, whatever was chosen; a move
+         * at both foes hits both; one of the two foes' records is drawn. */
+        unsigned at2 = 0, at3 = 0, one = 0, two = 0;
+        for (uint32_t k = 0; k < 30; ++k) {
+            m_last = 1; m_from[0] = m_from[1] = 0;
+            own_turn(b, spread(k) + 5530, 119, 150, m_pair, idle);
+            at2 += lost_by(b, 2, 0) > 0; at3 += lost_by(b, 3, 0) > 0;
+            m_last = 4;
+            own_turn(b, spread(k) + 5530, 119, 150, m_pair, idle);
+            CHECK(lost_by(b, 2, 0) > 0 && lost_by(b, 3, 0) > 0);
+            m_last = 0; m_from[0] = 1; m_from[1] = 2;
+            own_turn(b, spread(k) + 5530, 119, 150, m_pair, idle);
+            one += uses_of(b, 0, 1); two += uses_of(b, 0, 2);
+        }
+        CHECK(at2 + at3 == 30 && at2 > 5 && at3 > 5 && one + two == 30 && one > 5 && two > 5);
+        m_from[0] = m_from[1] = 0;
+    }
+    {   /* A called two-turn move: the stored move strikes, no PP, past a
+         * Taunt or Disable on Mirror Move; its hit can be copied. */
+        m_last = 19;
+        own_turn(b, 5570, 119, 150, m_alone, idle);
+        CHECK(count_text(b, "HERO flew up high!", 0) == 1 && lead(b)->charge == 1 && lead(b)->called_move == 19 && lead(b)->last_move == 119);
+        lead(b)->taunt = 2; lead(b)->disabled_move = 119; lead(b)->disable_turns = 3;
+        vol_again(b, 1);
+        CHECK(uses_of(b, 0, 19) == 1 && uses_of(b, 0, 119) == 0 && hp_lost(b, 2) > 0 && lead(b)->pp[0] == 29);
+        CHECK(lead(b)->last_move == 19 && mark(b)->mirror_move == 19 && !lead(b)->charge);
+        own_turn(b, 5571, 19, 150, m_alone, idle);
+        CHECK(lead(b)->charge == 1 && !lead(b)->called_move);   /* its own Fly */
+        /* One left from an earlier lock is not used again. */
+        own_turn(b, 5572, 2, 150, m_stale, idle); CHECK(uses_of(b, 0, 2) == 1 && uses_of(b, 0, 1) == 0);
+        own_turn(b, 5573, 19, 150, m_stale, idle); CHECK(lead(b)->charge == 1 && !lead(b)->called_move);
+        vol_again(b, 1); CHECK(uses_of(b, 0, 19) == 1);
+    }
+    {   /* The other locks. */
+        static const uint16_t locks[3] = {37, 253, 205};
+        for (unsigned i = 0; i < 3; ++i) {
+            m_last = locks[i];
+            own_turn(b, 5580 + i, 119, 150, m_alone, idle);
+            CHECK(uses_of(b, 0, locks[i]) == 1 && lead(b)->rampage == 1 && lead(b)->called_move == locks[i]);
+            vol_again(b, 1);
+            CHECK(uses_of(b, 0, locks[i]) == 1 && uses_of(b, 0, 119) == 0 && hp_lost(b, 2) > 0 && lead(b)->pp[0] == 29);
+        }
+        m_last = 117;
+        own_turn(b, 5590, 119, 1, m_alone, idle);
+        CHECK(lead(b)->bide == 1 && lead(b)->called_move == 117 && uses_of(b, 0, 117) == 1);
+        vol_again(b, 1); CHECK(count_text(b, "HERO is storing energy!", 0) == 1);
+        vol_again(b, 1); CHECK(uses_of(b, 0, 117) == 1 && lost_by(b, 2, 0) > 0 && lead(b)->last_move == 117);
+        d_count = 1; d_store = 0; d_by = 0;
+        own_turn(b, 5591, 119, 150, d_biding, idle); lead(b)->called_move = 0;
+        own_turn(b, 5592, 119, 150, m_alone, idle); vol_again(b, 1); vol_again(b, 1);
+        CHECK(count_text(b, "But it failed!", 0) == 1 && lead(b)->last_move == 117);
+        /* A random-foe move: one draw for the target, not two. */
+        uint64_t near;
+        m_last = 1; own_turn(b, 5595, 119, 150, m_pair, idle); near = b->rng.draws;
+        flagged_row(5, 0, 40, 0, 3);
+        m_last = 5; own_turn(b, 5595, 119, 150, m_pair, idle);
+        CHECK(b->rng.draws == near && lost_by(b, 2, 0) + lost_by(b, 3, 0) > 0);
+        m_last = 165; own_turn(b, 5596, 119, 150, m_alone, idle);
+        CHECK(uses_of(b, 0, 165) == 1 && count_text(b, "HERO is hit with recoil!", 0) == 1);
+    }
+    {   uint32_t h = c3_general_battle_hash(b); C3GeneralMon *l = lead(b);
+        ++l->mirror_move; CHECK(c3_general_battle_hash(b) != h); --l->mirror_move;
+        ++l->mirror_from[0]; CHECK(c3_general_battle_hash(b) != h); --l->mirror_from[0];
+        ++l->mirror_from[1]; CHECK(c3_general_battle_hash(b) != h); --l->mirror_from[1];
+        ++l->called_move; CHECK(c3_general_battle_hash(b) != h); --l->called_move;
+        ++l->rooted; CHECK(c3_general_battle_hash(b) != h); --l->rooted;
+        CHECK(c3_general_battle_hash(b) == h);
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -3419,7 +3613,9 @@ int main(void)
     check_bide(&b);
     check_bond(&b);
     check_rage(&b);
+    check_ingrain(&b);
+    check_mirror_move(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move ok");
     return 0;
 }

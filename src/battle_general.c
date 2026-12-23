@@ -487,7 +487,8 @@ enum {
     /* Electric and Fire power halved, Electric damage doubled (#120). */
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
-    E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81
+    E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,
+    E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
 #define MOVE_RAGE 99u
@@ -587,7 +588,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_TWISTER:case E_EARTHQUAKE:case E_GUST:case E_SKY_UPPERCUT:case E_TRI_ATTACK:case E_BIND:
     case E_RAPID_SPIN:case E_STOMP:case E_FAKE_OUT:case E_BRICK_BREAK:case E_THRASH:case E_ROLLOUT:case E_FURY_CUTTER:case E_UPROAR:
     case E_NATURE_POWER:case E_SECRET_POWER:case E_PURSUIT:case E_THIEF:
-    case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:return 1;
+    case E_MUD_SPORT:case E_WATER_SPORT:case E_CHARGE:case E_BIDE:case E_DESTINY_BOND:case E_RAGE:
+    case E_INGRAIN:case E_MIRROR_MOVE:return 1;
     default:return 0;
     }
 }
@@ -867,7 +869,8 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
     C3GeneralMon *m=at(b,pos);
     if(m){memset(m->stages,0,sizeof m->stages);m->confusion=0;m->charge=0;m->vanish=0;m->flash_fire=0;
         m->trapped_by=0;m->focus_energy=0;m->curled=0;m->minimized=0;m->identified=0;
-        m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->rage=0;
+        m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->rage=0;m->rooted=0;
+        m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
@@ -879,7 +882,9 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         if(o->trapped_by==pos+1u)o->trapped_by=0;
         /* fn_80232D28 / fn_80232FE4: a bind whose binder leaves ends quietly. */
         if(o->bound_by==pos+1u){o->bound_by=0;o->bound_move=0;o->bound_turns=0;o->bound_count=0;}
-        if(o->love==pos+1u)o->love=0;}
+        if(o->love==pos+1u)o->love=0;
+        /* A foe's Mirror Move record goes whoever set it, and this position's. */
+        if(s!=pos/2){o->mirror_move=0;o->mirror_from[pos%2]=0;}}
 }
 /* The slot holding move id, or -1 (none, 0xFFFF and Struggle never are). */
 static int slot_of(const C3GeneralMon *m,uint16_t id)
@@ -888,11 +893,27 @@ static int slot_of(const C3GeneralMon *m,uint16_t id)
     for(unsigned k=0;k<4;++k)if(m->moves[k]==id)return (int)k;
     return -1;
 }
+/* fightFloorCheckFightActionFightOutPokemonIrekaeSelect (fight_floor.c:506),
+ * return 1: Mean Look, a bind or its own roots keep m in. */
+static int held(const C3GeneralMon *m){return m->trapped_by||m->bound_by||m->rooted;}
+/* The move a lock on this slot holds: a called one, else the slot's own. */
+static uint16_t lock_move(const C3GeneralMon *m,unsigned slot){return m->called_move?m->called_move:m->moves[slot&3u];}
+/* Moveend case 15 (fight_range_8021FAD4.c:353): the move as chosen, not one
+ * it called, is kept for d's Mirror Move if row byte 11 allows it. */
+static void mirror_record(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id)
+{
+    C3GeneralMon *y=at(b,d);const uint8_t *mv=move_row(p,id);
+    if(a==d||!y||!y->hp||!alive(b,a)||!mv||!mv[11])return;
+    y->mirror_move=id;if(a/2!=d/2)y->mirror_from[a%2]=id;
+}
+/* The foes' own records, asked when the last one is gone. */
+static unsigned mirror_list(const C3GeneralMon *m,uint16_t out[2])
+{unsigned n=0;for(unsigned i=0;i<2;++i)if(m->mirror_from[i])out[n++]=m->mirror_from[i];return n;}
 int c3_general_battle_trapped(const C3GeneralBattle *b,unsigned pos)
 {
     if(!b||b->magic!=MAGIC||pos>=4)return 0;
     const C3GeneralMon *m=cat(b,pos);
-    return m&&m->hp&&(m->trapped_by!=0||m->bound_by!=0);
+    return m&&m->hp&&held(m);
 }
 static int faint_message(C3GeneralBattle *b,unsigned pos)
 {return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
@@ -1019,7 +1040,9 @@ static int status_move_checks(C3GeneralBattle *b,const C3BattlePack *p,unsigned 
      * already confused with the stat at +6 fails before the accuracy roll. */
     /* Roar / Whirlwind: Suction Cups (0x15) holds on first, 0x760D. */
     case E_ROAR:
-        return y->ability==AB_SUCTION_CUPS?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchors itself with %s!",n,ability_name(y->ability))?2:0):1;
+        if(y->ability==AB_SUCTION_CUPS)return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchors itself with %s!",n,ability_name(y->ability))?2:0;
+        /* then Ingrain's roots, 0x75E6. */
+        return y->rooted?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s anchored itself with\nits roots!",n)?2:0):1;
     case E_SWAGGER:case E_FLATTER:
         return y->confusion&&y->stages[effect==E_SWAGGER?0:2]>=6?(say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!")?2:0):1;
     /* Yawn (0x803780CF): Vital Spirit / Insomnia (0x7621), Safeguard
@@ -1503,6 +1526,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     /* Bide stores energy: no command, PP or Encore (0x22 is set). */
     unsigned biding=0,energy=0,aim=NO_MON;
     if(!charged&&x->bide){c.kind=0;c.slot=(uint8_t)(x->bide-1u);charged=x->bide;biding=1;}
+    uint16_t called=charged?x->called_move:0;   /* the locks' stored move */
     x->charge=0;x->vanish=0;
     /* Encore (fight_range 80211A00 :10153): any move but Struggle becomes
      * the Encore slot's, at a foe (the command's when it is a foe still up). */
@@ -1530,7 +1554,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(x->flinch){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flinched!",who(b,a));}
     /* The attack canceller's Disable and Taunt cases (#120): the move is
      * not used and no PP is spent (0x75FD, 0x75FF). */
-    {uint16_t cid=c.slot<4?x->moves[c.slot]:STRUGGLE;const uint8_t *cm=move_row(p,cid);char cn[C3_GB_NAME];
+    {uint16_t cid=called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;const uint8_t *cm=move_row(p,cid);char cn[C3_GB_NAME];
      if(x->disable_turns&&cid==x->disabled_move){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's %s is disabled!",who(b,a),cn);}
      if(x->taunt&&cm&&!be16(cm+22)){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
@@ -1563,7 +1587,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(++x->bide_count<2)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is storing energy!",who(b,a));
         energy=2u*x->bide_damage;if(x->bide_by)aim=x->bide_by-1u;
         x->bide=0;x->bide_count=0;x->bide_by=0;x->bide_damage=0;
-        x->last_move=x->moves[c.slot];
+        x->last_move=lock_move(x,c.slot);
         if(energy&&!alive(b,aim)){unsigned all[3],foes[2],na=0,nf=0;
             for(unsigned q=0;q<4;++q)if(q!=a&&alive(b,q)){all[na++]=q;if(q/2!=a/2)foes[nf++]=q;}
             aim=NO_MON;
@@ -1572,7 +1596,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s unleashed energy!",who(b,a))&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     }
     if(!charged){int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
-    uint16_t id=c.slot==4?STRUGGLE:x->moves[c.slot];
+    uint16_t id=called?called:c.slot==4?STRUGGLE:x->moves[c.slot];
     const uint8_t *mv=move_row(p,id);
     if(!mv)return 0;
     /* A stand-in slot reads its 5 PP again next time: the decrement lands
@@ -1585,6 +1609,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
+    const uint16_t chosen=id;int aimed=0;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
     if(id==STRUGGLE)effect=E_RECOIL;
     /* Nature Power (script 0x80377E9E, callterrainattack fn_80216410): no
@@ -1594,16 +1619,27 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * accuracy and effects. A one-target move goes to a random foe (one
      * draw, a lone foe too) whatever was chosen; spread moves draw none.
      * The last move stays Nature Power (Disable, Encore, Torment). */
-    if(effect==E_NATURE_POWER){uint16_t cid=terrain_table[terrain_of(b)].move;const uint8_t *cm=move_row(p,cid);char cn[C3_GB_NAME];
+    if(effect==E_NATURE_POWER||effect==E_MIRROR_MOVE){uint16_t cid=0;char cn[C3_GB_NAME];
+        if(effect==E_NATURE_POWER)cid=terrain_table[terrain_of(b)].move;
+        /* Mirror Move (callmirrormove, fn_8021CCE0): the last copyable move
+         * that hit the user; that record gone, one draw among the foes' own
+         * (a lone one too); none, 0x7649 with the PP spent. */
+        else if(x->mirror_move)cid=x->mirror_move;
+        else{uint16_t from[2];unsigned k=mirror_list(x,from);
+            if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"The MIRROR MOVE failed!");
+            if(!roll(b,k,&r))return 0;
+            cid=from[r];}
+        const uint8_t *cm=move_row(p,cid);
         if(!cm)return 0;
         c3_battle_pack_move_name(p,cid,cn);
-        if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s turned into %s!",name,cn))return 0;
-        if(cm[3]==0){unsigned foes[2],nf=0;
+        if(effect==E_NATURE_POWER&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s turned into %s!",name,cn))return 0;
+        /* fn_8022B2CC: range 0 or 3 a random foe, else the first one up. */
+        {unsigned foes[2],nf=0;
             for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-a/2u)*2u+i;if(alive(b,q))foes[nf++]=q;}
-            c.target=255;
-            if(nf){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
+            c.target=nf?(uint8_t)foes[0]:255;aimed=1;
+            if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}}
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
-        id=cid;mv=cm;effect=be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
+        id=called=cid;mv=cm;effect=id==STRUGGLE?E_RECOIL:be16(mv+26);range=mv[3];power=(unsigned)(int16_t)be16(mv+22);}
     /* Secret Power (WS_HIMITUNOTIKARA, then EffectHit): the terrain's side
      * effect at the row's chance, stopped silently by whatever stops it. */
     if(effect==E_SECRET_POWER)effect=terrain_table[terrain_of(b)].effect;
@@ -1615,7 +1651,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * (fn_802128D0: the weather 1 test before fn_8022B2CC picks its target). */
     if(two_turn(effect)&&!charged&&c.slot<4&&!(effect==E_SOLARBEAM&&weather_now(b,1)==W_SUN)){
         int ok;const char *n=who(b,a);
-        x->charge=(uint8_t)(c.slot+1u);x->charge_target=c.target;x->vanish=(uint8_t)vanish_of(id);
+        x->charge=(uint8_t)(c.slot+1u);x->called_move=called;x->charge_target=c.target;x->vanish=(uint8_t)vanish_of(id);
         switch(effect){
         case E_RAZOR_WIND:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s whipped up a whirlwind!",n);break;
         case E_SKY_ATTACK:ok=say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is glowing!",n);break;
@@ -1639,7 +1675,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * (0xED) is up; else 0x7647 after the attack string, no accuracy roll. */
     if(effect==E_FAKE_OUT&&!x->fresh)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     /* Bide (setbide, fn_8021B760): the lock is set, no line of its own. */
-    if(effect==E_BIDE&&!biding&&c.slot<4){cancel_multi(x);x->bide=(uint8_t)(c.slot+1u);return 1;}
+    if(effect==E_BIDE&&!biding&&c.slot<4){cancel_multi(x);x->bide=(uint8_t)(c.slot+1u);x->called_move=called;return 1;}
     /* Self / side moves. */
     if(!power&&(range==2||range==5||range==7||self)){
         if(is_stat&&self)return change_stage(b,a,effect_stage[s],delta);
@@ -1660,6 +1696,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(*f)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
             *f=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's power was weakened!",effect==E_MUD_SPORT?"Electricity":"Fire");}
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
+        /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
+        case E_INGRAIN:
+            if(x->rooted)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            x->rooted=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s planted its roots!",who(b,a));
         /* Destiny Bond (WS_MICHIDURE, 0x75BB): no roll; its failure rule
          * (kind byte 0x18) is off in every encounter's kind. */
         case E_DESTINY_BOND:x->bond=1;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is trying to take its\nfoe with it!",who(b,a));
@@ -1711,7 +1751,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!got||!by||(by-1u)/2u==a/2u||!alive(b,by-1u))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         list[0]=(uint8_t)(by-1u);n=1;}
     /* A locked turn's target was drawn as the action was built. */
-    else if(locked&&c.target<4&&c.target/2u!=a/2u&&alive(b,c.target)){list[0]=(uint8_t)c.target;n=1;}
+    else if((locked||(aimed&&range==3))&&c.target<4&&c.target/2u!=a/2u&&alive(b,c.target)){list[0]=(uint8_t)c.target;n=1;}
     else if(biding){list[0]=(uint8_t)aim;n=1;}
     else n=targets_of(b,a,range,c.target,list);
     if(n<0)return 0;
@@ -1800,7 +1840,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s is protected by SAFEGUARD!",who(b,d)))return 0;
                 continue;
             }
-            met=d;
+            met=d;mirror_record(b,p,a,d,chosen);
             switch(effect){
             case E_SLEEP:if(!inflict(b,d,C3_GB_SLEEP))return 0;break;
             case E_POISON:if(!inflict(b,d,C3_GB_POISON))return 0;break;
@@ -1950,7 +1990,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * 1), stacking to 5 and staying there. */
             if(effect==E_ROLLOUT&&c.slot<4){unsigned k;
                 if(x->rollout<5)++x->rollout;
-                if(!x->rampage){x->rampage=(uint8_t)(c.slot+1u);x->lock_target=(uint8_t)d;}
+                if(!x->rampage){x->rampage=(uint8_t)(c.slot+1u);x->called_move=called;x->lock_target=(uint8_t)d;}
                 k=x->rollout;if(k>=5){x->rollout=0;x->rampage=0;x->lock_target=0;}
                 pw<<=k-1u;if(x->curled)pw*=2u;}
             if(effect==E_FURY_CUTTER){if(x->fury<5)++x->fury;pw<<=x->fury-1u;}
@@ -2017,6 +2057,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             *x=was;x->hp=0;taken=1;met=NO_MON;contact=0;struck=0;
             continue;}
         if(landed&&!y->hp&&!faint_message(b,d))return 0;
+        if(landed)mirror_record(b,p,a,d,chosen);
         /* Secondary effects on a surviving target. */
         unsigned chance=mv[5]?mv[5]:100u;
         /* fn_80224820: Serene Grace (0x20) doubles the chance, which is met
@@ -2075,14 +2116,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                  * one more draw % 100 with nothing set. */
                 case E_THRASH:if(!x->rampage&&c.slot<4){
                     if(!roll(b,2,&r))return 0;
-                    x->rampage=(uint8_t)(c.slot+1u);x->rampage_turns=(uint8_t)(2u+r);x->rampage_count=0;
+                    x->rampage=(uint8_t)(c.slot+1u);x->called_move=called;x->rampage_turns=(uint8_t)(2u+r);x->rampage_count=0;
                     if(!roll(b,100,&r))return 0;}
                     break;
                 /* Case 10 (AFFECTS_USER): the first hit sets 0x0B for 2..5
                  * uses (one draw % 4) and locks the move (0x803794CC). */
                 case E_UPROAR:if(!x->uproar&&c.slot<4){
                     if(!roll(b,4,&r))return 0;
-                    x->uproar=(uint8_t)(2u+r);x->uproar_count=0;x->uproar_stop=0;x->rampage=(uint8_t)(c.slot+1u);
+                    x->uproar=(uint8_t)(2u+r);x->uproar_count=0;x->uproar_stop=0;x->rampage=(uint8_t)(c.slot+1u);x->called_move=called;
                     if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s caused an UPROAR!",who(b,a)))return 0;}
                     break;
                 case E_BIND:if(!y->bound_by){int ok;
@@ -2295,9 +2336,11 @@ static unsigned ai_moves(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,u
 }
 static unsigned ai_foes(C3GeneralBattle *b,unsigned pos,unsigned foes[2])
 {unsigned n=0,foe=1-pos/2;for(unsigned i=0;i<b->active_count;++i)if(alive(b,foe*2+i))foes[n++]=foe*2+i;return n;}
-/* fn_8023A740 without the jitter and the final choice: scores[] per slot. */
-static void ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,
-                      const uint8_t *slots,unsigned n,int32_t scores[4])
+/* fn_8023A740 without the final choice: scores[] per slot, each with its
+ * jitter draw (2 x jit + 1 values) unless jit is negative. 0 when the RNG
+ * fails. */
+static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,
+                      const uint8_t *slots,unsigned n,int jit,int32_t scores[4])
 {
     C3GeneralMon *x=at(b,pos),*y=at(b,target);
     int32_t dmg[4]={0},diff[4]={0},metric[4]={0},max_dmg=-0xFFFF,max_metric=0;
@@ -2310,13 +2353,23 @@ static void ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai
     for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
         int32_t sc=0;int damaging=mv&&be16(mv+22);
         unsigned type=mv?ai_move_type(ai,id,mv):9;
-        /* The sports: Hit201 / Hit210 give 0 when the user has the same one
-         * (AI +0x15, and +5 to see it), else ValueToriaezutukae's 0x3E.
+        /* The sports and Ingrain: Hit201 / Hit210 / Hit181 give 0 when the
+         * user has the same one (AI +0x15, and +5 to see it), else the
+         * value function's name alone (ValueToriaezutukae) gives 0x3E.
          * Charge (ValueJyuuden): 0x1D2 with another Electric move to use,
          * 0x1D3 when already charged. */
         unsigned eff=mv?be16(mv+26):0u,can=0x3C;
-        if(eff==E_MUD_SPORT||eff==E_WATER_SPORT)
-            can=ai[0x15]==1&&ai[5]==1&&(eff==E_MUD_SPORT?x->mud_sport:x->water_sport)?0x3Du:ai[0x13]==1?0x3Eu:0x3Cu;
+        if(eff==E_MUD_SPORT||eff==E_WATER_SPORT||eff==E_INGRAIN)
+            can=ai[0x15]==1&&ai[5]==1&&(eff==E_INGRAIN?x->rooted:eff==E_MUD_SPORT?x->mud_sport:x->water_sport)?0x3Du:0x3Eu;
+        /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
+        if(eff==E_ROAR&&ai[0x15]==1&&ai[5]==1&&y&&y->rooted)can=0x3D;
+        /* Mirror Move: ValueOomugaesi (the recorded move's own value, 0 for
+         * all that are ported), then Hit009; each asks for the record
+         * (fightTrainerAiCheckOumu), one draw when only the foes' are left. */
+        if(eff==E_MIRROR_MOVE){uint16_t from[2];unsigned k=x->mirror_move?0:mirror_list(x,from),r;
+            if(k&&ai[0x13]==1&&!ai_draw(b,0,&r))return 0;
+            if(k&&ai[0x15]==1&&!ai_draw(b,0,&r))return 0;
+            if(ai[0x15]==1&&!k&&!x->mirror_move)can=0x3D;}
         if(eff==E_CHARGE&&ai[0x13]==1){int spark=0;
             for(unsigned j=0;j<n;++j){uint16_t o=x->moves[slots[j]];const uint8_t *om=move_row(p,o);
                 spark|=o!=id&&om&&ai_move_type(ai,o,om)==13;}
@@ -2339,7 +2392,10 @@ static void ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai
         }
         if(mv&&mv[3]==4&&y){unsigned two=0;for(unsigned i=0;i<b->active_count;++i)two+=alive(b,(target/2)*2+i)!=0;
             if(two>=2)sc=ai_add(sc,ai_code(p,0x4A));}
+        if(jit>=0){unsigned r;if(!ai_draw(b,0,&r))return 0;
+            sc=ai_add(sc,(int32_t)((r&0xFFFFu)%(2u*(unsigned)jit+1u))-(int32_t)jit);}
         scores[k]=sc;}
+    return 1;
 }
 /* fightTrainerAiGetValueAryMaxBanme with random ties: -1 when every value
  * is under -200. */
@@ -2363,16 +2419,13 @@ static int ai_pick_move(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *
     if(ai[0x11]==1){if(!ai_draw(b,0,&r))return 0;target=foes[(r&0xFFFFu)%nf];}
     else{   /* fn_8023B498's main path: the foe whose best score is highest */
         int32_t best=-0x7fffffff;target=foes[0];
-        for(unsigned i=0;i<nf;++i){int32_t sc[4];ai_scores(b,p,ai,pos,foes[i],slots,n,sc);
+        for(unsigned i=0;i<nf;++i){int32_t sc[4];if(!ai_scores(b,p,ai,pos,foes[i],slots,n,-1,sc))return 0;
             for(unsigned k=0;k<n;++k)if(sc[k]>best){best=sc[k];target=foes[i];}}
     }
     int k;
     if(ai[0x12]==1){if(!ai_draw(b,0,&r))return 0;k=(int)((r&0xFFFFu)%n);}
     else{
-        int32_t sc[4];ai_scores(b,p,ai,pos,target,slots,n,sc);
-        unsigned jit=ai[0x19];
-        for(unsigned i=0;i<n;++i){if(!ai_draw(b,0,&r))return 0;
-            sc[i]=ai_add(sc[i],(int32_t)((r&0xFFFFu)%(2u*jit+1u))-(int32_t)jit);}
+        int32_t sc[4];if(!ai_scores(b,p,ai,pos,target,slots,n,ai[0x19],sc))return 0;
         if(!ai_argmax(b,sc,n,&k))return 0;
         if(k<0)return 1;
     }
@@ -2509,7 +2562,7 @@ static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
     uint8_t slots[4];unsigned n=ai_moves(b,p,pos,slots),foes[2],nf=ai_foes(b,pos,foes);
     C3GeneralMon *x=at(b,pos);int hittable=0,faster=0;int32_t value=0;
     /* fn_80235BE4: a Pokemon held by Mean Look does not switch (#120). */
-    if(x->trapped_by||x->bound_by)return 0;
+    if(held(x))return 0;
     for(unsigned i=0;i<nf;++i)for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];const uint8_t *mv=move_row(p,id);
         unsigned num,den;int hit=mv&&effectiveness(p,mv[2],at(b,foes[i]),&num,&den);
         if(hit)hittable=1;
@@ -2767,7 +2820,7 @@ static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C
     if(at(b,pos)->bide)return 1;       /* nor while Bide stores energy */
     if(c.kind==1){
         unsigned s=pos/2;
-        if(at(b,pos)->trapped_by||at(b,pos)->bound_by)return 0;   /* Mean Look, a bind (fight_floor.c:554, #120) */
+        if(held(at(b,pos)))return 0;   /* fight_floor.c:554, #120 */
         if(c.slot>=b->party_count[s]||!b->party[s][c.slot].hp)return 0;
         if(b->owner_split&&b->owner[s][c.slot]!=pos%2)return 0;
         for(unsigned a=0;a<b->active_count;++a)if(b->active[s][a]==c.slot)return 0;
@@ -2957,6 +3010,12 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
     }
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
         if(!m||!m->hp)continue;
+        /* Ingrain, first of all (fn_80230568 :7151): max HP/16, at least 1,
+         * not at full HP; the bar fills before 0x75E5. */
+        if(m->rooted&&m->hp<m->max_hp){
+            unsigned v=m->hp+(m->max_hp/16u?m->max_hp/16u:1u);m->hp=(uint16_t)(v>m->max_hp?m->max_hp:v);
+            if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s","")||
+               !say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s absorbed nutrients\nwith its roots!",who(b,pos)))return 0;}
         /* fn_80230568 -> fn_8022DF08: Rain Dish (0x2C) restores max HP/16
          * in rain, before the status damage. */
         if(m->ability==AB_RAIN_DISH&&weather_now(b,1)==W_RAIN&&m->hp<m->max_hp){
@@ -3172,7 +3231,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 /* fn_8022B2CC at the action's build: range 3 (Thrash) draws a
                  * foe each turn, even a lone one; range 0 (Rollout) keeps its
                  * target while two or more others are out, else draws. */
-                const uint8_t *lm=move_row(p,m->moves[(m->rampage-1u)&3u]);unsigned foes[2],nf=0,others=0,lr;
+                const uint8_t *lm=move_row(p,lock_move(m,m->rampage-1u));unsigned foes[2],nf=0,others=0,lr;
                 for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-s)*2u+i,o=s*2u+i;
                     if(alive(b,q))foes[nf++]=q;
                     if(o!=pos&&alive(b,o))++others;}
@@ -3297,7 +3356,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[6]=m->rampage;buf[7]=m->rampage_turns;buf[8]=m->rampage_count;buf[9]=m->rollout;buf[10]=m->lock_target;buf[11]=m->fury;buf[12]=m->uproar;buf[13]=m->uproar_count;buf[14]=m->uproar_stop;
         buf[15]=m->mud_sport;buf[16]=m->water_sport;buf[17]=m->charged;
         buf[18]=m->bide;buf[19]=m->bide_count;buf[20]=m->bide_by;buf[21]=m->bond;buf[22]=m->rage;put16(buf+23,m->bide_damage);
-        n=25;MIX(n);
+        put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
+        n=34;MIX(n);
     }
 #undef MIX
     return h;

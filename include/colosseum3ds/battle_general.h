@@ -154,6 +154,12 @@ typedef struct C3GeneralMon {
      * acts. rage: Rage (0x13), while Rage stays the chosen move (#120). */
     uint8_t bide, bide_count, bide_by, bond, rage;
     uint16_t bide_damage;
+    /* Mirror Move: the last copyable move (row byte 11) that hit it, by
+     * anyone (status 0xF7), and by the foe at each position (0x122); the
+     * move a lock holds when another move called it (0xF8), else 0.
+     * rooted: Ingrain (joutai 0x25) (#120). */
+    uint16_t mirror_move, mirror_from[2], called_move;
+    uint8_t rooted;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

@@ -150,7 +150,7 @@ static void synthetic(void)
     C3BattlePack bad = {0};
     bytes[200] ^= 1; CHECK(!c3_battle_pack_decode(&bad, bytes, n, error)); bytes[200] ^= 1;
     CHECK(!c3_battle_pack_decode(&bad, bytes, n - 1, error));
-    CHECK(c3_general_effect_modelled(0) && c3_general_effect_modelled(18) && !c3_general_effect_modelled(9));
+    CHECK(c3_general_effect_modelled(0) && c3_general_effect_modelled(18) && !c3_general_effect_modelled(57));
 
     uint8_t party[6][0x138], copy[6][0x138];
     static C3GeneralBattle b, again;
