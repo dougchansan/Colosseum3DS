@@ -548,9 +548,8 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             int active = 0;
             for (unsigned a = 0; a < b->active_count; ++a) active |= b->active[0][a] == ui->cursor;
             for (unsigned p = 0; p < ui->position; ++p) active |= ui->commands[p].kind == 1 && ui->commands[p].slot == ui->cursor;
-            /* Mean Look, Block, Spider Web (#120): fight_common 0x76FB. */
-            if (c3_general_battle_trapped(b, ui->position))
-                snprintf(ui->error, sizeof ui->error, "%s can't be switched out!", b->party[0][b->active[0][ui->position]].name);
+            /* Asked before the picked Pokemon is looked at (#120). */
+            if (c3_general_battle_switch_refusal(b, ui->position, ui->error, sizeof ui->error)) {}
             else if (b->owner_split && b->owner[0][ui->cursor] != ui->position) snprintf(ui->error, sizeof ui->error, "That Pokemon belongs to your partner.");
             else if (active || !b->party[0][ui->cursor].hp) snprintf(ui->error, sizeof ui->error, "That Pokemon cannot battle now.");
             else { ui->commands[ui->position].kind = 1; ui->commands[ui->position].slot = (uint8_t)ui->cursor; submit = 1; }

@@ -627,10 +627,13 @@ void c3_general_battle_mirror(const C3GeneralBattle *in, C3GeneralBattle *out);
 /* Whether the general engine models this move's effect exactly as listed
  * (1) or substitutes a plain hit / no effect (0). */
 int c3_general_effect_modelled(uint16_t effect);
-/* 1 when the Pokemon at `position` can't be switched out (Mean Look,
- * Block, Spider Web: fightFloorCheckFightActionFightOutPokemonIrekaeSelect,
- * fight_common 0x76FB "{0d} can't be switched out!"). */
+/* Whether the Pokemon at `position` can't be switched out
+ * (fightFloorCheckFightActionFightOutPokemonIrekaeSelect): 0 it can, 1 held
+ * (Mean Look, a bind, Ingrain), 2 kept by Shadow Tag, Arena Trap or Magnet
+ * Pull. The second call also gives the menu's refusal (fight_common 0x76FB,
+ * 0x761F), empty where there is none. */
 int c3_general_battle_trapped(const C3GeneralBattle *battle, unsigned position);
+int c3_general_battle_switch_refusal(const C3GeneralBattle *battle, unsigned position, char *text, size_t size);
 /* Why the Pokemon at position can't pick the move in slot (fn_801FFEC8):
  * 0 usable, 1 Disable, 2 Torment, 3 Taunt, 4 Imprison, 6 no PP, 7 no move.
  * The menu's refusal (fight_common 0x75FD-0x7600, no PP 0x7661) goes to

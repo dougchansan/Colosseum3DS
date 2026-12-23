@@ -7190,6 +7190,56 @@ static void check_parts(C3GeneralBattle *b)
     }
 }
 
+/* Shadow Tag, Arena Trap and Magnet Pull
+ * (fightFloorCheckFightActionFightOutPokemonIrekaeSelect). */
+static void check_kept_in(C3GeneralBattle *b)
+{
+    enum { TAG = 0x17, ARENA = 0x47, MAGNET = 0x2A };
+    static const struct { uint8_t pos, holder, ability, type, own, kept; } cases[] = {
+        {0, 2, TAG, 0, 0, 2}, {0, 3, TAG, 0, 0, 2}, {0, 1, TAG, 0, 0, 0}, {0, 0, TAG, 0, TAG, 0}, {0, 2, TAG, 0, TAG, 2}, {0, 2, TAG, 2, 0x1A, 2}, {2, 0, TAG, 0, 0, 2}, {2, 3, TAG, 0, 0, 0}, {1, 2, TAG, 0, 0, 2},
+        {0, 2, ARENA, 0, 0, 2}, {0, 3, ARENA, 8, 0, 2}, {0, 1, ARENA, 0, 0, 0}, {0, 2, ARENA, 2, 0, 0}, {0, 2, ARENA, 0, 0x1A, 0}, {0, 2, ARENA, 4, 0, 2}, {3, 1, ARENA, 0, 0, 2},
+        {0, 2, MAGNET, 8, 0, 2}, {0, 1, MAGNET, 8, 0, 2}, {0, 0, MAGNET, 8, MAGNET, 0}, {0, 2, MAGNET, 0, 0, 0}, {0, 2, MAGNET, 8, 0x1A, 2}, {2, 3, MAGNET, 8, 0, 2}, {0, 2, 0x16, 8, 0, 0},
+    };
+    char text[96]; static const unsigned sp[4] = {90, 1, 2, 3};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (unsigned slot = 0; slot < 2; ++slot) for (unsigned down = 0; down < 2; ++down) {
+        setup(b, 9500 + i, sp, 3); p_reserves(b); foes_use(b, 150); b->party_count[1] = 3;
+        for (unsigned s = 0; s < 2; ++s) for (unsigned k = 0; k < b->party_count[s]; ++k) { b->party[s][k].ability = 0; b->party[s][k].types[0] = b->party[s][k].types[1] = 0; }
+        const unsigned pos = cases[i].pos, by = cases[i].holder; C3GeneralMon *m = ab_mon(b, pos), *o = ab_mon(b, by);
+        m->ability = cases[i].own; m->types[slot] = cases[i].type; o->ability = cases[i].ability; if (down && by != pos) o->hp = 0;
+        const unsigned want = down && by != pos ? 0 : cases[i].kept;
+        const C3GeneralCommand go = {1, 2, 0}; const uint32_t before = c3_general_battle_hash(b);
+        const int kept = c3_general_battle_switch_refusal(b, pos, text, sizeof text);
+        if ((unsigned)kept != want) fprintf(stderr, "case kept %u slot %u down %u: %d, not %u\n", i, slot, down, kept, want);
+        CHECK((unsigned)kept == want && c3_general_battle_trapped(b, pos) == kept && c3_general_battle_command_valid(b, &pack, pos, go) == !kept);
+        CHECK(kept ? strstr(text, "\nprevents ") && strstr(text, " from\nswitching out!") : !text[0]);
+        CHECK(c3_general_battle_hash(b) == before);
+        m->hp = 0; CHECK(!c3_general_battle_switch_refusal(b, pos, text, sizeof text) && !text[0]);
+    }
+    /* The words, and which is named: what holds it itself first, then Shadow
+     * Tag, Arena Trap and Magnet Pull, the first of each in slot order. */
+    setup(b, 9550, sp, 3); for (unsigned q = 0; q < 4; ++q) ab_mon(b, q)->ability = 0;
+    snprintf(mark(b)->name, sizeof mark(b)->name, "ONE"); snprintf(other_foe(b)->name, sizeof other_foe(b)->name, "TWO"); snprintf(partner(b)->name, sizeof partner(b)->name, "PAL"); snprintf(lead(b)->name, sizeof lead(b)->name, "ME");
+    lead(b)->types[0] = 8; partner(b)->ability = MAGNET;
+    CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strcmp(text, "PAL's Magnet Pull\nprevents ME from\nswitching out!"));
+    other_foe(b)->ability = MAGNET; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strncmp(text, "PAL's Magnet Pull\n", 18));
+    mark(b)->ability = MAGNET; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strncmp(text, "Foe ONE's Magnet Pull\n", 22));
+    other_foe(b)->ability = ARENA; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strncmp(text, "Foe TWO's Arena Trap\n", 21));
+    mark(b)->ability = ARENA; other_foe(b)->ability = TAG; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strncmp(text, "Foe TWO's Shadow Tag\n", 21));
+    mark(b)->ability = TAG; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 2 && !strncmp(text, "Foe ONE's Shadow Tag\n", 21));
+    lead(b)->rooted = 1; CHECK(c3_general_battle_switch_refusal(b, 0, text, sizeof text) == 1 && !strcmp(text, "ME can't be switched out!"));
+    CHECK(c3_general_battle_switch_refusal(b, 0, NULL, 0) == 1 && !c3_general_battle_switch_refusal(b, 4, text, sizeof text) && !text[0]);
+    /* Baton Pass and Roar take no notice, nor does a fainted one's place. */
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(226, 127, 0, 0, 5, 0); typed_row(18, 28, 0, 0, 0, 0);
+    for (unsigned way = 0; way < 3; ++way) {
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        setup(b, 9560, sp, 3); p_reserves(b); foes_use(b, 150); partner(b)->moves[1] = 150; for (unsigned q = 0; q < 4; ++q) ab_mon(b, q)->ability = TAG;
+        const unsigned was = b->active[0][0]; lead(b)->moves[0] = way ? 150 : 226;
+        if (way == 1) { mark(b)->moves[0] = mark(b)->moves[1] = mark(b)->moves[2] = mark(b)->moves[3] = 18; other_foe(b)->ability = 0; partner(b)->hp = 0; }
+        if (way == 2) { lead(b)->hp = 1; lead(b)->status = C3_GB_BURN; }
+        CHECK(c3_general_battle_trapped(b, 0) == 2 && c3_general_battle_turn(b, &pack, c, error)); CHECK(b->active[0][0] != was && lead(b)->hp);
+    }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7364,6 +7414,7 @@ int main(void)
     check_pressure(&b);
     check_played(&b);
     check_parts(&b);
+    check_kept_in(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

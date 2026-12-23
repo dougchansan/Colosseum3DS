@@ -727,7 +727,8 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38};
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38,
+     AB_SHADOW_TAG=0x17,AB_ARENA_TRAP=0x47,AB_MAGNET_PULL=0x2A};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
@@ -1046,6 +1047,26 @@ static int sealed(const C3GeneralBattle *b,unsigned pos,uint16_t id)
 /* fightFloorCheckFightActionFightOutPokemonIrekaeSelect (fight_floor.c:506),
  * return 1: Mean Look, a bind or its own roots keep m in. */
 static int held(const C3GeneralMon *m){return m->trapped_by||m->bound_by||m->rooted;}
+/* The whole of it: 0 free to go, 1 held, 2 kept by the ability of the Pokemon
+ * at *by. Every ability counts, the asker's own Shadow Tag does not free it
+ * (that is Emerald's), and a partner's Magnet Pull keeps a Steel Pokemon too.
+ * Baton Pass and Roar do not ask, nor does the place of a fainted one. */
+static int kept_in(const C3GeneralBattle *b,unsigned pos,unsigned *by)
+{
+    static const uint8_t asked[3]={AB_SHADOW_TAG,AB_ARENA_TRAP,AB_MAGNET_PULL},order[4]={0,2,1,3};
+    const C3GeneralMon *m=cat(b,pos);
+    if(!m||!m->hp)return 0;
+    if(held(m))return 1;
+    for(unsigned i=0;i<3;++i){
+        if(i==1&&(m->types[0]==2||m->types[1]==2||m->ability==AB_LEVITATE))continue;   /* Flying */
+        if(i==2&&m->types[0]!=8&&m->types[1]!=8)continue;                       /* Steel alone */
+        for(unsigned k=0;k<4;++k){unsigned q=order[k];const C3GeneralMon *o=cat(b,q);
+            if(!o||!o->hp||o->ability!=asked[i]||q==pos||(i<2&&q/2==pos/2))continue;
+            if(by)*by=q;
+            return 2;}
+    }
+    return 0;
+}
 /* The move a lock on this slot holds: a called one, else the slot's own. */
 static uint16_t lock_move(const C3GeneralMon *m,unsigned slot){return m->called_move?m->called_move:m->moves[slot&3u];}
 /* Moveend case 14 (fight_range_8021FAD4.c:319), for Conversion 2: every
@@ -1103,8 +1124,16 @@ static unsigned mirror_list(const C3GeneralMon *m,uint16_t out[2])
 int c3_general_battle_trapped(const C3GeneralBattle *b,unsigned pos)
 {
     if(!b||b->magic!=MAGIC||pos>=4)return 0;
-    const C3GeneralMon *m=cat(b,pos);
-    return m&&m->hp&&held(m);
+    return kept_in(b,pos,NULL);
+}
+int c3_general_battle_switch_refusal(const C3GeneralBattle *b,unsigned pos,char *text,size_t size)
+{
+    unsigned by=0;int kept=b&&b->magic==MAGIC&&pos<4?kept_in(b,pos,&by):0;
+    if(!text||!size)return kept;
+    text[0]=0;
+    if(kept==1)snprintf(text,size,"%s can't be switched out!",cat(b,pos)->name);
+    if(kept==2)snprintf(text,size,"%s's %s\nprevents %s from\nswitching out!",who((C3GeneralBattle *)b,by),ability_name(cat(b,by)->ability),cat(b,pos)->name);
+    return kept;
 }
 static int faint_message(C3GeneralBattle *b,unsigned pos)
 {return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
@@ -3872,8 +3901,9 @@ static int ai_switch(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
 {
     uint8_t slots[4];unsigned n=ai_moves(b,p,pos,slots),foes[2],nf=ai_foes(b,pos,foes);
     C3GeneralMon *x=at(b,pos);int hittable=0,faster=0;int32_t value=0;
-    /* fn_80235BE4: a Pokemon held by Mean Look does not switch (#120). */
-    if(held(x))return 0;
+    /* A Pokemon that can't leave stays: the real check (exact_80233DB0.c:477),
+     * whether or not this trainer has seen the ability (#120). */
+    if(kept_in(b,pos,NULL))return 0;
     for(unsigned i=0;i<nf;++i)for(unsigned k=0;k<n;++k){uint16_t id=x->moves[slots[k]];uint8_t row[56];const uint8_t *mv=mon_row(p,x,id,row);
         unsigned num,den;int hit=mv&&effectiveness(p,mv[2],at(b,foes[i]),&num,&den);
         if(hit)hittable=1;
@@ -4134,7 +4164,7 @@ static int command_valid(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,C
     if(at(b,pos)->bide)return 1;       /* nor while Bide stores energy */
     if(c.kind==1){
         unsigned s=pos/2;
-        if(held(at(b,pos)))return 0;   /* fight_floor.c:554, #120 */
+        if(kept_in(b,pos,NULL))return 0;
         if(c.slot>=b->party_count[s]||!b->party[s][c.slot].hp)return 0;
         if(b->owner_split&&b->owner[s][c.slot]!=pos%2)return 0;
         for(unsigned a=0;a<b->active_count;++a)if(b->active[s][a]==c.slot)return 0;

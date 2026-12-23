@@ -331,18 +331,19 @@ int main(void)
             if (cases[i].want != (picks == 24 ? 2 : picks ? 1 : 0)) fprintf(stderr, "mirror score case %u: %u\n", i, picks);
             CHECK(cases[i].want == (picks == 24 ? 2 : picks ? 1 : 0));
         }
-        /* Nor does an AI trainer switch a rooted Pokemon out. */
+        /* Nor does an AI trainer switch out a rooted Pokemon, or one that the
+         * hero's ability keeps in: Shadow Tag, Arena Trap, not Magnet Pull. */
         load(1, 1, 100);
-        for (uint32_t seed = 0; seed < 20; ++seed) for (unsigned rooted = 0; rooted < 2; ++rooted) {
+        for (uint32_t seed = 0; seed < 20; ++seed) for (unsigned rooted = 0; rooted < 5; ++rooted) {
             make_party(party, 1, 50, 1, 0);
             CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
-            b.party[0][0].types[0] = b.party[0][0].types[1] = 7;
+            b.party[0][0].types[0] = b.party[0][0].types[1] = 7; b.party[0][0].ability = (const uint8_t[5]){0, 0, 0x17, 0x47, 0x2A}[rooted];
             unsigned act = b.active[1][0];
             C3GeneralMon *f = &b.party[1][act], *g = &b.party[1][1 - act];
-            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10; f->rooted = (uint8_t)rooted;
+            memset(f->moves, 0, sizeof f->moves); f->moves[0] = 1; f->pp[0] = 10; f->rooted = rooted == 1;
             memset(g->moves, 0, sizeof g->moves); g->moves[0] = 3; g->pp[0] = 10;
             C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
-            CHECK(c3_general_battle_turn(&b, &pack, c, error) && (b.active[1][0] == act) == (rooted != 0));
+            CHECK(c3_general_battle_turn(&b, &pack, c, error) && (b.active[1][0] == act) == (rooted > 0 && rooted < 4));
         }
     }
     {   /* Baton Pass (226): +30 once the stages add up to AI +0xF (42 when
