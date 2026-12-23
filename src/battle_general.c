@@ -201,10 +201,10 @@ static uint8_t species_ability(const C3BattlePack *p,uint16_t species,unsigned f
 static void own_moves_from_shown(C3GeneralMon *m)
 {
     memcpy(m->own_moves,m->moves,sizeof m->own_moves);memcpy(m->own_pp,m->pp,sizeof m->own_pp);
-    memcpy(m->own_pp_max,m->pp_max,sizeof m->own_pp_max);m->hidden=0;
+    memcpy(m->own_pp_max,m->pp_max,sizeof m->own_pp_max);m->hidden=m->mimicked=0;
 }
 /* A slot's own PP as the record should keep it (the live PP while shown). */
-static uint8_t own_pp(const C3GeneralMon *m,unsigned j){return m->hidden>>j&1u?m->own_pp[j]:m->pp[j];}
+static uint8_t own_pp(const C3GeneralMon *m,unsigned j){return (m->hidden|m->mimicked)>>j&1u?m->own_pp[j]:m->pp[j];}
 void c3_general_shadow_moves(C3GeneralMon *m)
 {
     if(!m)return;
@@ -212,6 +212,7 @@ void c3_general_shadow_moves(C3GeneralMon *m)
     unsigned level=c3_shadow_level(shadow,m->dp,m->dp_max>0?(uint32_t)(m->dp_max/100):0u);
     for(unsigned i=0;i<4;++i){
         uint8_t bit=(uint8_t)(1u<<i);
+        if(m->mimicked&bit)continue;
         if(!(m->hidden&bit))m->own_pp[i]=m->pp[i];
         uint16_t shown=c3_shadow_shown_move(m->own_moves[i],i,shadow,m->trainer,level);
         m->moves[i]=shown;
@@ -495,7 +496,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,E_FOLLOW_ME=172,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,E_FOLLOW_ME=172,E_MIMIC=82,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -618,7 +619,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:case E_FOLLOW_ME:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:case E_FOLLOW_ME:case E_MIMIC:return 1;
     default:return 0;
     }
 }
@@ -915,6 +916,8 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
+        for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
+        m->mimicked=0;
         m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->coat=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
@@ -1009,6 +1012,11 @@ static void move_landed(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsi
     if(a==d||!y||!y->hp||!alive(b,a)||!mv||!mv[10])return;
     y->mirror_move=as;if(a/2!=d/2)y->mirror_from[a%2]=as;
 }
+/* fn_8021A054 / fightSeqMonomaneNGCheck: Mimic learns the move m last chose,
+ * but for Metronome, Struggle, Sketch, Mimic (row byte 13), Shadow Rush and
+ * "????", and none x has already. */
+static int can_mimic(const C3BattlePack *p,const C3GeneralMon *x,const C3GeneralMon *m)
+{const uint8_t *r=m->last_move<0x163u?move_row(p,m->last_move):NULL;return r&&r[13]&&slot_of(x,m->last_move)<0;}
 /* The foes' own records, asked when the last one is gone. */
 static unsigned mirror_list(const C3GeneralMon *m,uint16_t out[2])
 {unsigned n=0;for(unsigned i=0;i<2;++i)if(m->mirror_from[i])out[n++]=m->mirror_from[i];return n;}
@@ -2497,6 +2505,21 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Role Play (WS_NARIKIRI) and Skill Swap fail on a hidden target
          * rather than miss. */
         if((effect==E_ROLE_PLAY||effect==E_SKILL_SWAP)&&y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+        /* Mimic (0x80376D3F, fn_8021A054): no accuracy; a hidden target fails
+         * it. From there on it leaves no last move, whatever comes of it.
+         * The slot in use, Mimic's own, holds the move with 5 PP at most
+         * until its user leaves the field; the record keeps Mimic and the PP
+         * it has left. 0x766B. */
+        if(effect==E_MIMIC){char ln[C3_GB_NAME];unsigned k=c.slot;const uint16_t lm=y->last_move;
+            const int seen=!y->vanish||sure;
+            if(seen)x->last_move=0xFFFFu;
+            if(!seen||k>3||!can_mimic(p,x,y)){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+            x->own_pp[k]=x->pp[k];
+            x->mimicked|=(uint8_t)(1u<<k);x->moves[k]=lm;
+            {unsigned most=move_row(p,lm)[1];x->pp[k]=x->pp_max[k]=(uint8_t)(most<5u?most:5u);}
+            c3_battle_pack_move_name(p,lm,ln);
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s learned\n%s!",who(b,a),ln))return 0;
+            continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
         if(y->vanish&&!(sure&&effect!=E_MEAN_LOOK)&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
@@ -3417,6 +3440,10 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_ROLE_PLAY){unsigned r;
             if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
             if(ai[0x15]==1&&y&&ai[0xC]==1&&y->ability==AB_WONDER_GUARD)can=0x3D;}
+        /* Mimic (Hit082): the same draw; a last move it cannot learn. */
+        if(eff==E_MIMIC){unsigned r;
+            if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
+            if(ai[0x15]==1&&y&&!can_mimic(p,x,y))can=0x3D;}
         /* Camouflage: the same draw; not with the terrain's type (Hit213,
          * fn_80237DBC). */
         if(eff==E_CONVERSION2&&ai[0x13]==1){unsigned r;if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}   /* never refused */
@@ -3805,8 +3832,11 @@ static int item_effect(C3GeneralMon *y,int out,const C3GeneralBagItem *e,unsigne
     if(q[11]){
         for(unsigned i=0;i<4;++i){
             if((q[4]&0x20)&&i!=move)continue;
-            if(!y->moves[i]||y->moves[i]==STRUGGLE||y->moves[i]==SHADOW_RUSH||y->pp[i]>=y->pp_max[i])continue;
-            unsigned next=y->pp[i]+q[11];y->pp[i]=(uint8_t)(next>y->pp_max[i]?y->pp_max[i]:next);log->mask|=IL_PP;
+            /* The slot itself takes it, under a move of Mimic's. */
+            const int under=y->mimicked>>i&1u;
+            uint8_t *pp=under?&y->own_pp[i]:&y->pp[i],max=under?y->own_pp_max[i]:y->pp_max[i];
+            if(!y->moves[i]||y->moves[i]==STRUGGLE||y->moves[i]==SHADOW_RUSH||*pp>=max)continue;
+            unsigned next=*pp+q[11];*pp=(uint8_t)(next>max?max:next);log->mask|=IL_PP;
         }
     }
     return log->mask!=0;
@@ -4545,7 +4575,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;n=55;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);n=60;MIX(n);
     }
 #undef MIX
     return h;

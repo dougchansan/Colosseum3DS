@@ -6524,6 +6524,112 @@ static void check_follow_me(C3GeneralBattle *b)
     fm_at = 0;
 }
 
+/* Mimic (102, fn_8021A054): the foe at 2 last chose mm_last. */
+static uint16_t mm_last; static Prep mm_more;
+static void mm_own(C3GeneralMon *m) { memcpy(m->own_moves, m->moves, sizeof m->own_moves); memcpy(m->own_pp, m->pp, 4); memcpy(m->own_pp_max, m->pp_max, 4); m->hidden = 0; }
+static void mm_prep(C3GeneralBattle *b) { mm_own(lead(b)); mark(b)->last_move = mm_last; if (mm_more) mm_more(b); }
+static void mm_shield(C3GeneralBattle *b) { mark(b)->protect = 1; }
+static void mm_up(C3GeneralBattle *b) { mark(b)->vanish = 1; }
+static void mm_sure(C3GeneralBattle *b) { mm_up(b); mark(b)->locked_by = 1; mark(b)->locked_turns = 2; }
+static void mm_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; mark(b)->stages[6] = 6; }
+static void mm_last_pp(C3GeneralBattle *b) { lead(b)->pp[0] = 1; }
+static void mm_encored(C3GeneralBattle *b) { lead(b)->encore_move = 102; lead(b)->encore_slot = 0; lead(b)->encore_turns = 5; }
+static void mm_foe(C3GeneralBattle *b) { p_alone(b); mm_own(mark(b)); }
+static void mm_two(C3GeneralBattle *b) { mm_own(lead(b)); mark(b)->moves[0] = 354; other_foe(b)->last_move = 353; }
+static void mm_turn(C3GeneralBattle *b, uint16_t last, Prep more) { mm_last = last; mm_more = more; own_turn(b, 9000, 102, 150, mm_prep, idle); }
+static int mm_is(const C3GeneralMon *m, unsigned k, unsigned move, unsigned pp, unsigned max, unsigned bits)
+{ return m->moves[k] == move && m->pp[k] == pp && m->pp_max[k] == max && m->mimicked == bits; }
+static void check_mimic(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; uint8_t *rows = pack.bytes + 128, keep[2][360]; char learned[64], name[C3_GB_NAME];
+    CHECK(c3_general_effect_modelled(82) && pack.moves <= 360);
+    for (unsigned i = 0; i < pack.moves; ++i) { keep[0][i] = rows[i * 56 + 13]; keep[1][i] = rows[i * 56 + 15]; }
+    typed_row(102, 82, 0, 0, 0, 100); rows[102 * 56 + 7] = 1; typed_row(150, 85, 0, 0, 5, 0); typed_row(214, 97, 0, 0, 1, 0);
+    typed_row(354, 0, 40, 0, 0, 0); typed_row(353, 0, 40, 0, 0, 0); typed_row(352, 0, 40, 0, 0, 0); typed_row(118, 83, 0, 0, 1, 0); typed_row(355, 0, 40, 0, 0, 0); typed_row(356, 0, 40, 0, 0, 0);
+    {   static const uint16_t list[] = {1, 2, 3, 4, 352, 353, 354, 355, 356}; ms_lists(13, list, 9); rows[13] = 1; }
+    rows[353 * 56 + 1] = 3; rows[352 * 56 + 1] = 6;
+    c3_battle_pack_move_name(&pack, 354, name); snprintf(learned, sizeof learned, "HERO learned\n%s!", name);
+    {   /* Learned, with 5 PP at most; no draw, no accuracy; the slot itself stays Mimic. */
+        own_turn(&a, 9000, 150, 150, mm_prep, idle);
+        static const Prep sight[] = {NULL, mm_blind, mm_sure, mm_encored};
+        for (unsigned i = 0; i < 4; ++i) {
+            mm_turn(b, 354, sight[i]); const C3GeneralMon *m = lead(b);
+            CHECK(b->events[0].kind == C3_GB_EVENT_MOVE && b->events[0].move == 102 && b->events[0].target == 2 && !strcmp(b->events[1].text, learned));
+            CHECK(mm_is(m, 0, 354, 5, 5, 1) && m->own_moves[0] == 102 && m->own_pp[0] == 29 && m->own_pp_max[0] == 30 && m->last_move == 0xFFFFu && !hp_lost(b, 2));
+            CHECK(m->moves[1] == 2 && m->moves[2] == 3 && m->moves[3] == 4 && m->pp[1] == 30 && m->pp[2] == 30 && m->pp[3] == 30 && !m->encore_turns);
+            if (i < 3) CHECK(b->rng.draws == a.rng.draws);
+        }
+        mm_turn(b, 353, NULL); CHECK(mm_is(lead(b), 0, 353, 3, 3, 1));
+        mm_turn(b, 352, NULL); CHECK(mm_is(lead(b), 0, 352, 5, 5, 1));
+        mm_turn(b, 354, mm_last_pp); CHECK(mm_is(lead(b), 0, 354, 5, 5, 1) && !lead(b)->own_pp[0]);
+    }
+    {   /* Nothing it can learn: no move, "????", Shadow Rush, one it may not have, one it knows. Mimic is still gone from its last move. */
+        static const uint16_t no[] = {0, 0xFFFF, 0x163, 0x164, 0x165, 118, 102, 3};
+        for (unsigned i = 0; i < 8; ++i) {
+            mm_turn(b, no[i], NULL);
+            CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "learned", -1) == 0 && mm_is(lead(b), 0, 102, 29, 30, 0) && lead(b)->last_move == 0xFFFFu);
+        }
+        mm_turn(b, 354, mm_shield); CHECK(count_text(b, "protected itself!", 2) == 1 && mm_is(lead(b), 0, 102, 29, 30, 0) && lead(b)->last_move == 102);
+        mm_turn(b, 354, mm_up); CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "missed", -1) == 0 && mm_is(lead(b), 0, 102, 29, 30, 0) && lead(b)->last_move == 102);
+    }
+    {   /* Its PP are its own; a Shadow Pokemon's gauge leaves the slot alone; it goes with the Pokemon. */
+        const C3GeneralCommand go[2] = {{0, 0, 2}, idle}, away[2] = {{1, 2, 0}, idle};
+        const unsigned sp[4] = {90, 1, 2, 3}; setup(b, 9003, sp, 3); lead(b)->moves[0] = 102; foes_use(b, 150); mm_last = 354; mm_more = NULL; mm_prep(b);
+        CHECK(c3_general_battle_turn(b, &pack, go, error)); CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(uses_of(b, 0, 354) == 1 && hp_lost(b, 2) > 0 && mm_is(lead(b), 0, 354, 4, 5, 1) && lead(b)->own_pp[0] == 29 && lead(b)->last_move == 354);
+        c3_general_shadow_moves(lead(b)); CHECK(mm_is(lead(b), 0, 354, 4, 5, 1) && lead(b)->own_pp[0] == 29 && lead(b)->moves[1] == 2 && lead(b)->own_pp[1] == 30);
+        a = *b; a.party[0][0].mimicked = 0; CHECK(c3_general_battle_hash(&a) != c3_general_battle_hash(b));
+        a.party[0][0].own_pp[0] = 4; { static C3GeneralBattle same; same = a; same.party[0][0].mimicked = 1; CHECK(c3_general_battle_hash(&a) != c3_general_battle_hash(&same)); }
+        a = *b; a.party[0][0].own_pp[0] = 28; CHECK(c3_general_battle_hash(&a) != c3_general_battle_hash(b));
+        a = *b; a.party[0][0].own_pp[1] = 7; CHECK(c3_general_battle_hash(&a) == c3_general_battle_hash(b));   /* not in use there */
+        lead(b)->pp[1] = 12; const unsigned was = b->active[0][0]; CHECK(c3_general_battle_turn(b, &pack, away, error));
+        const C3GeneralMon *m = &b->party[0][was]; CHECK(b->active[0][0] == 2 && mm_is(m, 0, 102, 29, 30, 0) && m->moves[1] == 2 && m->pp[1] == 12);
+        mm_turn(b, 354, NULL); lead(b)->hp = 1; foes_use(b, 1); a = *b; CHECK(c3_general_battle_turn(b, &pack, (C3GeneralCommand[2]){{0, 1, 2}, idle}, error));
+        CHECK(!b->party[0][was].hp && mm_is(&b->party[0][was], 0, 102, 29, 30, 0));
+    }
+    {   /* The record is the one a move that did nothing leaves. */
+        static uint8_t with[6][0x138], none[6][0x138]; C3GeneralRewards rw;
+        mm_last = 354; mm_more = NULL; own_turn(&a, 9000, 150, 150, mm_prep, idle); mm_turn(b, 354, NULL);
+        a.outcome = b->outcome = C3_GB_WON; a.info.back_save = b->info.back_save = 1; memcpy(with, party, sizeof with); memcpy(none, party, sizeof none);
+        CHECK(c3_general_battle_writeback(&a, &pack, none, &rw) && rw.written && c3_general_battle_writeback(b, &pack, with, &rw) && rw.written);
+        CHECK(!memcmp(with, none, sizeof with) && with[0][0x7a] == 29 && with[0][0x7e] == 30);
+        /* A foe's Mimic: the snagged Pokemon has it, and its PP. */
+        own_turn(b, 9001, 354, 102, mm_foe, idle); CHECK(mm_is(mark(b), 0, 354, 5, 5, 1) && count_text(b, "learned", 2) == 1);
+        C3SnagOwner owner; memset(&owner, 0, sizeof owner); uint8_t rec[0x138]; const unsigned at = b->active[1][0];
+        mark(b)->shadow = 1; b->caught[at] = 4; b->caught_hp[at] = 10; CHECK(c3_general_snag_record(&pack, b, at, &owner, 30, 9, rec));
+        CHECK((rec[0x78] << 8 | rec[0x79]) == 102 && rec[0x7a] == 29 && (rec[0x7c] << 8 | rec[0x7d]) == 2);
+    }
+    {   /* Spite and Grudge take from what the slot shows; the record keeps Mimic's own PP. */
+        const C3GeneralCommand go[2] = {{0, 0, 2}, idle}; static uint8_t with[6][0x138]; C3GeneralRewards rw; typed_row(180, 100, 0, 7, 0, 100);
+        mm_turn(b, 354, NULL); foes_use(b, 180); CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(count_text(b, "Reduced HERO's", -1) == 1 && lead(b)->pp[0] <= 2 && lead(b)->own_pp[0] == 29 && lead(b)->mimicked == 1);
+        lead(b)->pp[0] = 3; mark(b)->hp = 1; mark(b)->grudge = 1; CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(count_text(b, "GRUDGE!", -1) == 1 && b->outcome == C3_GB_WON && !b->party[0][0].pp[0] && b->party[0][0].own_pp[0] == 29);
+        b->info.back_save = 1; memcpy(with, party, sizeof with); CHECK(c3_general_battle_writeback(b, &pack, with, &rw) && rw.written && with[0][0x7a] == 29 && with[0][0x7e] == 30);
+    }
+    {   /* Drawn to a Follow Me user, it learns that one's move. */
+        for (unsigned i = 0; i < 2; ++i) {
+            fm_at = i ? 3 : 0; fm_more = NULL; fm_turn(b, 9004, 102, 3, mm_two);
+            CHECK(fm_aim(b, 102) == (i ? 2u : 3u) && mm_is(lead(b), 0, i ? 354 : 353, i ? 5 : 3, i ? 5 : 3, 1));
+        }
+        fm_at = 0;
+    }
+    {   /* An Ether fills the slot itself. */
+        mm_turn(b, 354, NULL); C3GeneralMon *m = lead(b); m->own_pp[0] = 11; m->pp[0] = 2; m->pp[1] = 11;
+        C3GeneralBagItem *e = &b->bag[0]; memset(e, 0, sizeof *e); e->item = 34; e->count = 3; e->use = C3_GB_USE_PP; strcpy(e->name, "ETHER"); e->param[11] = 10; e->param[4] = 0x20; b->bag_count = 1; b->info.use_item = 1;
+        const C3GeneralCommand first[2] = {{4, 0, 0}, idle}, second[2] = {{4, 0, 1 << 4}, idle};
+        CHECK(c3_general_battle_turn(b, &pack, first, error)); CHECK(mm_is(lead(b), 0, 354, 2, 5, 1) && lead(b)->own_pp[0] == 21 && lead(b)->pp[1] == 11);
+        CHECK(c3_general_battle_turn(b, &pack, second, error)); CHECK(lead(b)->pp[1] == 21 && lead(b)->own_pp[0] == 21);
+        CHECK(c3_general_battle_turn(b, &pack, first, error)); CHECK(lead(b)->own_pp[0] == 30 && lead(b)->pp[0] == 2);
+    }
+    {   /* Called by Sleep Talk: Mimic's slot, whose PP is not touched. */
+        static const uint16_t list[] = {102}; ms_lists(15, list, 1);
+        mm_last = 354; mm_more = NULL; ms_set(0, 102, 0, 5, mm_prep); own_turn(b, 9002, 214, 150, ms_asleep, idle);
+        CHECK(uses_of(b, 0, 102) == 1 && mm_is(lead(b), 2, 354, 5, 5, 4) && lead(b)->own_pp[2] == 30 && lead(b)->pp[0] == 29 && lead(b)->moves[0] == 214 && lead(b)->last_move == 0xFFFFu);
+    }
+    for (unsigned i = 0; i < pack.moves; ++i) { rows[i * 56 + 13] = keep[0][i]; rows[i * 56 + 15] = keep[1][i]; }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -6693,6 +6799,7 @@ int main(void)
     check_beat_up(&b);
     check_metronome_sleep_talk(&b);
     check_follow_me(&b);
+    check_mimic(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage ok");
     return 0;

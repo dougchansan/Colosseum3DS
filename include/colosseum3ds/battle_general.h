@@ -124,9 +124,11 @@ typedef struct C3GeneralMon {
      * writeback and the snag record store. trainer: fightTrainerPokemonDataId
      * is set (a trainer's Pokemon: only slot 0 is Shadow Rush). hidden: bit
      * per slot showing a stand-in. The shown slots follow the heart gauge
-     * during the battle (a drop that opens a move shows it at once). */
+     * during the battle (a drop that opens a move shows it at once).
+     * mimicked: bit per slot whose move Mimic changed (joutai 0x31) until the
+     * Pokemon leaves the field; own_* keep the slot itself meanwhile. */
     uint16_t own_moves[4];
-    uint8_t own_pp[4], own_pp_max[4], trainer, hidden;
+    uint8_t own_pp[4], own_pp_max[4], trainer, hidden, mimicked;
     /* A two-turn move (#102): charge is its slot + 1 from the charge turn
      * until the attack turn, which runs without a command at charge_target
      * (a battle position); vanish is the hidden state while it charges, as
