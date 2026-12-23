@@ -423,6 +423,10 @@ typedef struct C3GeneralBattle {
      * the turn's end began, for Truant. Every turn sets it first; link
      * battles replace within the turn, so it is not in the hash. */
     uint8_t fell_early;
+    /* Floor status 0x59 while a turn's moves run: the positions in the order
+     * their actions were sorted at its start, for Lightning Rod. Every turn
+     * sets it first; not in the hash. */
+    uint8_t acting[4];
     /* Baton Pass (#120) by the hero while choose_replace is set: the turn
      * stops at the move with its position in replace_pending, passing set
      * and the rest of the turn in run; c3_general_battle_replace makes the

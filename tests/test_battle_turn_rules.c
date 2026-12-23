@@ -7367,6 +7367,92 @@ static void check_truant(C3GeneralBattle *b)
     }
 }
 
+/* Lightning Rod (fn_8022B2CC): who a one-target Electric move goes to. */
+static void check_lightning_rod(C3GeneralBattle *b)
+{
+    enum { ROD = 0x1F, PRESSURE = 0x2E, SHOCK = 84, WAVE = 86, SPARK = 87 };
+    static const char *const line = "'s Lightningrod\ntook the attack!";
+    uint8_t *rows = pack.bytes + 128, *chart = pack.bytes + pack.types_at;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(SHOCK, 0, 40, 13, 0, 0); typed_row(WAVE, 67, 0, 13, 0, 0); rows[WAVE * 56 + 7] = rows[WAVE * 56 + 8] = 1; rows[SHOCK * 56 + 7] = 1;
+    typed_row(33, 0, 40, 0, 0, 0); typed_row(192, 0, 40, 13, 4, 0); typed_row(209, 0, 40, 13, 3, 0); typed_row(237, 135, 1, 0, 0, 0); typed_row(SPARK, 0, 40, 13, 0, 0);
+    /* rods, down: a bit per position. want: who is hit; told: the line. */
+    static const struct { uint16_t move; uint8_t from, aim, rods, down, follow, want, told; } cases[] = {
+        {SHOCK, 0, 2, 0, 0, 0, 2, 0}, {SHOCK, 0, 2, 8, 0, 0, 3, 1}, {SHOCK, 0, 3, 8, 0, 0, 3, 0}, {SHOCK, 0, 3, 4, 0, 0, 2, 1}, {SHOCK, 0, 1, 8, 0, 0, 3, 1}, {SHOCK, 0, 1, 0, 0, 0, 1, 0},
+        {SHOCK, 0, 2, 2, 0, 0, 2, 0}, {SHOCK, 0, 2, 1, 0, 0, 2, 0}, {SHOCK, 0, 1, 2 | 8, 0, 0, 1, 0}, {SHOCK, 0, 2, 4 | 8, 0, 0, 2, 0}, {SHOCK, 0, 3, 4 | 8, 0, 0, 3, 0},
+        {SHOCK, 0, 2, 8, 8, 0, 2, 0}, {SHOCK, 0, 1, 4, 8, 0, 2, 1}, {SHOCK, 0, 2, 8, 2, 0, 3, 1}, {SHOCK, 0, 2, 4, 2 | 8, 0, 2, 0},
+        {SHOCK, 0, 2, 8, 0, 3, 2, 0}, {SHOCK, 0, 3, 8, 0, 3, 2, 0}, {33, 0, 2, 8, 0, 0, 2, 0}, {237, 0, 2, 8, 0, 0, 2, 0}, {SHOCK, 1, 2, 8, 0, 0, 3, 1}, {WAVE, 0, 2, 8, 0, 0, 3, 1},
+        {SHOCK, 2, 0, 2, 0, 0, 1, 1}, {SHOCK, 2, 1, 1, 0, 0, 0, 1}, {SHOCK, 3, 0, 2, 0, 0, 1, 1}, {SHOCK, 2, 0, 8, 0, 0, 0, 0}, {SHOCK, 2, 3, 1, 0, 0, 0, 1},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        const unsigned from = cases[i].from, want = cases[i].want; const uint16_t id = cases[i].move;
+        tr_set(b, 9800 + i, 150); b->link = 1; for (unsigned s = 0; s < 2; ++s) for (unsigned k = 0; k < b->party_count[s]; ++k) b->party[s][k].moves[1] = 150, b->party[s][k].pp[1] = 30, memset(b->party[s][k].ivs, 31, 6);
+        for (unsigned q = 0; q < 4; ++q) { ab_mon(b, q)->ability = cases[i].rods >> q & 1u ? ROD : 0; if (cases[i].down >> q & 1u) ab_mon(b, q)->hp = 0; }
+        ab_mon(b, from)->moves[0] = id; ab_mon(b, from)->stats[5] = 200; b->follow[1 - from / 2] = cases[i].follow;
+        C3GeneralCommand c[4] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 2}, {0, 1, 2}}; c[from].slot = 0; c[from].target = cases[i].aim;
+        CHECK(c3_general_battle_turn_link(b, &pack, c, error)); check_log(b, &pack);
+        unsigned hit = 0; for (unsigned q = 0; q < 4; ++q) hit |= (hp_lost(b, q) || ab_mon(b, q)->status) ? 1u << q : 0;
+        const int used = event_at(b, C3_GB_EVENT_MOVE, from, 0), at = text_at(b, line);
+        if (hit != 1u << want || count_text(b, line, -1) != cases[i].told) fprintf(stderr, "case rod %u: hit %u, told %u\n", i, hit, count_text(b, line, -1));
+        CHECK(hit == 1u << want && count_text(b, line, (int)want) == cases[i].told && count_text(b, line, -1) == cases[i].told && used >= 0 && b->events[used].target == want);
+        if (cases[i].told) CHECK(at == used + 1 && b->events[at].actor == want);
+    }
+    const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}, mate[2] = {{0, 0, 1}, {0, 1, 0}};
+    {   /* Spread and random moves are not drawn. */
+        unsigned seen = 0; for (uint32_t k = 0; k < 24; ++k) { tr_set(b, spread(k), k % 2 ? 192 : 209); other_foe(b)->ability = ROD; tr_go(b); CHECK(!count_text(b, line, -1)); if (k % 2) CHECK(hp_lost(b, 2) && hp_lost(b, 3)); else seen |= hp_lost(b, 2) ? 1 : 2; }
+        CHECK(seen == 3);
+    }
+    {   /* Two rods and a move at the partner: the one that acts first, by
+         * priority before speed; even, as the turn's own draw had it. */
+        unsigned seen = 0; typed_row(151, 85, 0, 0, 5, 0); rows[151 * 56] = 1;
+        for (unsigned way = 0; way < 4; ++way) for (uint32_t k = 0; k < 20; ++k) {
+            uint64_t draws[2]; unsigned got = 0, before = 0;
+            for (unsigned rods = 0; rods < 2; ++rods) {
+                tr_set(b, spread(k), SHOCK); mark(b)->ability = other_foe(b)->ability = rods ? ROD : 0; mark(b)->stats[5] = way == 1 ? 40 : 30; other_foe(b)->stats[5] = way == 0 || way == 3 ? 40 : 30;
+                if (way == 3) for (unsigned i = 0; i < 4; ++i) mark(b)->moves[i] = 151;
+                const uint64_t from = b->rng.draws; CHECK(c3_general_battle_turn(b, &pack, mate, error)); draws[rods] = b->rng.draws - from;
+                if (!rods) { CHECK(hp_lost(b, 1)); continue; }
+                got = hp_lost(b, 2) ? 2 : 3; before = event_at(b, C3_GB_EVENT_MOVE, 2, 0) < event_at(b, C3_GB_EVENT_MOVE, 3, 0) ? 2 : 3; }
+            CHECK(draws[0] == draws[1] && got == before && count_text(b, line, (int)got) == 1 && !hp_lost(b, 1) && !hp_lost(b, 5 - got));
+            if (way == 2) seen |= got - 1; else CHECK(got == (way == 0 ? 3u : 2u)); }
+        CHECK(seen == 3);
+    }
+    /* Fallen since the turn began: the rod itself; the target, with the
+     * attacker's partner there (drawn) and with nobody else left (not). */
+    for (unsigned i = 0; i < 3; ++i) {
+        tr_set(b, 9835 + i, SHOCK); b->link = 1; ab_mon(b, 3)->ability = ROD; ab_mon(b, 3)->stats[5] = 150; ab_mon(b, 1)->stats[5] = 200; ab_mon(b, 0)->stats[5] = 20; ab_mon(b, i ? 2 : 3)->hp = 1; if (i == 2) ab_mon(b, 1)->hp = 0;
+        for (unsigned q = 1; q < 4; ++q) for (unsigned k = 0; k < 4; ++k) ab_mon(b, q)->moves[k] = k ? 150 : 33, ab_mon(b, q)->pp[k] = 30;
+        C3GeneralCommand all[4] = {{0, 0, 2}, {0, 1, 0}, {0, 1, 2}, {0, 1, 2}}; all[i == 2 ? 3 : 1].slot = 0; all[i == 2 ? 3 : 1].target = i ? 2 : 3;
+        CHECK(c3_general_battle_turn_link(b, &pack, all, error)); const int fell = event_at(b, C3_GB_EVENT_FAINT, i ? 2 : 3, 0), used = event_at(b, C3_GB_EVENT_MOVE, 0, 0); int hit = -1;
+        for (int e = used + 1; used >= 0 && e < (int)b->event_count; ++e) if (b->events[e].kind == C3_GB_EVENT_HP && b->events[e].damage) { hit = b->events[e].target; break; }
+        CHECK(fell >= 0 && used > fell && hit == (i ? 3 : 2) && count_text(b, line, -1) == (i == 1) && (i || b->events[used].target == 2));
+    }
+    {   /* No draw of its own; the rod's Pressure is the one paid. */
+        uint64_t draws[2]; for (unsigned i = 0; i < 2; ++i) { tr_set(b, 9830, SHOCK); other_foe(b)->ability = i ? ROD : 0; const uint64_t from = b->rng.draws; tr_go(b); draws[i] = b->rng.draws - from; CHECK(count_text(b, line, -1) == i); }
+        CHECK(draws[0] == draws[1]);
+        tr_set(b, 9831, SHOCK); mark(b)->ability = PRESSURE; other_foe(b)->ability = ROD; const unsigned pp = lead(b)->pp[0]; tr_go(b); CHECK(lead(b)->pp[0] == pp - 1);
+    }
+    /* Told before Protect and the miss; not of one Magic Coat sends back. */
+    tr_set(b, 9840, SHOCK); other_foe(b)->ability = ROD; other_foe(b)->vanish = 1; tr_go(b); { const int at = text_at(b, line); CHECK(at > 0 && strstr(b->events[at + 1].text, "missed!")); }
+    typed_row(182, 111, 0, 0, 5, 0); tr_set(b, 9841, SHOCK); other_foe(b)->ability = ROD; for (unsigned i = 0; i < 4; ++i) other_foe(b)->moves[i] = 182; other_foe(b)->stats[5] = 200; tr_go(b);
+    { const int at = text_at(b, line); CHECK(at > 0 && strstr(b->events[at + 1].text, "protected itself!") && !hp_lost(b, 2) && !hp_lost(b, 3)); }
+    for (unsigned i = 0; i < 2; ++i) { tr_set(b, 9842, WAVE); other_foe(b)->ability = ROD; other_foe(b)->coat = 1; if (i) lead(b)->ability = ROD; tr_go(b); CHECK(count_text(b, "MAGIC COAT!", -1) == 1 && !count_text(b, line, -1) && lead(b)->status == C3_GB_PARALYSIS && !mark(b)->status); }
+    /* A Ground type is drawn at and unhurt. */
+    { uint8_t keep[2]; memcpy(keep, chart + 13 * 44 + 8 + 4 * 2, 2); p16(chart + 13 * 44 + 8 + 4 * 2, 0x43); tr_set(b, 9843, SHOCK); other_foe(b)->ability = ROD; other_foe(b)->types[0] = other_foe(b)->types[1] = 4; tr_go(b);
+      CHECK(count_text(b, line, 3) == 1 && count_text(b, "doesn't affect", -1) == 1 && !hp_lost(b, 2) && !hp_lost(b, 3)); memcpy(chart + 13 * 44 + 8 + 4 * 2, keep, 2); }
+    {   /* A called move is drawn too, after the draw of its target. */
+        static uint8_t keep[400]; for (unsigned k = 0; k < pack.moves; ++k) { keep[k] = rows[k * 56 + 12]; rows[k * 56 + 12] = k == SPARK; }
+        typed_row(118, 83, 0, 0, 1, 0); unsigned told = 0;
+        for (uint32_t k = 0; k < 30; ++k) { tr_set(b, spread(k), 118); other_foe(b)->ability = ROD; tr_go(b); CHECK(hp_lost(b, 3) && !hp_lost(b, 2)); const unsigned n = count_text(b, line, -1); CHECK(n < 2); told |= 1u << n;
+            const int used = event_at(b, C3_GB_EVENT_MOVE, 0, (unsigned)event_at(b, C3_GB_EVENT_MOVE, 0, 0) + 1); CHECK(used > 0 && b->events[used].move == SPARK && b->events[used].target == 3); }
+        CHECK(told == 3); for (unsigned k = 0; k < pack.moves; ++k) rows[k * 56 + 12] = keep[k];
+    }
+    /* An Encore's; and one stopped before it starts was meant for the rod. */
+    unsigned told = 0; for (uint32_t k = 0; k < 20; ++k) { tr_set(b, spread(k), SHOCK); other_foe(b)->ability = ROD; lead(b)->encore_turns = 3; lead(b)->encore_slot = 0; lead(b)->encore_move = SHOCK; tr_go(b); CHECK(hp_lost(b, 3) && !hp_lost(b, 2)); told |= 1u << count_text(b, line, -1); }
+    CHECK(told == 2 || told == 3);
+    for (unsigned i = 0; i < 4; ++i) { const int far = i == 1 || i == 3; tr_set(b, 9850, SHOCK); other_foe(b)->ability = i ? ROD : 0; if (i >= 2) mark(b)->ability = ROD; mark(b)->stats[5] = i == 2 ? 40 : 30; other_foe(b)->stats[5] = i == 3 ? 40 : 30; lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; lead(b)->stats[5] = 0;
+        CHECK(c3_general_battle_turn(b, &pack, i >= 2 ? mate : c, error)); CHECK((mark(b)->landed_move == 0xFFFFu) == !far && (other_foe(b)->landed_move == 0xFFFFu) == far && !count_text(b, line, -1)); }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7543,6 +7629,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
+    check_lightning_rod(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

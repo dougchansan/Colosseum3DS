@@ -729,7 +729,7 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
      AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36,AB_DAMP=0x06,AB_PRESSURE=0x2E,AB_CUTE_CHARM=0x38,
-     AB_SHADOW_TAG=0x17,AB_ARENA_TRAP=0x47,AB_MAGNET_PULL=0x2A};
+     AB_SHADOW_TAG=0x17,AB_ARENA_TRAP=0x47,AB_MAGNET_PULL=0x2A,AB_LIGHTNING_ROD=0x1F};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
@@ -1662,6 +1662,21 @@ static unsigned follower(C3GeneralBattle *b,unsigned a)
  * Pokemon, whatever it was aimed at (the attacker's partner too). */
 static uint8_t followed(C3GeneralBattle *b,unsigned a,unsigned target)
 {unsigned q=follower(b,a);return (uint8_t)(q!=NO_MON?q:target);}
+/* The rest of it (:165): with nobody asking to be followed, two or more
+ * others out and no Lightning Rod on the target itself, a move whose row is
+ * Electric (Hidden Power's is not) goes to a foe with one, the attacker's
+ * partner spared too. Of two rods it is the one first in the turn's order
+ * of actions (floor status 0x59), priority and all; no draw. NO_MON: not
+ * drawn away. */
+static unsigned rod_for(C3GeneralBattle *b,unsigned a,const uint8_t *mv,unsigned target)
+{
+    unsigned others=0;const C3GeneralMon *y=target<4?at(b,target):NULL;
+    for(unsigned q=0;q<4;++q)others+=q!=a&&alive(b,q);
+    if(mv[2]!=13||others<2||follower(b,a)!=NO_MON||(y&&y->ability==AB_LIGHTNING_ROD))return NO_MON;
+    for(unsigned k=0;k<4;++k){unsigned q=b->acting[k];
+        if(q<4&&q/2u!=a/2u&&alive(b,q)&&at(b,q)->ability==AB_LIGHTNING_ROD)return q;}
+    return NO_MON;
+}
 /* fn_802128D0: whether a's own move mv is open to that this turn. A charge
  * turn is not, but for a Solar Beam that needs none. */
 static int drawn_in(const C3GeneralBattle *b,const C3GeneralMon *x,const uint8_t *mv,unsigned charged)
@@ -2064,7 +2079,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(em[3]==0&&!own&&nf+(unsigned)alive(b,a^1u)>=2){if(!roll(b,nf,&r))return 0;c.target=followed(b,a,foes[r]);}}
     }
     if(tired)landing_guess(b,land,0,followed(b,a,c.target));
-    else{const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first)landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],drawn_in(b,x,first,charged)?followed(b,a,c.target):c.target);}
+    else{const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first){unsigned aim=c.target,drawn;
+        if(drawn_in(b,x,first,charged)){aim=followed(b,a,aim);drawn=rod_for(b,a,first,aim);if(drawn!=NO_MON)aim=drawn;}
+        landing_guess(b,land,be16(first+26)==E_CURSE&&!is_ghost(x)?5u:first[3],aim);}}
     /* Canceller case 1: during an uproar a sleeper wakes at once (0x759F)
      * and goes on to its move. */
     if(x->status==C3_GB_SLEEP&&kept_awake(b,x)){x->status=0;x->status_turns=0;
@@ -2164,7 +2181,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
     /* Follow Me: the move's target from here on (fightFloorSetStatus 0x43
      * writes it into the action), so a lock that starts now keeps it. */
-    if(drawn_in(b,x,mv,charged))c.target=followed(b,a,c.target);
+    unsigned rod=NO_MON;
+    if(drawn_in(b,x,mv,charged)){c.target=followed(b,a,c.target);
+        rod=rod_for(b,a,mv,c.target);
+        if(rod!=NO_MON)c.target=(uint8_t)rod;}
     /* Focus Punch (0x80377E2D, fn_80216264): HP lost this turn to a move,
      * a partner's too, breaks it: the PP is spent, the attack string is not
      * told and it leaves no last move. */
@@ -2241,7 +2261,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             for(unsigned i=0;i<b->active_count;++i){unsigned q=(1u-a/2u)*2u+i;if(alive(b,q))foes[nf++]=q;}
             c.target=nf?(uint8_t)foes[0]:255;aimed=1;
             if(nf&&(cm[3]==0||cm[3]==3)){if(!roll(b,nf,&r))return 0;c.target=(uint8_t)foes[r];}
-            if(cm[3]==0)c.target=followed(b,a,c.target);}   /* after the draw */
+            if(cm[3]==0){c.target=followed(b,a,c.target);   /* after the draw */
+                rod=rod_for(b,a,cm,c.target);
+                if(rod!=NO_MON)c.target=(uint8_t)rod;}}
         told=b->event_count;
         if(!say(b,C3_GB_EVENT_MOVE,a,c.target,cid,"%s used %s!",who(b,a),cn))return 0;
         /* The called move's own PP test (0x7662); none is taken from it. */
@@ -2670,6 +2692,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             list[0]=(uint8_t)back;n=1;
             if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
             t=-1;continue;}
+        /* Lightning Rod (0x803796F3, 0x761E): told as the move gets here,
+         * before Protect and the accuracy, not of one sent back above. */
+        if(d==rod&&!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s\ntook the attack!",who(b,d),ability_name(AB_LIGHTNING_ROD)))return 0;
         /* Snore by a Pokemon that is awake, or woke up to use it. */
         if(effect==E_SNORE&&x->status!=C3_GB_SLEEP){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         /* Dream Eater (0x80376202) on a target that is awake: no draw, before
@@ -4761,6 +4786,7 @@ static int turn_core(C3GeneralBattle *out,const C3BattlePack *p,const C3GeneralC
                 if(lm&&lm[3]==0&&others>=2)cmd[pos].target=m->lock_target;
                 else if(nf){if(!roll(b,nf,&lr))goto failed;cmd[pos].target=(uint8_t)foes[lr];}}}}}
     if(!order_actors(b,p,cmd,1,run.order))goto failed;
+    memcpy(b->acting,run.order,4);
     /* fn_80211A78, before the first action, a switch or an item too: in the
      * order they will act, everyone awake whose command is Focus Punch and
      * whose Truant (0xF9 alone) is not on its off turn. */
