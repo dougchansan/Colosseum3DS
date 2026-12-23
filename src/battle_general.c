@@ -484,6 +484,7 @@ enum {
     E_CURSE=109,E_ASSIST=180,E_KNOCK_OFF=188,E_SPITE=100,E_PERISH_SONG=114,E_ROLE_PLAY=178,E_SPIKES=112,E_SNATCH=195,
     E_BELLY_DRUM=142,E_STOCKPILE=160,E_SPIT_UP=161,E_SWALLOW=162,
     E_PAIN_SPLIT=91,E_HEAL_BELL=102,E_HIDDEN_POWER=135,E_MEMENTO=168,E_REFRESH=193,
+    E_VITAL_THROW=78,E_SNORE=92,E_FLAME_WHEEL=125,E_SKILL_SWAP=191,E_IMPRISON=192,
     /* Pursuit's hit on a switching foe (#120). */
     E_PURSUIT=128,
     /* Thief and Covet: a hit that takes the target's held item (#120). */
@@ -499,6 +500,7 @@ enum {
 #define MOVE_DYNAMIC_PUNCH 223u
 #define MOVE_FOLLOW_ME 266u
 #define MOVE_HEAL_BELL 215u
+#define MOVE_SNORE 173u
 #define MOVE_RAGE 99u
 /* tikeiData (0x80363C00, tikeiBios.c), by the battle floor's terrain:
  * grass, long grass, sand, underwater, water, pond, mountain, cave,
@@ -601,7 +603,8 @@ int c3_general_effect_modelled(uint16_t e)
     case E_INGRAIN:case E_MIRROR_MOVE:case E_BATON_PASS:
     case E_CURSE:case E_ASSIST:case E_KNOCK_OFF:case E_SPITE:case E_PERISH_SONG:case E_ROLE_PLAY:case E_SPIKES:case E_SNATCH:
     case E_BELLY_DRUM:case E_STOCKPILE:case E_SPIT_UP:case E_SWALLOW:case E_LOCK_ON:
-    case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:return 1;
+    case E_PAIN_SPLIT:case E_HEAL_BELL:case E_HIDDEN_POWER:case E_MEMENTO:case E_REFRESH:
+    case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:return 1;
     default:return 0;
     }
 }
@@ -663,7 +666,7 @@ enum{AB_INTIMIDATE=0x16,AB_LEVITATE=0x1A,AB_CLEAR_BODY=0x1D,AB_HYPER_CUTTER=0x34
      AB_NATURAL_CURE=0x1E,AB_SERENE_GRACE=0x20,AB_POISON_POINT=0x26,AB_INNER_FOCUS=0x27,AB_MAGMA_ARMOR=0x28,
      AB_WATER_VEIL=0x29,AB_EARLY_BIRD=0x30,AB_FLAME_BODY=0x31,AB_KEEN_EYE=0x33,AB_SHED_SKIN=0x3D,
      AB_ROCK_HEAD=0x45,AB_VITAL_SPIRIT=0x48,AB_SUCTION_CUPS=0x15,AB_OBLIVIOUS=0x0C,AB_LIQUID_OOZE=0x40,
-     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19};
+     AB_SOUNDPROOF=0x2B,AB_WONDER_GUARD=0x19,AB_COLOR_CHANGE=0x10,AB_TRUANT=0x36};
 /* The names the ability messages print, by ability ID. */
 static const char *ability_name(unsigned ability)
 {
@@ -896,7 +899,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
         m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
-        m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
+        m->cursed=0;m->perish=0;m->snatch=0;m->stockpile=0;m->locked_by=0;m->locked_turns=0;m->imprison=0;m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
         cancel_multi(m);}
     /* fn_80232D28 / fn_80232FE4 also end the Attract of any Pokemon in love
      * with the one leaving; a Leech Seed it planted stays (#120). */
@@ -920,6 +923,14 @@ static int slot_of(const C3GeneralMon *m,uint16_t id)
     if(!id||id==0xFFFFu)return -1;
     for(unsigned k=0;k<4;++k)if(m->moves[k]==id)return (int)k;
     return -1;
+}
+/* fight_floor.c:460: a foe out that used Imprison knows this move now. Its
+ * moves are compared as they are at each check, PP or not. */
+static int sealed(const C3GeneralBattle *b,unsigned pos,uint16_t id)
+{
+    for(unsigned q=(1u-pos/2u)*2u,e=q+2u;id!=0x163&&q<e;++q){const C3GeneralMon *m=cat(b,q);
+        if(m&&m->hp&&m->imprison&&slot_of(m,id)>=0)return 1;}
+    return 0;
 }
 /* fightFloorCheckFightActionFightOutPokemonIrekaeSelect (fight_floor.c:506),
  * return 1: Mean Look, a bind or its own roots keep m in. */
@@ -1033,6 +1044,16 @@ static int rage_builds(C3GeneralBattle *b,unsigned a,unsigned d)
     if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's RAGE is building!",who(b,d)))return 0;
     if(b->event_count>before){b->events[before].stat=0;b->events[before].stat_delta=1;}
     return 1;
+}
+/* moveend case 1 (fight_range_8021FAD4.c:159): a frozen Pokemon that a
+ * damaging move of the Fire type hurt thaws (0x755F). It goes by the move's
+ * row: neither Hidden Power nor Weather Ball does it. */
+static int fire_thaws(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id)
+{
+    C3GeneralMon *y=at(b,d);const uint8_t *mv=move_row(p,id);
+    if(!y||!y->hp||a==d||y->status!=C3_GB_FREEZE||!mv||mv[2]!=10)return 1;
+    y->status=0;
+    return say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was defrosted!",who(b,d));
 }
 /* fn_80226914: damage dealt by a move or in confusion, not cut to the HP
  * left, is stored by a Pokemon using Bide. */
@@ -1693,13 +1714,19 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* Early Bird (0x30) counts two turns at once. */
         unsigned step=x->ability==AB_EARLY_BIRD?2u:1u;
         x->status_turns=(uint8_t)(x->status_turns>step?x->status_turns-step:0);
-        if(x->status_turns)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a));
-        x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",who(b,a)))return 0;
+        /* Snore goes on in its user's sleep, and tells of it later. */
+        if(x->status_turns){if((called?called:c.slot<4?x->moves[c.slot]:STRUGGLE)!=MOVE_SNORE)
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a));}
+        else
+        {x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",who(b,a)))return 0;}
     }
     if(x->status==C3_GB_FREEZE){
         if(!roll(b,5,&r))return 0;
-        if(r)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is frozen solid!",who(b,a));
-        x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s thawed out!",who(b,a)))return 0;
+        /* Flame Wheel and Sacred Fire (125) go on, to thaw their user when
+         * nothing below stops it (canceller case 13). */
+        const uint8_t *fm=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);
+        if(!r){x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s was defrosted!",who(b,a)))return 0;}
+        else if(!fm||be16(fm+26)!=E_FLAME_WHEEL)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is frozen solid!",who(b,a));
     }
     if(x->flinch){cancel_multi(x);return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s flinched!",who(b,a));}
     /* The attack canceller's Disable and Taunt cases (#120): the move is
@@ -1708,7 +1735,10 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      if(x->disable_turns&&cid==x->disabled_move){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's %s is disabled!",who(b,a),cn);}
      if(x->taunt&&cm&&!be16(cm+22)){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s can't use %s after the TAUNT!",who(b,a),cn);}}
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s can't use %s after the TAUNT!",who(b,a),cn);}
+     /* Case 8, Imprison (0x7600): a move chosen before it was sealed too. */
+     if(sealed(b,a,cid)){c3_battle_pack_move_name(p,cid,cn);cancel_multi(x);
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s can't use the\nsealed %s!",who(b,a),cn);}}
     if(x->confusion){
         if(!--x->confusion){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s snapped out of confusion!",who(b,a)))return 0;}
         else{
@@ -1745,6 +1775,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!energy||aim==NO_MON)
             return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s unleashed energy!",who(b,a))&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
     }
+    /* Case 13: still frozen, so the move is Flame Wheel or Sacred Fire (0x7561). */
+    if(x->status==C3_GB_FREEZE){char fn[C3_GB_NAME];c3_battle_pack_move_name(p,called?called:x->moves[c.slot&3u],fn);
+        x->status=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s was defrosted by\n%s!",who(b,a),fn))return 0;}
     if(!charged){int h=hyper_before_move(b,p,a,&c);if(!h)return 0;if(h==2)return 1;}
     uint16_t id=called?called:c.slot==4?STRUGGLE:x->moves[c.slot];
     const uint8_t *mv=move_row(p,id);
@@ -1765,6 +1798,11 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     char name[C3_GB_NAME];c3_battle_pack_move_name(p,id,name);
     /* fn_8022B2CC (:140): the Curse of any but a Ghost is aimed at its user. */
     if(be16(mv+26)==E_CURSE&&!is_ghost(x))c.target=(uint8_t)a;
+    /* Snore in its user's sleep (0x80376ED8): 0x759C before the attack
+     * string, but for a Soundproof target, which has blocked it by then. */
+    if(be16(mv+26)==E_SNORE&&x->status==C3_GB_SLEEP){
+        const C3GeneralMon *y=at(b,alive(b,c.target)?c.target:(unsigned)c.target^1u);
+        if(!(y&&y->ability==AB_SOUNDPROOF)&&!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is fast asleep.",who(b,a)))return 0;}
     if(biding){if(!say(b,C3_GB_EVENT_MOVE,a,aim,id,"%s unleashed energy!",who(b,a)))return 0;}
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     x->last_move=id;
@@ -1982,6 +2020,14 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             for(unsigned j=0;bell&&j<2;++j){unsigned q=a^j;C3GeneralMon *m=at(b,q);
                 if(m&&m->hp&&m->ability==AB_SOUNDPROOF&&!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"%s's %s\nblocks %s!",who(b,q),ability_name(m->ability),name))return 0;}
             return 1;}
+        /* Imprison (fn_80215374, 0x75EA): fails when its user has done so
+         * already, or no foe out knows any of its moves. */
+        case E_IMPRISON:{int shared=0;
+            for(unsigned q=(1u-a/2u)*2u,e=q+2u;q<e;++q){const C3GeneralMon *m=at(b,q);
+                for(unsigned k=0;m&&m->hp&&k<4;++k)shared|=x->moves[k]!=0x163&&slot_of(m,x->moves[k])>=0;}
+            if(x->imprison||!shared)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
+            x->imprison=1;
+            return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s sealed the\nopponent's move!",who(b,a));}
         case E_CHARGE:x->charged=2;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s began charging\npower!",who(b,a));
         /* Ingrain (WS_NEWOHARU, 0x75E4): no roll, no turn limit. */
         case E_INGRAIN:
@@ -2065,7 +2111,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
      * the hit made contact: it ends after the move's own effects. */
     unsigned met=NO_MON;int contact=0,struck=0,taken=0;
     for(int t=0;t<n;++t){unsigned d=list[t];C3GeneralMon *y=at(b,d);
-        if(met!=NO_MON){if((struck&&!rage_builds(b,a,met))||!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;struck=0;}
+        if(met!=NO_MON){if((struck&&(!rage_builds(b,a,met)||!fire_thaws(b,p,a,met,id)))||!after_hit(b,a,met,contact))return 0;met=NO_MON;contact=0;struck=0;}
         /* A user taken by Destiny Bond still strikes its other targets. */
         if(!x->hp&&!taken)break;
         if(!y||!y->hp)continue;
@@ -2077,6 +2123,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(mv[16]&&y->ability==AB_SOUNDPROOF){char bn[C3_GB_NAME];c3_battle_pack_move_name(p,id,bn);
             if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s blocks %s!",who(b,d),ability_name(y->ability),bn))return 0;
             continue;}
+        /* Snore by a Pokemon that is awake, or woke up to use it. */
+        if(effect==E_SNORE&&x->status!=C3_GB_SLEEP){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         if(y->protect==1&&mv[7]&&effect!=E_PSYCH_UP){
             /* WS_HITCHECK: Protect ends the attacker's multi-turn moves. */
             /* A locked turn blocked so still spends its PP (the cancel comes
@@ -2107,8 +2155,9 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!set_hp(b,a,half)||!set_hp(b,d,half)||
                !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"The battlers shared their pain!"))return 0;
             mirror_record(b,p,a,d,chosen);continue;}
-        /* Role Play (WS_NARIKIRI) fails on a hidden target rather than miss. */
-        if(effect==E_ROLE_PLAY&&y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+        /* Role Play (WS_NARIKIRI) and Skill Swap fail on a hidden target
+         * rather than miss. */
+        if((effect==E_ROLE_PLAY||effect==E_SKILL_SWAP)&&y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
          * accuracy roll, never-miss moves included, unless the move reaches it. */
         if(y->vanish&&!(sure&&effect!=E_MEAN_LOOK)&&!reaches(y->vanish,id,effect)){missed_lock(x,effect,locked,c.slot);
@@ -2133,7 +2182,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * the chance to 80% in a sandstorm. */
         unsigned hw=weather_now(b,1);
         /* Mean Look's script (0x803771E9) checks only Protect, never accuracy. */
-        if(mv[4]&&!sure&&effect!=E_OHKO&&effect!=E_ALWAYS_HIT&&effect!=E_MEAN_LOOK&&effect!=E_YAWN&&effect!=E_ROLE_PLAY&&!(effect==E_THUNDER&&hw==W_RAIN)){
+        if(mv[4]&&!sure&&effect!=E_OHKO&&effect!=E_ALWAYS_HIT&&effect!=E_MEAN_LOOK&&effect!=E_YAWN&&effect!=E_ROLE_PLAY&&
+           effect!=E_SKILL_SWAP&&effect!=E_VITAL_THROW&&!(effect==E_THUNDER&&hw==W_RAIN)){
             static const uint16_t num[13]={33,36,43,50,60,75,100,133,166,200,233,266,300};
             /* An identified target (Foresight, Odor Sleuth) has its evasion stage ignored (fn_802284B0). */
             int st=x->stages[5]-(y->identified?0:y->stages[6]);st=st<-6?-6:st>6?6:st;
@@ -2285,11 +2335,25 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * apart, until the user leaves the field; it does not make its
              * entrance. 0x75E1. */
             case E_ROLE_PLAY:
-                if(!y->ability||y->ability==AB_WONDER_GUARD){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
+                if(!y->ability||y->ability==AB_WONDER_GUARD){kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;break;}
                 if(!x->own_ability)x->own_ability=(uint8_t)(x->ability+1u);
                 x->ability=y->ability;
                 if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s copied\n%s's %s!",who(b,a),who(b,d),ability_name(x->ability))||!ability_cures(b,a))return 0;
                 break;
+            /* Skill Swap (fn_80215614, 0x75E9): any two abilities but Wonder
+             * Guard, one of them may be none, until each leaves the field.
+             * No entrance; at the move's end all out are cured by what they
+             * have now. */
+            case E_SKILL_SWAP:{uint8_t mine=x->ability;
+                if((!x->ability&&!y->ability)||x->ability==AB_WONDER_GUARD||y->ability==AB_WONDER_GUARD){
+                    kept=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;
+                    break;}
+                if(!x->own_ability)x->own_ability=(uint8_t)(x->ability+1u);
+                if(!y->own_ability)y->own_ability=(uint8_t)(y->ability+1u);
+                x->ability=y->ability;y->ability=mine;
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s swapped abilities\nwith its target!",who(b,a)))return 0;
+                for(unsigned q=0;q<4;++q)if(!ability_cures(b,q))return 0;
+                break;}
             /* Yawn: the checks ran before (status_move_checks); 0x75E7. */
             /* Lock-On, Mind Reader (fn_802192B4, 0x75B9): never "already";
              * used again it starts over, and another user's replaces it. */
@@ -2380,7 +2444,7 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         /* The bond mark (hitmarker 0x40): a foe's move; Explosion's user is
          * already down in the original. */
         int bound=y->bond&&a/2!=d/2&&effect!=E_EXPLOSION;
-        for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&x->status!=C3_GB_SLEEP;++h){
+        for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||effect==E_SNORE);++h){
             uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;}
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
             if(critical&&!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"A critical hit!"))return 0;
@@ -2439,7 +2503,8 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             case E_CONFUSE_HIT:case E_TWINEEDLE:case E_BLAZE_KICK:case E_POISON_FANG:case E_POISON_TAIL:case E_ALL_STATS_UP_HIT:
             case E_SKY_ATTACK:case E_THUNDER:secondary=1;break;   /* Sky Attack: a 30% flinch; Thunder: 30% paralysis */
             case E_SLEEP:secondary=power!=0;break;   /* Secret Power on long grass */
-            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:case E_UPROAR:secondary=1;break;
+            case E_STOMP:case E_TWISTER:case E_TRI_ATTACK:case E_BIND:case E_FAKE_OUT:case E_THRASH:case E_UPROAR:
+            case E_FLAME_WHEEL:case E_SNORE:secondary=1;break;
             case E_SEMI_INVULNERABLE:secondary=id==MOVE_BOUNCE;break;   /* Bounce: a 30% paralysis */
             default:secondary=is_stat&&hit_stat;}
         if(secondary&&(y->hp||(is_stat&&self)||effect==E_THRASH||effect==E_UPROAR)){
@@ -2456,16 +2521,16 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 /* Safeguard (side 0x4B) stops a side effect 1..7 (sleep, poison, burn,
                  * freeze, paralysis, bad poison, confusion) without a message (#120). */
                 else if(b->safeguard[d/2]&&(effect==E_POISON_HIT||effect==E_TWINEEDLE||effect==E_POISON_TAIL||effect==E_POISON_FANG||
-                        effect==E_BURN_HIT||effect==E_BLAZE_KICK||effect==E_FREEZE_HIT||effect==E_PARALYZE_HIT||
+                        effect==E_BURN_HIT||effect==E_FLAME_WHEEL||effect==E_BLAZE_KICK||effect==E_FREEZE_HIT||effect==E_PARALYZE_HIT||
                         effect==E_SEMI_INVULNERABLE||effect==E_THUNDER||effect==E_CONFUSE_HIT||effect==E_SLEEP)){}
                 else switch(effect){
                 case E_POISON_HIT:case E_TWINEEDLE:case E_POISON_TAIL:if(!inflict_by(b,d,C3_GB_POISON,NO_MON,certain))return 0;break;
                 case E_POISON_FANG:if(!inflict_by(b,d,C3_GB_TOXIC,NO_MON,certain))return 0;break;
                 case E_SLEEP:if(!inflict_by(b,d,C3_GB_SLEEP,NO_MON,certain))return 0;break;
-                case E_BURN_HIT:case E_BLAZE_KICK:if(!inflict_by(b,d,C3_GB_BURN,NO_MON,certain))return 0;break;
+                case E_BURN_HIT:case E_FLAME_WHEEL:case E_BLAZE_KICK:if(!inflict_by(b,d,C3_GB_BURN,NO_MON,certain))return 0;break;
                 case E_FREEZE_HIT:if(!inflict(b,d,C3_GB_FREEZE))return 0;break;
                 case E_PARALYZE_HIT:case E_SEMI_INVULNERABLE:case E_THUNDER:if(!inflict_by(b,d,C3_GB_PARALYSIS,NO_MON,certain))return 0;break;
-                case E_FLINCH_HIT:case E_SKY_ATTACK:case E_STOMP:case E_TWISTER:if(!acted[d]&&y->ability!=AB_INNER_FOCUS)y->flinch=1;break;
+                case E_FLINCH_HIT:case E_SNORE:case E_SKY_ATTACK:case E_STOMP:case E_TWISTER:if(!acted[d]&&y->ability!=AB_INNER_FOCUS)y->flinch=1;break;
                 /* A certain flinch: Inner Focus says so (0x7622). */
                 case E_FAKE_OUT:
                     if(y->ability==AB_INNER_FOCUS){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s's %s prevents flinching!",who(b,d),ability_name(y->ability)))return 0;}
@@ -2527,22 +2592,23 @@ static int use_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     if(effect==E_RECHARGE&&x->hp&&dealt_total)x->recharge=1;
     if(effect==E_OVERHEAT&&x->hp&&dealt_total&&!change_stage(b,a,2,-2))return 0;
     if(effect==E_SUPERPOWER&&x->hp&&dealt_total&&(!change_stage(b,a,0,-1)||!change_stage(b,a,1,-1)))return 0;
-    return met==NO_MON||((!struck||rage_builds(b,a,met))&&after_hit(b,a,met,contact));
+    return met==NO_MON||((!struck||(rage_builds(b,a,met)&&fire_thaws(b,p,a,met,id)))&&after_hit(b,a,met,contact));
 }
 
 /* ---- turns --------------------------------------------------------------- */
 
 /* fn_801FFEC8's check of one slot (#120): 1 Disable, 2 Torment (the last
- * move again, not Struggle), 3 Taunt (a move with no power), 6 no PP; a
+ * move again, not Struggle), 3 Taunt (a move with no power), 4 Imprison, 6 no PP; a
  * later check's code wins. "????" (0x165) and 0x163 are never chosen
  * (fightPokemonCountOutOkWaza): 7. */
-static unsigned move_block(const C3BattlePack *p,const C3GeneralMon *m,unsigned i)
+static unsigned move_block(const C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3GeneralMon *m,unsigned i)
 {
     uint16_t id=m->moves[i];const uint8_t *mv=id?move_row(p,id):NULL;unsigned code=0;
     if(!mv||id==C3_SHADOW_HIDDEN_MOVE||id==0x163)return 7;
     if(m->disable_turns&&id==m->disabled_move)code=1;
     if(m->tormented&&id==m->last_move&&id!=STRUGGLE)code=2;
     if(m->taunt&&!be16(mv+22))code=3;
+    if(sealed(b,pos,id))code=4;
     if(!m->pp[i])code=6;
     return code;
 }
@@ -2550,7 +2616,7 @@ uint8_t c3_general_battle_legal_moves(const C3GeneralBattle *b,const C3BattlePac
 {
     const C3GeneralMon *m=b&&b->magic==MAGIC?cat(b,pos):NULL;uint8_t mask=0;
     if(!m||!m->hp)return 0;
-    for(unsigned i=0;i<4;++i)if(!move_block(p,m,i))mask|=(uint8_t)(1u<<i);
+    for(unsigned i=0;i<4;++i)if(!move_block(b,p,pos,m,i))mask|=(uint8_t)(1u<<i);
     /* Encore leaves its slot alone; when that slot can't be used, Struggle. */
     if(m->encore_turns)mask&=(uint8_t)(1u<<(m->encore_slot&3u));
     return mask;
@@ -2560,12 +2626,13 @@ int c3_general_battle_move_refusal(const C3GeneralBattle *b,const C3BattlePack *
     const C3GeneralMon *m=b&&p&&b->magic==MAGIC&&pos<4?cat(b,pos):NULL;char mn[C3_GB_NAME];
     if(text&&size)text[0]=0;
     if(!m||slot>=4)return 7;
-    unsigned code=move_block(p,m,slot);
-    if(!text||!size||code<1||code>3)return (int)code;
+    unsigned code=move_block(b,p,pos,m,slot);
+    if(!text||!size||code<1||code>4)return (int)code;
     c3_battle_pack_move_name(p,m->moves[slot],mn);
     if(code==1)snprintf(text,size,"%s's %s is disabled!",m->name,mn);
     else if(code==2)snprintf(text,size,"%s can't use the same move twice in a row due to the TORMENT!",m->name);
-    else snprintf(text,size,"%s can't use %s after the TAUNT!",m->name,mn);
+    else if(code==3)snprintf(text,size,"%s can't use %s after the TAUNT!",m->name,mn);
+    else snprintf(text,size,"%s can't use the\nsealed %s!",m->name,mn);
     return (int)code;
 }
 unsigned c3_general_battle_encore_slot(const C3GeneralBattle *b,unsigned pos)
@@ -2738,6 +2805,36 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         unsigned eff=mv?be16(mv+26):0u,can=0x3C;
         if(eff==E_MUD_SPORT||eff==E_WATER_SPORT||eff==E_INGRAIN)
             can=ai[0x15]==1&&ai[5]==1&&(eff==E_INGRAIN?x->rooted:eff==E_MUD_SPORT?x->mud_sport:x->water_sport)?0x3Du:0x3Eu;
+        /* Imprison (Hit192), of that kind too: in force already, or no foe
+         * out shares a move. */
+        if(eff==E_IMPRISON){int shared=0;unsigned foe=(1u-pos/2u)*2u;
+            for(unsigned q=foe;q<foe+2u;++q){const C3GeneralMon *m=at(b,q);
+                for(unsigned j=0;m&&m->hp&&j<4;++j)shared|=x->moves[j]!=0x163&&slot_of(m,x->moves[j])>=0;}
+            can=ai[0x15]==1&&(!shared||(ai[5]==1&&x->imprison))?0x3Du:0x3Eu;}
+        /* Vital Throw (ValueAteminage, Hit078), Flame Wheel (ValueJikokaitou
+         * without its Helping Hand part 0xF8, Hit125), Snore
+         * (ValueNemuriKoudou, Hit092): awake, or a type it cannot touch. */
+        if((eff==E_VITAL_THROW||eff==E_FLAME_WHEEL||eff==E_SNORE)&&y){
+            if(ai[0x13]==1&&eff==E_VITAL_THROW){
+                if(y->stages[6]>0&&!(ai[5]==1&&y->identified))sc=ai_add(sc,ai_code(p,0x58));
+                if(x->stages[5]<0)sc=ai_add(sc,ai_code(p,0x59));
+                sc=ai_add(sc,ai_code(p,0x5A));}
+            if(ai[0x13]==1&&eff==E_FLAME_WHEEL){int32_t good=ai_code(p,0xF7),bad=ai_code(p,0xFA);
+                if(ai[5]==1&&x->status==C3_GB_FREEZE)sc=ai_add(sc,ai_code(p,0xF6));
+                if(good)sc=ai_add(sc,(int32_t)mv[5]/good);
+                if(ai[5]==1&&y->status==C3_GB_FREEZE)sc=ai_add(sc,ai_code(p,0xF9));
+                if(bad&&((ai[5]==1&&y->status)||(ai[0xC]==1&&(y->ability==AB_WATER_VEIL||y->ability==AB_SHIELD_DUST))))
+                    sc=ai_add(sc,(int32_t)mv[5]/bad);}
+            int asleep=ai[5]==1&&x->status==C3_GB_SLEEP;
+            if(ai[0x13]==1&&eff==E_SNORE&&asleep)
+                sc=ai_add(sc,ai_code(p,x->status_turns>(ai[0xC]==1&&x->ability==AB_EARLY_BIRD?2u:1u)?0x1D0:0x1D1));
+            if(ai[0x15]==1&&((eff==E_SNORE&&!asleep)||ai_type_against(p,ai,type,y,(int)be16(mv+22))==0x43))can=0x3D;}
+        /* Skill Swap (ValueSukirusuwappu, Hit191): a Truant or Color Change
+         * of its own to be rid of, or of the target's to be given. */
+        if(eff==E_SKILL_SWAP&&y&&ai[0xC]==1){
+            if(ai[0x13]==1&&(x->ability==AB_TRUANT||x->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E0));
+            if(ai[0x13]==1&&(y->ability==AB_TRUANT||y->ability==AB_COLOR_CHANGE))sc=ai_add(sc,ai_code(p,0x1E1));
+            if(ai[0x15]==1&&(x->ability==AB_WONDER_GUARD||y->ability==AB_WONDER_GUARD))can=0x3D;}
         /* Roar and Whirlwind (Hit028) against a rooted Pokemon. */
         if(eff==E_ROAR&&ai[0x15]==1&&ai[5]==1&&y&&y->rooted)can=0x3D;
         /* ValueKyouseikoutai: a stage of the target's two up or more (its
@@ -3911,8 +4008,8 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[18]=m->bide;buf[19]=m->bide_count;buf[20]=m->bide_by;buf[21]=m->bond;buf[22]=m->rage;put16(buf+23,m->bide_damage);
         put16(buf+25,m->mirror_move);put16(buf+27,m->mirror_from[0]);put16(buf+29,m->mirror_from[1]);put16(buf+31,m->called_move);buf[33]=m->rooted;
         buf[34]=m->cursed;buf[35]=m->knocked_off;
-        buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;
-        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;n=43;MIX(n);
+        buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
+        buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;n=44;MIX(n);
     }
 #undef MIX
     return h;

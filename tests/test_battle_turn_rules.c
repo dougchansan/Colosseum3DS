@@ -4943,6 +4943,228 @@ static void check_shares_and_cures(C3GeneralBattle *b)
         own_turn(b, 7096, 289, 215, h_ward, idle); CHECK(!lead(b)->status && !partner(b)->status && !bench(b, 0, 2)->status && mark(b)->status == C3_GB_TOXIC && count_text(b, "A bell chimed!", 0) == 1);
     }
 }
+/* Vital Throw, Flame Wheel and the thaw by Fire moves, Snore, Imprison,
+ * Skill Swap (#120). */
+static uint8_t q_status, q_turns, q_own, q_foe;
+static void q_state(C3GeneralBattle *b) { lead(b)->status = q_status; lead(b)->status_turns = q_turns; if (h_more) h_more(b); }
+static void q_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; mark(b)->stages[6] = 6; }
+static void q_ice(C3GeneralBattle *b) { mark(b)->status = C3_GB_FREEZE; mark(b)->stats[5] = 200; if (h_more) h_more(b); }
+static void q_shield(C3GeneralBattle *b) { mark(b)->protect = 1; }
+static void q_flinch(C3GeneralBattle *b) { lead(b)->flinch = 1; }
+static void q_early(C3GeneralBattle *b) { lead(b)->ability = 0x30; }
+static void q_din(C3GeneralBattle *b) { partner(b)->uproar = 1; partner(b)->uproar_count = 3; }
+static void q_deaf(C3GeneralBattle *b) { mark(b)->ability = 0x2B; }
+static void q_focus(C3GeneralBattle *b) { mark(b)->ability = 0x27; }
+static void q_dust(C3GeneralBattle *b) { mark(b)->ability = 0x13; }
+static void q_veil(C3GeneralBattle *b) { b->safeguard[1] = 5; }
+static void q_weak(C3GeneralBattle *b) { mark(b)->hp = 1; }
+static void q_fire_iv(C3GeneralBattle *b) { static const uint8_t iv[6] = {1, 0, 1, 0, 1, 0}; memcpy(lead(b)->ivs, iv, 6); }
+static void q_alone_moves(C3GeneralBattle *b) { for (unsigned k = 1; k < 4; ++k) lead(b)->moves[k] = 0; }
+static void q_unshared(C3GeneralBattle *b)
+{
+    /* Only the fainted foe, and the user's partner, know its moves. */
+    q_alone_moves(b); lead(b)->moves[1] = 2;
+    for (unsigned k = 1; k < 4; ++k) mark(b)->moves[k] = 0;
+}
+static void q_shared(C3GeneralBattle *b) { q_unshared(b); mark(b)->moves[3] = 2; mark(b)->pp[3] = 0; }
+static void q_blank(C3GeneralBattle *b) { q_unshared(b); lead(b)->moves[1] = 0x163; mark(b)->moves[3] = 0x163; }
+static void q_twice(C3GeneralBattle *b) { q_shared(b); lead(b)->imprison = 1; }
+static void q_known(C3GeneralBattle *b) { lead(b)->moves[1] = mark(b)->moves[0]; }
+static void q_rolling(C3GeneralBattle *b) { q_known(b); mark(b)->fury = 2; }
+static void q_swap(C3GeneralBattle *b) { lead(b)->ability = q_own; mark(b)->ability = q_foe; if (h_more) h_more(b); }
+static void q_ill(C3GeneralBattle *b)
+{
+    lead(b)->status = C3_GB_TOXIC; lead(b)->toxic_count = 3; mark(b)->status = C3_GB_BURN;
+    partner(b)->ability = 0x11; partner(b)->status = C3_GB_POISON;
+}
+/* The hero's plain copy of a hit, for what a new effect shares with it. */
+static int same_turn(const C3GeneralBattle *a, const C3GeneralBattle *b)
+{
+    int same = a->rng.draws == b->rng.draws && a->event_count == b->event_count;
+    for (uint32_t e = 0; same && e < a->event_count; ++e)
+        same = a->events[e].kind == b->events[e].kind && a->events[e].damage == b->events[e].damage && (a->events[e].kind == C3_GB_EVENT_MOVE || !strcmp(a->events[e].text, b->events[e].text));
+    return same;
+}
+static void check_sleep_and_seals(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a;
+    static const uint16_t made[5] = {78, 92, 125, 191, 192};
+    uint8_t *rows = pack.bytes + 128;
+    for (unsigned i = 0; i < 5; ++i) CHECK(c3_general_effect_modelled(made[i]));
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(33, 0, 60, 0, 0, 100); rows[33 * 56 + 7] = 1;
+    h_more = NULL; guard = 0;
+
+    {   /* Vital Throw: last, and it finds anything in sight. */
+        flagged_row(233, 78, 70, 1, 0); rows[233 * 56] = 0xff; rows[233 * 56 + 7] = 1;
+        for (uint32_t i = 0; i < 40; ++i) {
+            own_turn(b, spread(i), 233, 150, q_blind, idle);
+            CHECK(mark(b)->hp < 999 && count_text(b, "missed", -1) == 0);
+            int foe = -1, own = -1;
+            for (uint32_t e = 0; e < b->event_count; ++e) if (b->events[e].kind == C3_GB_EVENT_MOVE) { if (b->events[e].actor == 2) foe = (int)e; if (b->events[e].actor == 0) own = (int)e; }
+            CHECK(foe >= 0 && foe < own);
+        }
+        rows[150 * 56] = 0xfa; own_turn(b, 7200, 233, 150, h_gone, idle); rows[150 * 56] = 0; CHECK(mark(b)->hp == 999 && count_text(b, "attack missed!", 2) == 1);
+        own_turn(b, 7201, 233, 150, q_shield, idle); CHECK(mark(b)->hp == 999 && count_text(b, "protected itself!", 2) == 1);
+    }
+    {   /* Flame Wheel is a burning hit, and more when its user is frozen. */
+        static const Prep preps[] = {NULL, q_dust, q_veil, q_shield, p_flash, p_ghost, p_water, h_burnt};
+        unsigned burns = 0;
+        for (unsigned i = 0; i < 8; ++i) for (uint32_t k = 0; k < 40; ++k) {
+            const uint8_t chance = k & 1 ? 100 : 30;
+            flagged_row(33, 4, 60, 10, 0); flagged_row(172, 125, 60, 10, 0);
+            rows[33 * 56 + 5] = rows[172 * 56 + 5] = chance; rows[33 * 56 + 7] = rows[172 * 56 + 7] = 1;
+            own_turn(&a, spread(k), 33, 150, preps[i], idle); own_turn(b, spread(k), 172, 150, preps[i], idle);
+            if (!same_turn(&a, b)) fprintf(stderr, "flame wheel prep %u seed %u\n", i, k);
+            CHECK(same_turn(&a, b) && mark(&a)->status == mark(b)->status); burns += mark(b)->status == C3_GB_BURN;
+        }
+        CHECK(burns > 60);
+        unsigned chance = 0, move = 0, solid = 0;
+        h_more = NULL; q_status = C3_GB_FREEZE; q_turns = 0;
+        for (uint32_t k = 0; k < 60; ++k) {
+            own_turn(b, spread(k), 172, 150, q_state, idle);
+            const unsigned by = count_text(b, "HERO was defrosted by\n", 0), alone = count_text(b, "HERO was defrosted!", 0);
+            CHECK(!lead(b)->status && by + alone == 1 && moved_by(b, 0) == 1 && count_text(b, "frozen solid", -1) == 0 && mark(b)->hp < 999);
+            CHECK(!by || text_at(b, "HERO was defrosted by\n") == 0);
+            chance += alone; move += by;
+            own_turn(b, spread(k), 33, 150, q_state, idle);   /* another Fire move is not enough */
+            const unsigned stuck = count_text(b, "HERO is frozen solid!", 0);
+            CHECK(stuck == alone * 0 + by && stuck == (lead(b)->status == C3_GB_FREEZE) && moved_by(b, 0) == !stuck); solid += stuck;
+        }
+        CHECK(chance > 3 && chance < 25 && move > 35 && solid == move);
+        /* Whatever stops the move before that leaves its user frozen. */
+        h_more = q_flinch; solid = 0;
+        for (uint32_t k = 0; k < 20; ++k) {
+            own_turn(b, spread(k), 172, 150, q_state, idle);
+            CHECK(count_text(b, "flinched!", 0) == 1 && moved_by(b, 0) == 0 && count_text(b, "defrosted by", -1) == 0); solid += lead(b)->status == C3_GB_FREEZE;
+        }
+        CHECK(solid > 10);
+        h_more = NULL;
+    }
+    {   /* A frozen target a Fire move hurt thaws. */
+        static const struct { uint16_t effect, power; uint8_t type; Prep more; uint8_t thaws; } cases[] = {
+            {0, 40, 10, NULL, 1}, {0, 40, 0, NULL, 0}, {0, 40, 11, NULL, 0}, {125, 40, 10, NULL, 1}, {4, 40, 10, NULL, 1}, {0, 40, 10, q_shield, 0}, {0, 40, 10, p_flash, 1},
+            {0, 40, 10, q_weak, 0}, {135, 1, 0, q_fire_iv, 0}, {135, 1, 10, q_fire_iv, 1}, {167, 0, 10, NULL, 0}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            unsigned seen = 0; h_more = cases[i].more;
+            flagged_row(34, cases[i].effect, cases[i].power, cases[i].type, 0); rows[34 * 56 + 5] = 100; rows[34 * 56 + 7] = 1;
+            for (uint32_t k = 0; k < 60 && seen < 12; ++k) {
+                own_turn(b, spread(k), 34, 150, q_ice, idle);   /* the foe tried first */
+                if (count_text(b, "is frozen solid!", 2) != 1 || count_text(b, "critical", -1)) continue;
+                ++seen;
+                int ok = count_text(b, "was defrosted!", 2) == cases[i].thaws && (cases[i].more == q_weak || mark(b)->status == (cases[i].thaws ? 0 : C3_GB_FREEZE));
+                if (!ok) fprintf(stderr, "thaw case %u\n", i);
+                CHECK(ok);
+            }
+            CHECK(seen == 12);
+        }
+        /* Both foes: each at its own exchange's end. */
+        h_more = NULL; typed_row(34, 0, 40, 10, 4, 100); unsigned both = 0;
+        for (uint32_t k = 0; k < 40; ++k) {
+            const unsigned sp[4] = {90, 1, 200, 201}; const C3GeneralCommand c[2] = {{0, 0, 2}, idle};
+            setup(b, spread(k), sp, 2); lead(b)->moves[0] = 34; foes_use(b, 150);
+            for (unsigned q = 0; q < 2; ++q) bench(b, 1, q)->status = C3_GB_FREEZE;
+            CHECK(c3_general_battle_turn(b, &pack, c, error) && !bench(b, 1, 0)->status && !bench(b, 1, 1)->status);
+            if (count_text(b, "is frozen solid!", -1) != 2) continue;
+            ++both; int first = -1, second = -1, hit = -1;
+            for (uint32_t e = 0; e < b->event_count; ++e) {
+                if (strstr(b->events[e].text, "was defrosted!")) { if (first < 0) first = (int)e; else second = (int)e; }
+                if (b->events[e].kind == C3_GB_EVENT_HP) hit = (int)e;
+            }
+            CHECK(first >= 0 && first < hit && hit < second && b->events[first].target != b->events[second].target);
+        }
+        CHECK(both > 10);
+    }
+    {   /* Snore: only in its user's sleep. */
+        static const struct { uint8_t status, turns; Prep more; uint8_t left, turns_left; const char *said; uint8_t asleep, hits; } cases[] = {
+            {C3_GB_SLEEP, 5, NULL, C3_GB_SLEEP, 4, "HERO is fast asleep.", 1, 1}, {C3_GB_SLEEP, 2, NULL, C3_GB_SLEEP, 1, "HERO is fast asleep.", 1, 1}, {C3_GB_SLEEP, 1, NULL, 0, 0, "HERO woke up!", 0, 0},
+            {0, 0, NULL, 0, 0, "But it failed!", 0, 0}, {C3_GB_SLEEP, 3, q_early, C3_GB_SLEEP, 1, "HERO is fast asleep.", 1, 1}, {C3_GB_SLEEP, 2, q_early, 0, 0, "But it failed!", 0, 0},
+            {C3_GB_SLEEP, 5, q_din, 0, 0, "HERO woke up due to the UPROAR!", 0, 0}, {C3_GB_SLEEP, 5, q_shield, C3_GB_SLEEP, 4, "protected itself!", 1, 0}, {0, 0, q_shield, 0, 0, "But it failed!", 0, 0},
+            {C3_GB_SLEEP, 5, q_deaf, C3_GB_SLEEP, 4, "Soundproof blocks", 0, 0}, {0, 0, q_deaf, 0, 0, "Soundproof blocks", 0, 0}, {C3_GB_SLEEP, 5, h_gone, C3_GB_SLEEP, 4, "attack missed!", 1, 0}};
+        flagged_row(173, 92, 40, 0, 0); rows[173 * 56 + 5] = 30; rows[173 * 56 + 7] = rows[173 * 56 + 16] = 1;
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            q_status = cases[i].status; q_turns = cases[i].turns; h_more = cases[i].more;
+            own_turn(b, 7300 + i, 173, 150, q_state, idle);
+            const int failed = !cases[i].hits && cases[i].more != q_deaf && !cases[i].left;
+            int ok = lead(b)->status == cases[i].left && lead(b)->status_turns == cases[i].turns_left && count_text(b, cases[i].said, -1) == 1 && count_text(b, "is fast asleep.", 0) == cases[i].asleep &&
+                     (mark(b)->hp < 999) == cases[i].hits && count_text(b, "But it failed!", 0) == (unsigned)failed && moved_by(b, 0) == 1 && lead(b)->pp[0] == 29;
+            if (!ok) fprintf(stderr, "snore case %u\n", i);
+            CHECK(ok);
+            if (cases[i].asleep) { int at = text_at(b, "HERO is fast asleep."); CHECK(b->events[at + 1].kind == C3_GB_EVENT_MOVE && b->events[at + 1].actor == 0); }
+        }
+        /* Another move of the same slot stays asleep; the flinch. */
+        h_more = NULL; q_status = C3_GB_SLEEP; q_turns = 5;
+        own_turn(b, 7320, 34, 150, q_state, idle); CHECK(moved_by(b, 0) == 0 && count_text(b, "is fast asleep.", 0) == 1 && lead(b)->pp[0] == 30);
+        static const Prep preps[] = {NULL, q_focus, q_dust}; unsigned n[3] = {0};
+        for (unsigned i = 0; i < 3; ++i) for (uint32_t k = 0; k < 200; ++k) { h_more = preps[i]; own_turn(b, spread(k), 173, 150, q_state, idle); n[i] += count_text(b, "flinched!", 2); }
+        CHECK(n[0] > 40 && n[0] < 85 && !n[1] && !n[2]);
+        h_more = NULL;
+    }
+    {   /* Imprison: when it takes. */
+        static const struct { Prep prep; uint8_t works, up; } cases[] = {{NULL, 1, 1}, {q_unshared, 0, 0}, {q_shared, 1, 1}, {q_blank, 0, 0}, {q_twice, 0, 1}};
+        n_row(286, 192, 5); rows[286 * 56 + 9] = 0;
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            CHECK(own_draws(b, 7400 + i, 286, 150, cases[i].prep) == 0 || cases[i].prep == q_twice);   /* there the plain turn is sealed */
+            int ok = lead(b)->imprison == cases[i].up && count_text(b, "HERO sealed the\nopponent's move!", 0) == cases[i].works && count_text(b, "But it failed!", 0) == !cases[i].works;
+            if (!ok) fprintf(stderr, "imprison case %u\n", i);
+            CHECK(ok);
+        }
+        /* The same turn: the foe's choice comes to nothing and costs no PP. */
+        own_turn(b, 7410, 286, 33, q_rolling, idle);
+        CHECK(count_text(b, "can't use the\nsealed ", 2) == 1 && moved_by(b, 2) == 0 && mark(b)->pp[0] == 30 && lead(b)->hp == 999 && !mark(b)->fury && mark(b)->last_move == 0xFFFFu);
+        /* Then its menu: the moves the user knows (now 286, 33, 3, 4). */
+        char text[128]; unsigned legal;
+        for (unsigned k = 0; k < 4; ++k) mark(b)->pp[k] = 30;
+        mark(b)->moves[2] = 3; mark(b)->moves[1] = 2; mark(b)->moves[3] = 0;
+        legal = c3_general_battle_legal_moves(b, &pack, 2); CHECK(legal == 2);
+        CHECK(c3_general_battle_move_refusal(b, &pack, 2, 0, text, sizeof text) == 4 && strstr(text, " can't use the\nsealed ") && strchr(text, '!'));
+        mark(b)->taunt = 2; p16(rows + 3 * 56 + 22, 0); CHECK(c3_general_battle_move_refusal(b, &pack, 2, 2, text, sizeof text) == 4);
+        mark(b)->pp[2] = 0; CHECK(c3_general_battle_move_refusal(b, &pack, 2, 2, text, sizeof text) == 6); mark(b)->taunt = 0;
+        CHECK(c3_general_battle_legal_moves(b, &pack, 0) == 15 && c3_general_battle_legal_moves(b, &pack, 1) == 15);   /* not its own side */
+        mark(b)->moves[1] = 0; CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 0);
+        lead(b)->moves[1] = 0; CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 1); lead(b)->moves[1] = 33; mark(b)->pp[2] = 30;
+        {   /* Struggle is never sealed; a fainted or switched user seals nothing. */
+            C3GeneralCommand c[2] = {{0, 2, 2}, idle};
+            lead(b)->hp = 0; CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 5); lead(b)->hp = 999;
+            CHECK(c3_general_battle_legal_moves(b, &pack, 2) == 0 && c3_general_battle_turn(b, &pack, c, error) && moved_by(b, 2) == 1 && count_text(b, "sealed", -1) == 0 && lead(b)->imprison);
+        }
+        const unsigned sp[4] = {90, 1, 2, 3}; const C3GeneralCommand go[2] = {{0, 0, 2}, idle}, away[2] = {{1, 2, 0}, idle};
+        setup(b, 7411, sp, 4); lead(b)->moves[0] = 286; foes_use(b, 150); CHECK(c3_general_battle_turn(b, &pack, go, error) && lead(b)->imprison);
+        const uint32_t before = c3_general_battle_hash(b); lead(b)->imprison = 0; CHECK(c3_general_battle_hash(b) != before); lead(b)->imprison = 1;
+        const unsigned was = b->active[0][0];
+        CHECK(c3_general_battle_turn(b, &pack, away, error) && b->active[0][0] != was && !b->party[0][was].imprison && !lead(b)->imprison);
+    }
+    {   /* Skill Swap. */
+        static const struct { uint8_t own, foe; Prep more; uint8_t works; const char *said; } cases[] = {
+            {0x0C, 0x14, NULL, 1, "HERO swapped abilities\nwith its target!"}, {0, 0x14, NULL, 1, "swapped abilities"}, {0x0C, 0, NULL, 1, "swapped abilities"}, {0, 0, NULL, 0, "But it failed!"},
+            {0x19, 0x14, NULL, 0, "But it failed!"}, {0x0C, 0x19, NULL, 0, "But it failed!"}, {0x0C, 0x14, q_blind, 1, "swapped abilities"}, {0x0C, 0x14, h_gone, 0, "But it failed!"}, {0x0C, 0x14, h_aim, 1, "swapped abilities"},
+            {0x0C, 0x14, q_shield, 0, "protected itself!"}, {0x0C, 0x14, p_ghost, 1, "swapped abilities"}, {0x0C, 0x16, NULL, 1, "swapped abilities"}, {0x07, 0x07, NULL, 1, "swapped abilities"}};
+        flagged_row(285, 191, 0, 14, 0); rows[285 * 56 + 7] = 1;
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            q_own = cases[i].own; q_foe = cases[i].foe; h_more = cases[i].more;
+            CHECK(own_draws(b, 7500 + i, 285, 150, q_swap) == 0);
+            const uint8_t w = cases[i].works;
+            int ok = lead(b)->ability == (w ? q_foe : q_own) && mark(b)->ability == (w ? q_own : q_foe) && lead(b)->own_ability == (w ? q_own + 1 : 0) && mark(b)->own_ability == (w ? q_foe + 1 : 0) &&
+                     count_text(b, cases[i].said, -1) == 1 && count_text(b, "missed", -1) == 0 && !mark(b)->stages[0] && !lead(b)->stages[0] && count_text(b, "swapped", 2) == w;
+            if (!ok) fprintf(stderr, "skill swap case %u\n", i);
+            CHECK(ok && mark(b)->mirror_move == (w ? 285 : 0));
+        }
+        /* A Role Play that failed is no more copied than a failed Skill Swap. */
+        flagged_row(272, 178, 0, 14, 0); h_more = NULL; q_own = 0x0C;
+        for (unsigned k = 0; k < 2; ++k) { q_foe = k ? 0x14 : 0x19; own_turn(b, 7515 + k, 272, 150, q_swap, idle); CHECK(mark(b)->mirror_move == (k ? 272 : 0) && count_text(b, "But it failed!", 0) == !k); }
+        /* Swapped back, each still knows its own; switching out restores it. */
+        const unsigned sp[4] = {90, 1, 2, 3}; const C3GeneralCommand go[2] = {{0, 0, 2}, idle}, away[2] = {{1, 2, 0}, idle};
+        h_more = NULL; q_own = 0x0C; q_foe = 0x14; setup(b, 7520, sp, 4); lead(b)->moves[0] = 285; foes_use(b, 150); q_swap(b);
+        CHECK(c3_general_battle_turn(b, &pack, go, error) && lead(b)->ability == 0x14 && c3_general_battle_turn(b, &pack, go, error) && lead(b)->ability == 0x0C && mark(b)->ability == 0x14);
+        CHECK(lead(b)->own_ability == 0x0D && mark(b)->own_ability == 0x15 && c3_general_battle_turn(b, &pack, go, error) && lead(b)->ability == 0x14);
+        CHECK(c3_general_battle_turn(b, &pack, away, error) && b->party[0][0].ability == 0x0C && !b->party[0][0].own_ability && mark(b)->ability == 0x0C);
+        /* All out are cured by the ability they have now. */
+        q_own = 0x29; q_foe = 0x11; h_more = q_ill; own_turn(b, 7530, 285, 150, q_swap, idle);
+        CHECK(!lead(b)->status && !lead(b)->toxic_count && !mark(b)->status && !partner(b)->status);
+        CHECK(count_text(b, "Immunity\ncured its poison problem!", 0) == 1 && count_text(b, "Immunity\ncured its poison problem!", 1) == 1 && count_text(b, "Water Veil\ncured its burn problem!", 2) == 1);
+        h_more = NULL;
+    }
+}
+
 int main(void)
 {
     size_t n; uint8_t *bytes = make_pack(2, 50, &n);
@@ -5102,7 +5324,8 @@ int main(void)
     check_snatch(&b);
     check_stock_and_aim(&b);
     check_shares_and_cures(&b);
+    check_sleep_and_seals(&b);
     c3_battle_pack_free(&pack); free(bytes);
-    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures ok");
+    puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap ok");
     return 0;
 }

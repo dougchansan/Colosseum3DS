@@ -177,6 +177,9 @@ typedef struct C3GeneralMon {
     /* Lock-On, Mind Reader (joutai 0x1D, on the target): battle position + 1
      * of the one aiming, and the turn ends left (2 when used). */
     uint8_t locked_by, locked_turns;
+    /* Imprison (joutai 0x27): while its holder is out, no foe may use a
+     * move the holder knows. */
+    uint8_t imprison;
     /* Round 75 (#120), all but gender cleared when the Pokemon leaves the
      * field. last_move: the move it last used (0 none yet, 0xFFFF when its
      * last action was stopped before the move, as Ruby / Sapphire's

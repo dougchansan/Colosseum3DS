@@ -464,8 +464,8 @@ int c3_general_ui_press(C3GeneralUi *ui, const C3BattlePack *pack, C3GeneralBatt
             c->kind = 0; c->target = n ? (uint8_t)foes[0] : 2;
             if (!legal) { c->slot = 4; submit = 1; }
             else if (!(legal >> ui->cursor & 1u)) {
-                /* Disable, Torment, Taunt (#120): fight_menu.c's 0x75FD-0x75FF. */
-                if (c3_general_battle_move_refusal(b, pack, ui->position, ui->cursor, ui->error, sizeof ui->error) > 3 || !ui->error[0])
+                /* Disable, Torment, Taunt, Imprison (#120): fight_menu.c's 0x75FD-0x7600. */
+                if (c3_general_battle_move_refusal(b, pack, ui->position, ui->cursor, ui->error, sizeof ui->error) > 4 || !ui->error[0])
                     snprintf(ui->error, sizeof ui->error, "That move cannot be used.");
             }
             else {

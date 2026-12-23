@@ -43,7 +43,8 @@ static uint8_t *make_ai_pack(unsigned ai_id, int singles, unsigned switch_pct, s
         {0x1A9, 20}, {0x1AA, 10}, {0x1AB, -30},
         {0x210, 30}, {0x211, 10}, {0x212, -30}, {0x213, -30}, {0x1D4, 10}, {0x1D5, 5}, {0x1D6, 2}, {0x147, 20}, {0x179, 10}, {0x17A, -10},
         {0x107, 10}, {0x108, 20}, {0x109, -10}, {0x10A, 20}, {0x10B, 10}, {0x10C, -10},
-        {0x17C, 10}, {0x17D, 20}, {0x17E, -10}, {0x17F, -20}, {0x160, 20}, {0x161, 20}};
+        {0x17C, 10}, {0x17D, 20}, {0x17E, -10}, {0x17F, -20}, {0x160, 20}, {0x161, 20},
+        {0x58, 10}, {0x59, 10}, {0x5A, -5}, {0xF6, 50}, {0xF7, 5}, {0xF9, -30}, {0xFA, -5}, {0x1D0, 50}, {0x1D1, -10}, {0x1E0, 10}, {0x1E1, -10}};
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; ++i) p32(s + codes[i].code * 4, (uint32_t)codes[i].value);
     p32(b + 4, 3); p32(b + 8, (uint32_t)(n + extra));
     c3_save_codec_sha1(b + 72, b + 128, n + extra - 128);
@@ -657,6 +658,55 @@ int main(void)
             }
             int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
             if (!ok) fprintf(stderr, "round 92 score case %u: %u\n", i, picks);
+            CHECK(ok);
+        }
+    }
+    {   /* Vital Throw, Flame Wheel, Snore, Imprison and Skill Swap, each
+         * value code alone. x: the trainer's own, y: its target. */
+        enum { Q_KNOWN = 1, Q_BLIND = 2, Q_SHARED = 4, Q_SEALED = 8, Q_UNTYPED = 16, Q_SHARED_BLANK = 32, Q_DOWN = 64 };
+        static const struct { uint16_t move, only; uint8_t value, hit, see; int8_t acc, eva; uint8_t xs, turns, ys, xa, ya, type, chance, how, want; } cases[] = {
+            {233, 0x58, 1, 1, 1, .eva = 1, .want = 2}, {233, 0x58, 1, 1, 1, .want = 1}, {233, 0x58, 1, 1, 1, .acc = -1, .want = 1}, {233, 0x58, 1, 1, 1, .eva = 1, .how = Q_KNOWN, .want = 1}, {233, 0x58, 1, 1, 0, .eva = 1, .how = Q_KNOWN, .want = 2}, {233, 0x58, 0, 1, 1, .eva = 1, .want = 1},
+            {233, 0x59, 1, 1, 1, .acc = -1, .want = 2}, {233, 0x59, 1, 1, 1, .want = 1}, {233, 0x59, 1, 1, 1, .eva = 1, .want = 1}, {233, 0x5A, 1, 1, 1, .want = 0}, {233, 0x5A, 0, 1, 1, .want = 1},
+            {233, 0, 1, 1, 1, .type = 7, .want = 0}, {233, 0, 1, 0, 1, .type = 7, .want = 1}, {233, 0, 1, 1, 1, .type = 7, .how = Q_UNTYPED, .want = 1},
+            {172, 0xF6, 1, 1, 1, .xs = C3_GB_FREEZE, .want = 2}, {172, 0xF6, 1, 1, 1, .want = 1}, {172, 0xF6, 1, 1, 1, .xs = C3_GB_BURN, .want = 1}, {172, 0xF6, 1, 1, 0, .xs = C3_GB_FREEZE, .want = 1}, {172, 0xF6, 0, 1, 1, .xs = C3_GB_FREEZE, .want = 1},
+            {172, 0xF7, 1, 1, 1, .chance = 10, .want = 2}, {172, 0xF7, 1, 1, 1, .chance = 4, .want = 1}, {172, 0xF7, 0, 1, 1, .chance = 10, .want = 1},
+            {172, 0xF9, 1, 1, 1, .ys = C3_GB_FREEZE, .want = 0}, {172, 0xF9, 1, 1, 1, .ys = C3_GB_BURN, .want = 1}, {172, 0xF9, 1, 1, 0, .ys = C3_GB_FREEZE, .want = 1},
+            {172, 0xFA, 1, 1, 1, .ys = C3_GB_BURN, .chance = 10, .want = 0}, {172, 0xFA, 1, 1, 0, .ys = C3_GB_BURN, .chance = 10, .want = 1}, {172, 0xFA, 1, 1, 1, .chance = 10, .want = 1}, {172, 0xFA, 1, 1, 1, .ys = C3_GB_BURN, .chance = 4, .want = 1},
+            {172, 0xFA, 1, 1, 1, .ya = 0x29, .chance = 10, .want = 0}, {172, 0xFA, 1, 1, 1, .ya = 0x13, .chance = 10, .want = 0}, {172, 0xFA, 1, 1, 1, .ya = 0x29, .chance = 10, .how = Q_BLIND, .want = 1}, {172, 0xFA, 1, 1, 1, .ya = 0x27, .chance = 10, .want = 1},
+            {172, 0, 1, 1, 1, .type = 5, .want = 0}, {172, 0, 1, 0, 1, .type = 5, .want = 1},
+            {173, 0, 1, 1, 1, .want = 0}, {173, 0, 1, 0, 1, .want = 1}, {173, 0, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 3, .want = 1}, {173, 0, 1, 1, 0, .xs = C3_GB_SLEEP, .turns = 3, .want = 0}, {173, 0, 1, 1, 1, .xs = C3_GB_BURN, .want = 0}, {173, 0, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 3, .type = 7, .want = 0},
+            {173, 0x1D0, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 2, .want = 2}, {173, 0x1D0, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 1, .want = 1}, {173, 0x1D0, 1, 0, 1, .turns = 2, .want = 1}, {173, 0x1D0, 0, 1, 1, .xs = C3_GB_SLEEP, .turns = 2, .want = 1},
+            {173, 0x1D1, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 1, .want = 0}, {173, 0x1D1, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 2, .want = 1}, {173, 0x1D1, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 2, .xa = 0x30, .want = 0}, {173, 0x1D1, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 3, .xa = 0x30, .want = 1}, {173, 0x1D1, 1, 1, 1, .xs = C3_GB_SLEEP, .turns = 2, .xa = 0x30, .how = Q_BLIND, .want = 1},
+            {286, 0, 1, 1, 1, .how = Q_SHARED, .want = 2}, {286, 0, 1, 1, 1, .want = 0}, {286, 0, 1, 0, 1, .want = 2}, {286, 0, 1, 1, 1, .how = Q_SHARED | Q_SEALED, .want = 0}, {286, 0, 1, 1, 0, .how = Q_SHARED | Q_SEALED, .want = 2}, {286, 0, 1, 1, 0, .want = 0}, {286, 0, 1, 1, 1, .how = Q_SHARED_BLANK, .want = 0}, {286, 0, 1, 1, 1, .how = Q_DOWN, .want = 0},
+            {285, 0x1E0, 1, 1, 1, .xa = 0x36, .want = 2}, {285, 0x1E0, 1, 1, 1, .xa = 0x10, .want = 2}, {285, 0x1E0, 1, 1, 1, .xa = 0x11, .want = 1}, {285, 0x1E0, 1, 1, 1, .ya = 0x36, .want = 1}, {285, 0x1E0, 1, 1, 1, .xa = 0x36, .how = Q_BLIND, .want = 1}, {285, 0x1E0, 0, 1, 1, .xa = 0x36, .want = 1},
+            {285, 0x1E1, 1, 1, 1, .ya = 0x36, .want = 0}, {285, 0x1E1, 1, 1, 1, .ya = 0x10, .want = 0}, {285, 0x1E1, 1, 1, 1, .xa = 0x36, .want = 1}, {285, 0x1E1, 0, 1, 1, .ya = 0x36, .want = 1},
+            {285, 0, 1, 1, 1, .xa = 0x19, .want = 0}, {285, 0, 1, 1, 1, .ya = 0x19, .want = 0}, {285, 0, 1, 0, 1, .ya = 0x19, .want = 1}, {285, 0, 1, 1, 1, .ya = 0x19, .how = Q_BLIND, .want = 1}};
+        static const uint16_t codes[] = {0x58, 0x59, 0x5A, 0xF6, 0xF7, 0xF9, 0xFA, 0x1D0, 0x1D1, 0x1E0, 0x1E1, 0x3F, 0x40, 0x42, 0x44, 0x45, 0x46, 0x47};
+        static const struct { uint16_t id, effect, power; uint8_t type, range; } rows[] = {{233, 78, 70, 1, 0}, {172, 125, 60, 10, 0}, {173, 92, 40, 0, 0}, {286, 192, 0, 14, 5}, {285, 191, 0, 14, 0}, {6, 85, 0, 0, 5}};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            const unsigned how = cases[i].how;
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) if (codes[k] != cases[i].only) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40, *types = pack.bytes + pack.types_at;
+            row1[0x13] = cases[i].value; row1[0x15] = cases[i].hit; row1[5] = cases[i].see; row1[0xC] = !(how & Q_BLIND); row1[0xB] = !(how & Q_UNTYPED); row1[0xF] = 44; row1[0x19] = 0; row1[0xE] = 1;
+            p16(types + 1 * 44 + 8 + 7 * 2, 0x43); p16(types + 0 * 44 + 8 + 7 * 2, 0x43); p16(types + 10 * 44 + 8 + 5 * 2, 0x43);
+            for (unsigned k = 0; k < sizeof rows / sizeof *rows; ++k) {uint8_t *m = pack.bytes + 128 + rows[k].id * 56; memset(m, 0, 56); m[1] = 10; m[2] = rows[k].type; m[3] = rows[k].range; m[4] = 100; m[5] = cases[i].chance; p16(m + 22, rows[k].power); p16(m + 26, rows[k].effect);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 60; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]], *y = &b.party[0][b.active[0][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); memset(y->moves, 0, sizeof y->moves); f->moves[0] = cases[i].move; f->pp[0] = 10; f->moves[1] = 6; f->pp[1] = 10; y->moves[0] = 7;
+                f->hp = f->max_hp = y->hp = y->max_hp = 999; f->status = cases[i].xs; f->status_turns = cases[i].turns; y->status = cases[i].ys; f->ability = cases[i].xa; y->ability = cases[i].ya;
+                f->stages[5] = cases[i].acc; y->stages[6] = cases[i].eva; y->identified = how & Q_KNOWN ? 1 : 0; y->types[0] = y->types[1] = cases[i].type; f->imprison = how & Q_SEALED ? 1 : 0;
+                if (how & Q_SHARED) { y->moves[3] = 6; y->pp[3] = 0; }
+                if (how & Q_SHARED_BLANK) f->moves[2] = y->moves[3] = 0x163;
+                if (how & Q_DOWN) { b.active_count = 2; b.active[0][1] = b.active[0][0] ? 0 : 1; b.active[1][1] = 255; C3GeneralMon *o = &b.party[0][b.active[0][1]]; *o = *y; o->hp = 0; o->moves[0] = 6; }
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k));
+                picks += k.slot == 0;
+            }
+            int ok = cases[i].want == (picks == 60 ? 2 : picks ? 1 : 0);
+            if (!ok) fprintf(stderr, "round 93 score case %u: %u\n", i, picks);
             CHECK(ok);
         }
     }
