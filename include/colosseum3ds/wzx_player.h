@@ -67,12 +67,15 @@ typedef struct {
     C3WzxBackend backend;
     C3WzxNode nodes[C3_WZX_MAX_NODES];
     int32_t start[C3_WZX_MAX_NODES];
-    uint8_t state[C3_WZX_MAX_NODES];   /* 0 waiting, 1 running, 2 done */
+    uint8_t state[C3_WZX_MAX_NODES];   /* 0 waiting, 1 running, 2 done, 3 held */
     uint8_t order[C3_WZX_MAX_NODES];
     int32_t owner_timing[16];
     int32_t time, motion_delay, end_time;
     int32_t control_left;
     uint8_t active, stopping, kind;
+    /* The owner has fainted (its effect's +0x17, set by script op 0C): the
+     * sequence is over at its end mark instead of running out. */
+    uint8_t down;
     uint32_t started, skipped;
 } C3WzxPlayer;
 

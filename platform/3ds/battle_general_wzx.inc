@@ -300,29 +300,42 @@ static void wzx_load_persistent(C3BattleGeneralStage *s, const char *root)
 }
 
 /* The packs a batch plays, in event order (duplicates kept): a status's
- * special; a move's attack (kind 1) and special (kind 3) roots for the
- * actor's PKX and its damage root (kind 2) for the first hurt target. */
-#define WZX_BATCH_NAMES (3u * C3_PREVIEW_EVENT_LIMIT)
+ * special; a move's own root for its user's PKX; the target's half of a move
+ * for each target it plays on. */
+#define WZX_BATCH_NAMES (2u * C3_PREVIEW_EVENT_LIMIT)
+/* A MOVE event's root on its user: the attack (kind 1), or the charge form
+ * (kind 3), or the one the move has (a move on its own user has kind 3). */
+static const char *wzx_move_name(const C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, unsigned *kind)
+{
+    if (!s->wzx || e->actor >= 4) return NULL;
+    uint16_t pkx = (uint16_t)slot_pkx(s, e->actor);
+    *kind = e->charge ? 3 : 1;
+    const char *name = c3_wzx_index_move(&s->wzx->index, e->move, *kind, pkx, 0);
+    if (!name) { *kind = 4 - *kind; name = c3_wzx_index_move(&s->wzx->index, e->move, *kind, pkx, 0); }
+    return name;
+}
+/* An event's target half (kind 2), by the target's PKX. */
+static const char *wzx_part_name(const C3BattleGeneralStage *s, const C3BattlePreviewEvent *e)
+{
+    if (!s->wzx || !e->part_move || e->part_at >= 4) return NULL;
+    return c3_wzx_index_move(&s->wzx->index, e->part_move, 2, (uint16_t)slot_pkx(s, e->part_at), 0);
+}
 static unsigned wzx_batch_names(const C3BattleGeneralStage *s, const C3BattlePreviewEvent *e, uint32_t count, const char **out)
 {
     const struct C3BattleWzxLayer *w = s->wzx; unsigned n = 0;
     if (count > C3_PREVIEW_EVENT_LIMIT) count = C3_PREVIEW_EVENT_LIMIT;
     for (uint32_t i = 0; i < count; ++i) {
+        const char *half = wzx_part_name(s, &e[i]);
+        if (half) out[n++] = half;
         if (e[i].kind == C3_PREVIEW_EVENT_STATUS && e[i].effect && e[i].target < 4) {
             const char *name = c3_wzx_index_special(&w->index, e[i].effect);
             if (name) out[n++] = name;
             continue;
         }
         if (e[i].kind != C3_PREVIEW_EVENT_MOVE || e[i].actor >= 4) continue;
-        unsigned pkx = slot_pkx(s, e[i].actor);
-        const char *names[3] = {
-            c3_wzx_index_move(&w->index, e[i].move, 1, (uint16_t)pkx, 0),
-            c3_wzx_index_move(&w->index, e[i].move, 3, (uint16_t)pkx, 0), NULL };
-        for (uint32_t j = i + 1; j < count && e[j].group == e[i].group; ++j)
-            if (e[j].kind == C3_PREVIEW_EVENT_HP && e[j].target < 4) {
-                names[2] = c3_wzx_index_move(&w->index, e[i].move, 2, (uint16_t)slot_pkx(s, e[j].target), 0); break;
-            }
-        for (unsigned k = 0; k < 3; ++k) if (names[k]) out[n++] = names[k];
+        unsigned kind;
+        const char *own = wzx_move_name(s, &e[i], &kind);
+        if (own) out[n++] = own;
     }
     return n;
 }
@@ -469,6 +482,14 @@ static int wzx_colour_apply(struct C3BattleWzxLayer *w, const WzxRun *r, const C
     return hold;
 }
 
+/* fn_801DCEA8: an owner left in the air is back on its seat in one step. */
+static void wzx_land(C3BattleGeneralStage *s, unsigned owner)
+{
+    int m = model_for_slot(s, owner);
+    if (s->aloft >> owner & 1 && m >= 0) memcpy(s->transforms[m], s->aloft_base[owner], 12);
+    s->aloft &= (uint8_t)~(1u << owner);
+}
+
 static int be_start(void *user, uint32_t i, const C3WzxNode *n)
 {
     WzxRun *r = run_of(user); C3BattleGeneralStage *s = wzx_stage; struct C3BattleWzxLayer *w = s->wzx;
@@ -530,7 +551,11 @@ static int be_start(void *user, uint32_t i, const C3WzxNode *n)
         return 1;
     case C3_WZX_ACTION: {
         uint32_t action = c3_wzx_payload_u32(n, 0);
-        if (r->owner < 4 && (action == 2 || action == 3)) s->presentation.visible[r->owner] = action == 3;
+        if (r->owner < 4 && (action == 2 || action == 3)) {
+            s->presentation.visible[r->owner] = action == 3;
+            if (action == 2 && r->kind == 3) s->under |= (uint8_t)(1u << r->owner); else s->under &= (uint8_t)~(1u << r->owner);
+        }
+        if (r->owner < 4 && action == 6) wzx_land(s, r->owner);
         return 1; }
     default: return 0;
     }
@@ -544,7 +569,9 @@ static int be_update(void *user, uint32_t i, const C3WzxNode *n, uint32_t ticks,
     case C3_WZX_MODEL: {
         int32_t m = r->sequence->node_model[i];
         if (m < 0) return 0;
-        if (n->postype) wzx_part_position(s, r->owner, n->attach, s->transforms[m]);
+        /* A model that carries its owner stays where it began: the owner
+         * hangs on it, and following the owner would drive it on and on. */
+        if (n->postype && r->drive_node != (int32_t)i) wzx_part_position(s, r->owner, n->attach, s->transforms[m]);
         C3Title *t = &s->models[m];
         if (r->drive_node == (int32_t)i) {
             float now[3]; int om = model_for_slot(s, r->owner);
@@ -554,7 +581,9 @@ static int be_update(void *user, uint32_t i, const C3WzxNode *n, uint32_t ticks,
         float length = t->clip_count ? (float)t->clips[0].frame_count / t->fps : 0;
         s->clocks[m] = (float)local / 60.f;
         uint32_t mflags = c3_wzx_payload_u32(n, 0x18);
-        if (s->clocks[m] >= length) { if (mflags & 2) { s->clocks[m] = length > 0 ? length - 1.f / t->fps : 0; return n->tidx ? -1 : 1; } return n->tidx ? -1 : 0; }
+        /* Over with its own clip; bit 2 holds the last frame until the
+         * sequence stops, without keeping it going (2: held). */
+        if (s->clocks[m] >= length) { if (mflags & 2) { s->clocks[m] = length > 0 ? length - 1.f / t->fps : 0; return 2; } return t->clip_count || !n->tidx ? 0 : -1; }
         return 1; }
     case C3_WZX_PARTICLE: {
         int sys = r->node_system[i];
@@ -568,7 +597,7 @@ static int be_update(void *user, uint32_t i, const C3WzxNode *n, uint32_t ticks,
         if (c3_wzx_payload_u32(n, 0) != 0) return wzx_effect_update(s, r, i, n, ticks, local);
         int hold = wzx_colour_apply(w, r, n, local);
         int32_t frames = (int32_t)c3_wzx_payload_u32(n, 4);
-        if (hold) return 1;
+        if (hold) return 2; /* its key has no end (fn_8013AB34) */
         return frames > 0 ? local < frames : -1; }
     default: return -1;
     }
@@ -580,7 +609,12 @@ static void be_stop(void *user, uint32_t i, const C3WzxNode *n, int forced)
     r->node_live[i] = 0;
     if (r->drive_node == (int32_t)i) {
         int om = model_for_slot(s, r->owner);
-        if (om >= 0) memcpy(s->transforms[om], r->drive_base, 12);
+        /* Bit 8 leaves the owner where it was carried (Fly, Bounce: a null
+         * above its seat, effect+0x5C). */
+        if (om >= 0 && r->owner < 4 && c3_wzx_payload_u32(n, 0x18) & 8) {
+            memcpy(s->aloft_base[r->owner], r->drive_base, 12);
+            s->aloft |= (uint8_t)(1u << r->owner);
+        } else if (om >= 0) memcpy(s->transforms[om], r->drive_base, 12);
         r->drive_node = -1;
     }
     if (n->kind == C3_WZX_PARTICLE && r->node_system[i] >= 0) {
@@ -703,6 +737,14 @@ static WzxRun *wzx_begin_id(C3BattleGeneralStage *s, const char *name, unsigned 
     WzxSequence *q = NULL;
     for (unsigned i = 0; i < w->sequence_count; ++i) if (!strcmp(w->sequences[i].name, name)) q = &w->sequences[i];
     if (!q) return NULL;
+    wzx_stage = s;
+    /* wazaSequenceStart: one sequence per owner; what still plays there stops. */
+    for (unsigned i = 0; i < WZX_PLAYERS; ++i) if (w->runs[i].active && w->runs[i].owner == owner) {
+        WzxRun *old = &w->runs[i];
+        c3_wzx_player_stop(&old->player); old->active = 0; w->started += old->player.started; w->skipped += old->player.skipped;
+        if (s->part_run == old) s->part_run = NULL;
+        if (s->trace) { fprintf(s->trace, "wzx_replaced name=%s owner=%u ticks=%ld\n", old->sequence->name, owner, (long)old->player.time); fflush(s->trace); }
+    }
     WzxRun *r = NULL;
     for (unsigned i = 0; i < WZX_PLAYERS; ++i) if (!w->runs[i].active) { r = &w->runs[i]; break; }
     if (!r) return NULL;
@@ -797,6 +839,12 @@ static int wzx_hit_running(const C3BattleGeneralStage *s, unsigned owner)
     return 0;
 }
 
+/* Script op 0C at a fainted target: what plays on it ends at its end mark. */
+static void wzx_owner_down(C3BattleGeneralStage *s, unsigned owner)
+{
+    if (s->wzx) for (unsigned i = 0; i < WZX_PLAYERS; ++i) if (s->wzx->runs[i].active && s->wzx->runs[i].owner == owner) s->wzx->runs[i].player.down = 1;
+}
+
 /* fightOutPokemonFreeAllSequenceWaza (fn_801DA83C on the Pokemon's model):
  * every sequence still running on the owner stops (a knocked-out target's
  * damage sequence, whose tail plays on behind the HP gate). */
@@ -810,7 +858,7 @@ static void wzx_free_owner(C3BattleGeneralStage *s, unsigned owner)
         if (!r->active || r->owner != owner) continue;
         c3_wzx_player_stop(&r->player); r->active = 0;
         w->started += r->player.started; w->skipped += r->player.skipped;
-        if (s->wzx_damage_run == r) s->wzx_damage_run = NULL;
+        if (s->part_run == r) s->part_run = NULL;
         if (s->trace) { fprintf(s->trace, "wzx_freed name=%s owner=%u ticks=%ld\n", r->sequence->name, r->owner, (long)r->player.time); fflush(s->trace); }
     }
     if (w->follow_pending && w->follow_owner == owner) w->follow_pending = 0; /* its chained special goes too */

@@ -154,9 +154,9 @@ int c3_wzx_player_step(C3WzxPlayer *pl, uint32_t ticks)
     if (!pl || !pl->active) return 0;
     pl->time += (int32_t)ticks;
     int pending = c3_wzx_player_mark(pl, 2) > pl->time, running = 0;
-    /* wazaSequenceUpdate: once the owner's motion is past its end mark the
-     * sequence is over, whatever is still running. */
-    if (pl->end_time > 0 && pl->time > pl->end_time) { c3_wzx_player_stop(pl); return 0; }
+    /* wazaSequenceUpdate: a fainted owner's sequence is over once its motion
+     * is past the end mark, whatever is still running; any other runs out. */
+    if (pl->down && pl->end_time > 0 && pl->time > pl->end_time) { c3_wzx_player_stop(pl); return 0; }
     for (uint32_t k = 0; k < pl->pack->node_count; ++k) {
         uint32_t i = pl->order[k];
         const C3WzxNode *e = &pl->nodes[i];
@@ -172,6 +172,9 @@ int c3_wzx_player_step(C3WzxPlayer *pl, uint32_t ticks)
             pl->state[i] = 1; ++pending; ++pl->started;
             continue; /* a node's first update happens on the next step */
         }
+        /* wazaSequenceEntryUpdate's state 3: what holds its last frame or
+         * colour stays until the sequence stops, but keeps it from nothing. */
+        if (pl->state[i] == 3) { (void)pl->backend.update(pl->backend.user, i, e, ticks, pl->time - pl->start[i]); continue; }
         if (pl->state[i] == 1) {
             int32_t local = pl->time - pl->start[i];
             int live;
@@ -182,7 +185,7 @@ int c3_wzx_player_step(C3WzxPlayer *pl, uint32_t ticks)
                 live = pl->backend.update ? pl->backend.update(pl->backend.user, i, e, ticks, local) : -1;
                 if (live < 0) live = default_running(e, local);
             }
-            if (live) ++pending;
+            if (live) { ++pending; if (live == 2) pl->state[i] = 3; }
             else { if (e->kind != C3_WZX_CONTROL && pl->backend.stop) pl->backend.stop(pl->backend.user, i, e, 0); pl->state[i] = 2; }
         }
     }
@@ -194,7 +197,7 @@ void c3_wzx_player_stop(C3WzxPlayer *pl)
 {
     if (!pl || !pl->active) return;
     for (uint32_t i = 0; i < pl->pack->node_count; ++i) {
-        if (pl->state[i] == 1 && pl->nodes[i].kind != C3_WZX_CONTROL && pl->backend.stop)
+        if ((pl->state[i] == 1 || pl->state[i] == 3) && pl->nodes[i].kind != C3_WZX_CONTROL && pl->backend.stop)
             pl->backend.stop(pl->backend.user, i, &pl->nodes[i], 1);
         pl->state[i] = 2;
     }

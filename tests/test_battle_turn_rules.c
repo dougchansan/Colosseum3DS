@@ -39,6 +39,21 @@ static void move_row(unsigned id, int priority, unsigned range, unsigned power)
  * (attackanimation, fn_80226FD4). Explosion's user goes off either way. */
 static void check_log(const C3GeneralBattle *b, const C3BattlePack *p)
 {
+    /* The target's half is one that the move's user has started, but for a
+     * Future Sight that lands; the critical line follows the bar. */
+    for (uint32_t i = 0; i < b->event_count; ++i) {
+        const C3GeneralEvent *e = &b->events[i]; int from = 0;
+        if (strstr(e->text, "critical hit")) CHECK(i && e[-1].kind == C3_GB_EVENT_HP);
+        /* The strike's own lines are told beside the half, and only they; the
+         * count comes after the result (0x8037652D). */
+        const int count = !strncmp(e->text, "Hit ", 4);
+        CHECK(e->beside == (!strcmp(e->text, "A critical hit!") || count || !strcmp(e->text, "It's super effective!") || !strcmp(e->text, "It's not very effective...") || !strcmp(e->text, "It's a one-hit KO!")));
+        if (count && i + 1 < b->event_count) CHECK(!strstr(e[1].text, "effective"));
+        if (!e->part_by) { CHECK(!e->part_move && !e->part_at); continue; }
+        CHECK(e->part_by <= 4 && e->part_at < 4 && e->part_move);
+        for (uint32_t k = 0; k <= i; ++k) if (b->events[k].play_by) from = b->events[k].play_by == e->part_by && b->events[k].play_move == e->part_move;
+        CHECK(from || strstr(e->text, " took\n"));
+    }
     for (uint32_t i = 0; i + 1 < b->event_count; ++i) {
         const C3GeneralEvent *e = &b->events[i], *n = e + 1; int lost = 0;
         if (e->play_by) CHECK(e->play_by <= 4 && e->play_move && e->text[0]);
@@ -46,7 +61,10 @@ static void check_log(const C3GeneralBattle *b, const C3BattlePack *p)
         const uint8_t *row = p->bytes + 128 + e->move * 56; if ((row[26] << 8 | row[27]) == 7) continue;
         for (uint32_t k = i + 1; k < b->event_count && b->events[k].kind != C3_GB_EVENT_MOVE; ++k) lost |= b->events[k].damage != 0;
         if (strstr(n->text, "critical") && i + 2 < b->event_count) ++n;
-        if (n->kind == C3_GB_EVENT_HP && n->damage && n->actor != e->actor) CHECK(e->play_by == e->actor + 1 && e->play_at == n->actor && e->play_move == e->move);
+        if (n->kind == C3_GB_EVENT_HP && n->damage && n->actor != e->actor) {
+            CHECK(e->play_by == e->actor + 1 && e->play_at == n->actor && e->play_move == e->move);
+            CHECK(n->part_by == e->play_by && n->part_at == n->actor && n->part_move == e->move);
+        }
         if (!lost && b->active_count < 3 && row[3] != 4 && row[3] != 6 && (strstr(n->text, "missed!") || strstr(n->text, "doesn't affect") || strstr(n->text, "it failed!"))) CHECK(!e->play_by);
     }
 }
@@ -7057,6 +7075,121 @@ static void check_played(C3GeneralBattle *b)
     memcpy(chart + 1 * 44 + 8 + 14, keep, 2); memcpy(chart + 17 * 44 + 8 + 14, dark, 2);
 }
 
+/* The target's half (kind 2, fightWazaWzxTypeFuncNormal and its like): where
+ * it plays, one for each target and each strike; and the charge form. */
+PL(at_one, mark(b)->hp = 1) PL(watery, mark(b)->types[0] = mark(b)->types[1] = 11; b->info.critical = 1) PL(leafy, mark(b)->types[0] = mark(b)->types[1] = 12; b->info.critical = 1)
+static void check_parts(C3GeneralBattle *b)
+{
+    uint8_t *rows = pack.bytes + 128; const uint16_t me = 354;
+    typed_row(150, 85, 0, 0, 5, 0); typed_row(182, 111, 0, 0, 5, 0); rows[182 * 56] = 3; typed_row(203, 116, 0, 0, 5, 0); rows[203 * 56] = 3; rows[150 * 56 + 13] = 1;
+    /* at: the targets in order, one digit each; line: what it plays before
+     * (NULL: that target's HP bar). */
+    static const struct { uint16_t effect; uint8_t power, range; uint16_t foe; Prep more; const char *at, *line; } cases[] = {
+        {0, 40, 0, 150, NULL, "2", NULL}, {0, 40, 0, 150, pl_hidden, "", NULL}, {0, 40, 0, 182, NULL, "", NULL}, {0, 40, 4, 150, NULL, "23", NULL}, {0, 40, 4, 150, pl_hidden, "3", NULL},
+        {126, 1, 6, 150, NULL, "231", NULL}, {7, 40, 6, 150, NULL, "231", NULL}, {7, 40, 6, 150, pl_all_hidden, "", NULL}, {7, 40, 6, 150, pl_damp, "", NULL},
+        {44, 10, 0, 150, NULL, "22", NULL}, {104, 10, 0, 150, NULL, "222", NULL}, {101, 90, 0, 150, pl_at_one, "2", NULL}, {0, 200, 0, 203, pl_at_one, "2", NULL},
+        {186, 40, 0, 150, NULL, "2", NULL}, {186, 40, 0, 150, pl_their_wall, "2", "wall shattered"},
+        {67, 0, 0, 150, NULL, "2", "paralyzed"}, {67, 0, 0, 150, pl_poisoned, "", NULL}, {1, 0, 0, 150, NULL, "2", "asleep"}, {66, 0, 0, 150, NULL, "2", "poisoned"}, {167, 0, 0, 150, NULL, "2", "burn"}, {49, 0, 0, 150, NULL, "2", "became confused"},
+        {18, 0, 0, 150, NULL, "2", "fell"}, {18, 0, 4, 150, NULL, "23", "fell"}, {18, 0, 4, 150, pl_low0, "3", "fell"}, {18, 0, 0, 150, pl_low0, "", NULL}, {205, 0, 0, 150, NULL, "2", "ATTACK"}, {205, 0, 0, 150, pl_low0, "2", "ATTACK"},
+        {118, 0, 0, 150, NULL, "2", "rose"}, {118, 0, 0, 150, pl_dizzy, "2", "rose"}, {118, 0, 0, 150, pl_proud, "2", "became confused"},
+        {199, 0, 6, 150, NULL, "213", "became confused"}, {199, 0, 6, 150, pl_dizzy, "13", "became confused"}, {199, 0, 6, 150, pl_all_dizzy, "", NULL},
+        {91, 0, 0, 150, NULL, "2", NULL}, {82, 0, 0, 150, pl_did, "2", "learned"}, {82, 0, 0, 150, NULL, "", NULL}, {109, 0, 0, 150, pl_is_ghost, "2", "laid a CURSE"}, {109, 0, 0, 150, pl_cursed, "", NULL},
+        {84, 0, 0, 150, NULL, "2", "was seeded"}, {84, 0, 0, 150, pl_seeded, "", NULL}, {28, 0, 0, 150, pl_bench, "2", " used "}, {28, 0, 0, 150, NULL, "", NULL}, {94, 0, 0, 150, NULL, "2", "took aim"}, {187, 0, 0, 150, NULL, "2", "drowsy"},
+        {148, 40, 0, 150, NULL, "", NULL}, {10, 0, 5, 150, NULL, "", NULL}, {26, 0, 1, 150, NULL, "", NULL}, {168, 0, 0, 150, NULL, "", NULL},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) for (uint32_t k = 0; k < 3; ++k) {
+        typed_row(me, cases[i].effect, cases[i].power, 0, cases[i].range, 0); rows[me * 56 + 7] = cases[i].range == 0; rows[me * 56 + 8] = rows[me * 56 + 9] = rows[me * 56 + 16] = 0;
+        pr_turn(b, spread(k) + 9401, me, 2, 0, cases[i].foe, cases[i].more);
+        char at[9] = ""; unsigned n = 0, right = 1;
+        for (uint32_t e = 0; e < b->event_count && n < 8; ++e) { const C3GeneralEvent *v = &b->events[e]; if (v->part_move != me) continue;
+            at[n++] = (char)('0' + v->part_at); at[n] = 0;
+            right &= v->part_by == 1 && (cases[i].line ? strstr(v->text, cases[i].line) != NULL : v->kind == C3_GB_EVENT_HP && v->actor == v->part_at); }
+        if (strcmp(at, cases[i].at) || !right) { fprintf(stderr, "case part %u: effect %u plays at \"%s\", not \"%s\"%s\n", i, cases[i].effect, at, cases[i].at, right ? "" : ", elsewhere"); for (uint32_t e = 0; e < b->event_count; ++e) fprintf(stderr, "case   %u part %u at %u: %s\n", b->events[e].kind, b->events[e].part_by, b->events[e].part_at, b->events[e].text); }
+        CHECK(!strcmp(at, cases[i].at) && right);
+        CHECK(!b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_charge == (cases[i].effect != 26));
+    }
+    for (uint32_t k = 0; k < 8; ++k) {   /* Fury Attack: as many as its strikes; Beat Up: with each one's line */
+        unsigned bars = 0, halves = 0, lines = 0;
+        typed_row(me, 29, 10, 0, 0, 0); pr_turn(b, spread(k), me, 2, 0, 150, NULL);
+        for (uint32_t e = 0; e < b->event_count; ++e) { bars += b->events[e].kind == C3_GB_EVENT_HP && b->events[e].actor == 2; halves += b->events[e].part_move == me; }
+        CHECK(bars >= 2 && halves == bars);
+        typed_row(me, 154, 10, 0, 0, 0); pr_turn(b, spread(k), me, 2, 0, 150, NULL); halves = 0;
+        for (uint32_t e = 0; e < b->event_count; ++e) { const int line = strstr(b->events[e].text, "'s attack!") != NULL; lines += line; halves += b->events[e].part_move == me; CHECK((b->events[e].part_move == me) == line); }
+        CHECK(lines == 2 && halves == 2);
+    }
+    {   /* Present: before the bar, whichever way it goes. */
+        unsigned fed = 0; typed_row(me, 122, 40, 0, 0, 0);
+        for (uint32_t k = 0; k < 40; ++k) { setup(b, spread(k), (const unsigned[4]){90, 1, 2, 3}, 2); foes_use(b, 150); lead(b)->moves[0] = me; partner(b)->moves[0] = 150; mark(b)->hp = 500;
+            const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 0, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); unsigned halves = 0;
+            for (uint32_t e = 0; e < b->event_count; ++e) if (b->events[e].part_move == me) { ++halves; CHECK(b->events[e].kind == C3_GB_EVENT_HP && b->events[e].actor == 2 && b->events[e].part_at == 2); }
+            CHECK(halves == 1); fed += mark(b)->hp > 500; }
+        CHECK(fed && fed < 40);
+    }
+    /* Scary Face has a half that its wrapper never plays. */
+    typed_row(184, 60, 0, 0, 0, 0); pr_turn(b, 9402, 184, 2, 0, 150, NULL);
+    CHECK(b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)].play_by == 1); for (uint32_t e = 0; e < b->event_count; ++e) CHECK(!b->events[e].part_by);
+    {   /* Solar Beam: the charge form with no target's half, then both. */
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}};
+        for (unsigned way = 0; way < 2; ++way) {
+            typed_row(me, 151, 40, 0, 0, 0); pr_turn(b, 9403, me, 2, 0, 150, NULL);
+            const C3GeneralEvent *e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)]; CHECK(e->play_by == 1 && e->play_charge == 1 && lead(b)->charge);
+            for (uint32_t k = 0; k < b->event_count; ++k) CHECK(!b->events[k].part_by && !b->events[k].hidden);
+            if (way) mark(b)->vanish = 1;   /* and a strike that misses plays nothing */
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); e = &b->events[event_at(b, C3_GB_EVENT_MOVE, 0, 0)]; unsigned halves = 0;
+            for (uint32_t k = 0; k < b->event_count; ++k) halves += b->events[k].part_move == me;
+            CHECK(e->play_by == !way && !e->play_charge && halves == !way);
+        }
+        /* Future Sight lands two turns later: before its line, from its user. */
+        typed_row(me, 148, 40, 0, 0, 0); pr_turn(b, 9404, me, 2, 0, 150, NULL); lead(b)->moves[0] = 150; unsigned halves = 0, when = 0;
+        for (unsigned t = 1; t < 4; ++t) { CHECK(c3_general_battle_turn(b, &pack, c, error));
+            for (uint32_t k = 0; k < b->event_count; ++k) if (b->events[k].part_by) { ++halves; when = t; CHECK(b->events[k].part_by == 1 && b->events[k].part_at == 2 && b->events[k].part_move == me && strstr(b->events[k].text, " took\n")); } }
+        CHECK(halves == 1 && when == 2);
+        /* One that misses as it lands: its lines alone. */
+        unsigned out[2] = {0};
+        for (uint32_t k = 0; k < 40; ++k) { typed_row(me, 148, 40, 0, 0, 50); pr_turn(b, spread(k), me, 2, 0, 150, NULL); lead(b)->moves[0] = 150; b->future[2] = 1; CHECK(c3_general_battle_turn(b, &pack, c, error));
+            const int failed = count_text(b, "it failed", 2) > 0; unsigned n = 0; for (uint32_t e = 0; e < b->event_count; ++e) n += b->events[e].part_by != 0; CHECK(count_text(b, " took\n", 2) == 1 && n == !failed); ++out[failed]; }
+        CHECK(out[0] && out[1]);
+    }
+    {   /* Fly (155): out of sight from the event that names it, through the turn
+         * and up to the strike's own; then back. Asleep, it is back at once. */
+        const C3GeneralCommand c[2] = {{0, 0, 2}, {0, 1, 0}}; static C3GeneralBattle m;
+        for (unsigned way = 0; way < 3; ++way) {
+            typed_row(19, 155, 40, 0, 0, 0); pr_turn(b, 9406, 19, 2, 0, 150, NULL); CHECK(lead(b)->vanish == 1); const int up = event_at(b, C3_GB_EVENT_MOVE, 0, 0);
+            for (uint32_t k = 0; k < b->event_count; ++k) CHECK(b->events[k].hidden == ((int)k >= up));
+            c3_general_battle_mirror(b, &m); for (uint32_t k = 0; k < b->event_count; ++k) CHECK(m.events[k].hidden == ((int)k >= up ? 4 : 0));
+            if (way == 1) mark(b)->protect = 0, mark(b)->vanish = 1, mark(b)->charge = 0;
+            if (way == 2) { lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 4; }
+            CHECK(c3_general_battle_turn(b, &pack, c, error)); const int down = event_at(b, C3_GB_EVENT_MOVE, 0, 0); CHECK((down < 0) == (way == 2) && !lead(b)->vanish);
+            if (way < 2) CHECK(b->events[down].hidden & 1 && !(b->events[down + 1].hidden & 1) && b->events[down].play_by == !way);
+            if (way == 2) { const int z = count_text(b, "asleep", 0); CHECK(z == 1); for (uint32_t k = 0; k < b->event_count; ++k) if (strstr(b->events[k].text, "asleep")) CHECK(!(b->events[k].hidden & 1)); }
+        }
+    }
+    {   /* Pursuit at one that leaves; and the other console's view of it all. */
+        static C3GeneralBattle m; unsigned halves = 0;
+        typed_row(228, 128, 40, 17, 0, 100); chase_setup(b, 9310); chase_turn(b, go2, stay, chase0, rest_foe);
+        c3_general_battle_mirror(b, &m); CHECK(m.event_count == b->event_count);
+        for (uint32_t e = 0; e < b->event_count; ++e) { const C3GeneralEvent *v = &b->events[e], *w = &m.events[e];
+            if (v->part_by) { ++halves; CHECK(v->part_by == 3 && v->part_at == 0 && v->part_move == 228 && v->kind == C3_GB_EVENT_HP && w->part_by == 1 && w->part_at == 2 && w->part_move == 228); } else CHECK(!w->part_by && !w->part_at);
+            if (v->play_by) CHECK(w->play_by == ((v->play_by - 1) ^ 2) + 1 && w->play_at == (v->play_at ^ 2) && w->play_move == v->play_move); else CHECK(!w->play_by && !w->play_at); }
+        CHECK(halves == 1);
+    }
+    /* A strike's own lines, of a move and of Pursuit: check_log looks at how
+     * they are told; here, that each of them comes up. */
+    for (unsigned way = 0; way < 2; ++way) {
+        unsigned critical = 0, strong = 0, weak = 0;
+        uint8_t *chart = pack.bytes + pack.types_at + (way ? 17 : 10) * 44 + 8, keep[36]; memcpy(keep, chart, sizeof keep);
+        chart[2 * (way ? 7 : 12)] = chart[2 * (way ? 1 : 11)] = 0; chart[2 * (way ? 7 : 12) + 1] = 0x41; chart[2 * (way ? 1 : 11) + 1] = 0x42;
+        for (uint32_t k = 0; k < 120; ++k) {
+            const uint8_t mine = k % 2 ? 1 : 7;   /* DARK at FIGHT, at GHOST */
+            if (way) { typed_row(228, 128, 40, 17, 0, 100); chase_setup(b, spread(k)); b->info.critical = 1; for (unsigned i = 0; i < 3; ++i) { hero_at(b, i)->ability = 0; hero_at(b, i)->types[0] = hero_at(b, i)->types[1] = mine; } chase_turn(b, go2, stay, chase0, rest_foe); check_log(b, &pack); }
+            else { typed_row(me, 0, 40, 10, 0, 0); typed_row(150, 85, 0, 0, 5, 0); pr_turn(b, spread(k), me, 2, 0, 150, k % 2 ? pl_watery : pl_leafy); }
+            for (uint32_t e = 0; e < b->event_count; ++e) { critical += !strcmp(b->events[e].text, "A critical hit!"); strong += !strcmp(b->events[e].text, "It's super effective!"); weak += !strcmp(b->events[e].text, "It's not very effective..."); }
+        }
+        if (!critical || !strong || !weak) fprintf(stderr, "case lines %u: %u critical, %u strong, %u weak\n", way, critical, strong, weak);
+        CHECK(critical && strong && weak); memcpy(chart, keep, sizeof keep);
+    }
+}
+
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -7230,6 +7363,7 @@ int main(void)
     check_set_off(&b);
     check_pressure(&b);
     check_played(&b);
+    check_parts(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

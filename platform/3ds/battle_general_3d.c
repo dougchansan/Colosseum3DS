@@ -231,14 +231,16 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                         /* Shared pack or no room: rebuild the whole stage. */
                         if (trace) { fprintf(trace, "general_battle_swap_reload reason=%s\n", error); fflush(trace); }
                         error[0] = 0;
+                        C3BattleStageAway away; /* who dug in or flew up stays so */
+                        c3_battle_general_stage_away(stage, &away);
+                        away.under &= (uint8_t)~(1u << pos); away.aloft &= (uint8_t)~(1u << pos);
                         if (close_stage(stage, trace, frames)) { result = 1; goto done; }
                         if (!open_stage(stage, &index, &next, pack, hp, audio, 0, trace, error, sizeof error)) goto done;
+                        c3_battle_general_stage_keep_away(stage, &away);
                     }
                     previous = c3_n3ds_active_time_us();
                 }
-                int moves = 0;
-                for (uint32_t k = 0; k < n; ++k) moves |= batch[k].kind == C3_PREVIEW_EVENT_MOVE || (batch[k].kind == C3_PREVIEW_EVENT_STATUS && batch[k].effect);
-                if (moves && stage->wzx) {
+                if (stage->wzx && c3_battle_general_stage_plays(batch, n)) {
                     /* This turn's move effects: load them while the GPU is idle.
                      * Nothing to load: the renderer keeps running (a drain shuts it down). */
                     uint64_t prepare_start = c3_n3ds_time_us();

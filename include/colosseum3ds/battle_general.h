@@ -314,6 +314,20 @@ typedef struct C3GeneralEvent {
      * own user). */
     uint8_t play_by, play_at;
     uint16_t play_move;
+    /* The target's half of a move's animation (its kind-2 sequence,
+     * fightWazaWzxTypeFuncNormal) plays before this event: part_move, at
+     * position part_at, from position part_by - 1 (0: none). Every target and
+     * every strike has its own. play_charge: play_move's charge form (kind 3,
+     * fightWazaWzxTypeFuncTame) in place of its attack. */
+    uint8_t part_by, part_at, play_charge;
+    /* A bit per position whose Pokemon is out of sight (Fly, Dig, Dive,
+     * Bounce). A strike's own naming event keeps its user's: one that comes to
+     * nothing shows it again only once that is told (moveend case 11). */
+    uint8_t hidden;
+    /* Told while the target's half plays on (the critical, effectiveness and
+     * "Hit n time(s)!" lines); all else waits for its end (script op 0A 06). */
+    uint8_t beside;
+    uint16_t part_move;
     char text[96];
 } C3GeneralEvent;
 

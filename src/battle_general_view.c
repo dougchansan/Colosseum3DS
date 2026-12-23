@@ -82,6 +82,7 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
         memcpy(e->hp_before, v->hp, sizeof e->hp_before);
         memcpy(e->hp, v->hp, sizeof e->hp);
         snprintf(e->text, sizeof e->text, "%s", g->text);
+        e->hidden = g->hidden; e->beside = g->beside;
         switch (g->kind) {
         case C3_GB_EVENT_MOVE:
             /* Named, but played only when it works (play_by, below). */
@@ -152,7 +153,11 @@ uint32_t c3_general_view_batch(C3GeneralView *v, const C3GeneralBattle *b,
             e->kind = C3_PREVIEW_EVENT_MOVE; e->move = g->play_move; e->effect = 0;
             e->actor = (uint8_t)(g->play_by - 1u);
             e->target = g->play_at < 4 ? g->play_at : C3_PREVIEW_NO_SLOT;
+            e->charge = g->play_charge;
             v->group = v->sequence; v->last_move = e->move; v->last_actor = e->actor; v->last_move_group = v->group;
+        }
+        if (g->part_by && g->part_by <= 4 && g->part_at < 4) {
+            e->part_move = g->part_move; e->part_from = (uint8_t)(g->part_by - 1u); e->part_at = g->part_at;
         }
         memcpy(e->stages, v->stages, sizeof e->stages);
         e->group = v->group;

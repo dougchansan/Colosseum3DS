@@ -13,10 +13,11 @@ static char error[160];
 static void w32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void b32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 
-typedef struct { int starts[8], updates[8], stops[8], forced; int32_t start_time[8]; int32_t *clock; } Log;
+typedef struct { int starts[8], updates[8], stops[8], forced; int32_t start_time[8], stop_time[8]; int32_t *clock; } Log;
+static int held_node = -1;
 static int be_start(void *u, uint32_t i, const C3WzxNode *n) { Log *l = u; (void)n; ++l->starts[i]; l->start_time[i] = *l->clock; return 1; }
-static int be_update(void *u, uint32_t i, const C3WzxNode *n, uint32_t t, int32_t local) { Log *l = u; (void)n; (void)t; (void)local; ++l->updates[i]; return -1; }
-static void be_stop(void *u, uint32_t i, const C3WzxNode *n, int forced) { Log *l = u; (void)n; ++l->stops[i]; l->forced += forced; }
+static int be_update(void *u, uint32_t i, const C3WzxNode *n, uint32_t t, int32_t local) { Log *l = u; (void)n; (void)t; (void)local; ++l->updates[i]; return (int)i == held_node ? 2 : -1; }
+static void be_stop(void *u, uint32_t i, const C3WzxNode *n, int forced) { Log *l = u; (void)n; ++l->stops[i]; l->stop_time[i] = *l->clock; l->forced += forced; }
 
 static void node(uint8_t *b, unsigned at, uint32_t key, uint32_t kind, uint32_t link, uint32_t src, uint32_t tgt, uint32_t tidx, const int32_t *t)
 {
@@ -52,10 +53,21 @@ static void synthetic(void)
     /* Entry 3 attack: hit (type 5) reads the first value, end the third. */
     CHECK(c3_wzx_player_mark(&pl, C3_WZX_TIME_DAMAGE) == 5 && c3_wzx_player_mark(&pl, C3_WZX_TIME_END) == 60);
     int steps = 0; while (c3_wzx_player_step(&pl, 1)) ++steps;
+    /* The control node ends it 200 ticks after 80, past the end mark (60). */
+    CHECK(pl.time == 280 && !pl.active && log.starts[0] == 1 && log.stops[0] == 1);
+    memset(&log, 0, sizeof log); log.clock = &pl.time;
+    CHECK(c3_wzx_player_begin(&pl, &pack, 1, owner, &be, error, sizeof error)); CHECK(!pl.down); pl.down = 1;
+    while (c3_wzx_player_step(&pl, 1)) {}
     CHECK(log.starts[0] == 1 && log.start_time[0] == 10 && log.starts[1] == 1 && log.start_time[1] == 20 && log.starts[2] == 1);
     CHECK(log.stops[0] == 1 && log.stops[1] == 1 && log.stops[2] == 1);
-    /* The owner's end mark (60) ends it before the control node runs out. */
+    /* A fainted owner's end mark (60) ends it before the control node does. */
     CHECK(pl.time == 61 && !pl.active);
+    /* A held node stays to the end without keeping the sequence going. */
+    held_node = 0; w32(b + 12, 3); memset(&log, 0, sizeof log); log.clock = &pl.time;
+    CHECK(c3_wzx_pack_decode(&pack, b, sizeof b, error, sizeof error) && c3_wzx_player_begin(&pl, &pack, 1, owner, &be, error, sizeof error));
+    while (c3_wzx_player_step(&pl, 1)) {}
+    CHECK(pl.time == 80 && log.stops[0] == 1 && log.forced == 1 && log.stop_time[0] == 80 && log.stop_time[1] == 45 && log.updates[0] == 70); /* the owner's last mark */
+    held_node = -1; w32(b + 12, 4); CHECK(c3_wzx_pack_decode(&pack, b, sizeof b, error, sizeof error));
     /* Negative earliest start shifts everything and delays the owner. */
     int32_t early[16] = {0, 0, 0, 500};
     t0[1] = 30; node(b, 64, 1, 3, 0, 1, 1, 3, t0);

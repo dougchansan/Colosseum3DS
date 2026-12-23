@@ -363,6 +363,87 @@ static void faint_begin(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
     if(e->target<4&&wzx_special(s,ball_special(e->effect,3),e->target,0,0)){s->wzx_attack_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
 }
 
+/* The target's half of a move (kind 2) plays before the event it is marked
+ * on: once the attack is over on the event that names the move (Whirlwind);
+ * an earlier strike's on the same target gives way to it. Then an HP event's bar
+ * moves at the damage mark (waitanimation 5) with the tail playing on; a line
+ * waits for the end (waitanimation 6). */
+enum { PART_NONE, PART_ATTACK, PART_PLAYS };
+#define HP_BAR_MS 450u
+#define PART_WAIT_MAX_MS 10000u /* a half that never ends on its own: freed */
+static int part_start(C3BattleGeneralStage *s)
+{
+    const C3BattlePreviewEvent *e=&s->part_event;
+    s->wzx_id=e->part_move;
+    s->part_run=wzx_begin(s,wzx_part_name(s,e),2,e->part_at,e->part_from);
+    s->part_wait=s->part_run?PART_PLAYS:PART_NONE;s->part_wait_ms=0;
+    if(s->part_run)s->wzx_move=1;
+    c3_battle_presentation_wait(&s->presentation,0);
+    if(s->part_run){c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;}
+    return s->part_run!=NULL;
+}
+static int part_begin(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    if(!wzx_part_name(s,e))return 0;
+    s->part_event=*e;s->part_wait_ms=0;
+    s->part_wait=e->kind==C3_PREVIEW_EVENT_MOVE&&s->wzx_attack_wait?PART_ATTACK:PART_NONE;
+    if(!s->part_wait)return part_start(s);
+    c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
+    return 1;
+}
+static void event_shown(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e);
+/* 1 while the event still waits for its half. */
+static int part_step(C3BattleGeneralStage *s,uint32_t ms)
+{
+    if(!s->part_wait)return 0;
+    const C3BattlePreviewEvent *e=&s->part_event;
+    int hp=e->kind==C3_PREVIEW_EVENT_HP,late=(s->part_wait_ms+=ms)>=PART_WAIT_MAX_MS;
+    if(s->part_wait==PART_ATTACK){if(s->wzx_attack_wait)return 1;}
+    else{
+        WzxRun *r=s->part_run;
+        if(r&&r->active&&!late&&!(hp&&c3_wzx_player_reached(&r->player,C3_WZX_TIME_DAMAGE)))return 1;
+        if(late&&s->trace){fprintf(s->trace,"general_part_late move=%u owner=%u\n",e->part_move,e->part_at);fflush(s->trace);}
+        if(late)wzx_free_owner(s,e->part_at);
+        if(hp)s->presentation.duration_ms=HP_BAR_MS;
+        s->part_run=NULL;s->part_wait=PART_NONE;c3_battle_presentation_wait(&s->presentation,0);
+        if(!hp&&e->kind!=C3_PREVIEW_EVENT_MOVE)event_shown(s,e);
+        return 1;
+    }
+    if(!part_start(s)&&e->kind!=C3_PREVIEW_EVENT_MOVE)event_shown(s,e);
+    return 1;
+}
+
+/* EffectHit from its bar on (0x80375FA9): the lines of the strike, then
+ * waitanimation 6, and only then side effects, "fainted!" (faint_wait, which
+ * cuts it short), the next target or the next move. The strikes of one move on
+ * one target follow each other's bar instead (0x803764C6). */
+static void event_go(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e);
+static int tail_begin(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    if(!wzx_running(s,2)||e->beside||e->kind==C3_PREVIEW_EVENT_FAINT)return 0;
+    if(e->kind==C3_PREVIEW_EVENT_HP&&e->part_move&&wzx_hit_running(s,e->part_at))return 0;
+    s->tail_event=*e;s->tail_wait=1;
+    c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
+    return 1;
+}
+/* 1 while an event waits. The last event of the log has nothing after it to
+ * hold: c3_battle_general_stage_idle waits then. */
+static int tail_step(C3BattleGeneralStage *s,uint32_t ms)
+{
+    if(!s->tail_wait&&s->presentation.cursor<s->presentation.count){s->tail_ms=0;return 0;}
+    if(wzx_running(s,2)){
+        s->tail_ms+=ms;
+        if(s->tail_ms<PART_WAIT_MAX_MS)return s->tail_wait;
+        if(s->trace){fprintf(s->trace,"general_part_late tail\n");fflush(s->trace);}
+        for(unsigned q=0;q<4;++q)if(wzx_hit_running(s,q))wzx_free_owner(s,q);
+    }
+    s->tail_ms=0;
+    if(!s->tail_wait)return 0;
+    s->tail_wait=0;c3_battle_presentation_wait(&s->presentation,0);
+    event_go(s,&s->tail_event);
+    return 1;
+}
+
 static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 {
     C3BattleGeneralStage *s=user;
@@ -372,7 +453,28 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
         int m=model_for_slot(s,e->target);
         if(m>=0){s->presentation.visible[e->target]=1;s->appear[m]=1;}
     }
+    if(finished&&(s->under|s->aloft)){
+        /* moveend cases 11 and 12: a Dig that missed, was blocked or never
+         * came leaves its user in sight, a Fly puts it down; one that fell or
+         * left is gone. */
+        if((e->kind==C3_PREVIEW_EVENT_FAINT||e->kind==C3_PREVIEW_EVENT_SEND_OUT)&&e->target<4){s->under&=(uint8_t)~(1u<<e->target);wzx_land(s,e->target);}
+        for(unsigned q=0;q<4;++q)if(((s->under|s->aloft)&~e->hidden)>>q&1u){
+            s->presentation.visible[q]=1;s->under&=(uint8_t)~(1u<<q);wzx_land(s,q);
+            if(s->trace){fprintf(s->trace,"general_in_sight owner=%u\n",q);fflush(s->trace);}
+        }
+    }
     if(finished||s->error[0])return;
+    if(tail_begin(s,e))return;
+    event_go(s,e);
+}
+static void event_go(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
+    if(e->kind!=C3_PREVIEW_EVENT_MOVE&&part_begin(s,e))return;
+    event_shown(s,e);
+    if(e->kind==C3_PREVIEW_EVENT_MOVE)(void)part_begin(s,e);
+}
+static void event_shown(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e)
+{
     switch(e->kind){
     case C3_PREVIEW_EVENT_INTRO:
         s->presentation.duration_ms=s->message_ms+400;
@@ -418,40 +520,24 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
         int m=e->actor<4?model_for_slot(s,e->actor):-1;
         unsigned role=c3_general_view_move_role(s->pack,e->move);
         s->presentation.duration_ms=s->message_ms;
-        s->wzx_move=0;s->wzx_motion_free=0;s->wzx_damage[0]=0;s->wzx_damage_run=NULL;
+        s->wzx_move=0;s->wzx_motion_free=0;
         if(s->wzx&&e->actor<4){
-            unsigned pkx=slot_pkx(s,e->actor);
-            const char *attack=c3_wzx_index_move(&s->wzx->index,e->move,1,(uint16_t)pkx,0);
             unsigned kind=1;
-            if(!attack){attack=c3_wzx_index_move(&s->wzx->index,e->move,3,(uint16_t)pkx,0);kind=3;}
-            for(uint32_t j=s->presentation.cursor+1;j<s->presentation.count&&s->presentation.events[j].group==e->group;++j){
-                const C3BattlePreviewEvent *h=&s->presentation.events[j];
-                if(h->kind==C3_PREVIEW_EVENT_HP&&h->target<4&&h->hp[h->target]<h->hp_before[h->target]){
-                    const char *damage=c3_wzx_index_move(&s->wzx->index,e->move,2,(uint16_t)slot_pkx(s,h->target),0);
-                    if(damage){snprintf(s->wzx_damage,sizeof s->wzx_damage,"%s",damage);s->wzx_damage_target=h->target;}
-                    break;
-                }
-            }
+            const char *attack=wzx_move_name(s,e,&kind);
             s->wzx_id=e->move;
             if(attack&&wzx_begin(s,attack,kind,e->actor,e->target)){
                 s->wzx_move=1;s->wzx_attack_wait=1;s->wzx_motion_free=kind==1;
                 c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
                 break;
             }
-            if(s->wzx_damage[0])s->wzx_move=1;
         }
         start_clip(s,m,role?role:2,0);
         break;}
     case C3_PREVIEW_EVENT_HP:{
         int m=e->target<4?model_for_slot(s,e->target):-1;
-        s->presentation.duration_ms=450;
+        s->presentation.duration_ms=HP_BAR_MS;
         if(e->target<4&&e->hp[e->target]<e->hp_before[e->target]){
-            if(s->wzx_move&&e->actor<4){
-                WzxRun *r=s->wzx_damage[0]&&s->wzx_damage_target==e->target?wzx_begin(s,s->wzx_damage,2,e->target,e->actor):NULL;
-                s->wzx_damage[0]=0;s->wzx_damage_run=r;
-                if(r){s->wzx_hp_wait=1;c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;break;}
-                start_clip(s,m,3,0);break;
-            }
+            if(s->wzx_move&&e->actor<4){start_clip(s,m,3,0);break;}
             start_clip(s,m,3,0);
             if(e->actor<4&&!damage_begin(s,m,e->sequence,s->error,sizeof s->error))return;
         }
@@ -462,6 +548,7 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
          * the original the HP drain and messages that follow outlast it.
          * Here the faint waits for it (defect #118). */
         if(e->target<4&&wzx_hit_running(s,e->target)){
+            wzx_owner_down(s,e->target);
             s->faint_event=*e;s->faint_wait=1;s->faint_wait_ms=0;
             c3_battle_presentation_wait(&s->presentation,1);s->presentation.duration_ms=0;
             break;
@@ -482,9 +569,29 @@ static void event(const C3BattlePreviewEvent *e,int finished,void *user)
 int c3_battle_general_stage_submit(C3BattleGeneralStage *s,const C3BattlePreviewEvent *e,uint32_t count)
 {
     if(!s||!s->initialized||!c3_battle_presentation_submit(&s->presentation,e,count))return 0;
-    s->faint_wait=0;
+    s->faint_wait=0;s->part_wait=PART_NONE;s->part_run=NULL;s->tail_wait=0;s->tail_ms=0;
     for(uint32_t i=0;i<count;++i)if(e[i].kind==C3_PREVIEW_EVENT_INTRO){memset(s->presentation.visible,0,sizeof s->presentation.visible);break;}
     return 1;
+}
+
+void c3_battle_general_stage_away(const C3BattleGeneralStage *s,C3BattleStageAway *away)
+{
+    memset(away,0,sizeof *away);away->under=s->under;
+    for(unsigned q=0;q<4;++q){
+        int m=model_for_slot(s,q);
+        if(s->aloft>>q&1u&&m>=0){away->aloft|=(uint8_t)(1u<<q);away->lift[q]=s->transforms[m][1]-s->aloft_base[q][1];}
+    }
+}
+/* Those out of sight were loaded so; those in the air are raised again. */
+void c3_battle_general_stage_keep_away(C3BattleGeneralStage *s,const C3BattleStageAway *away)
+{
+    s->under=away->under;
+    for(unsigned q=0;q<4;++q){
+        int m=model_for_slot(s,q);
+        if(!(away->aloft>>q&1u)||m<0)continue;
+        memcpy(s->aloft_base[q],s->transforms[m],sizeof s->aloft_base[q]);
+        s->transforms[m][1]+=away->lift[q];s->aloft|=(uint8_t)(1u<<q);
+    }
 }
 
 int c3_battle_general_stage_cutin(const C3BattleGeneralStage *s)
@@ -495,12 +602,14 @@ int c3_battle_general_stage_cutin(const C3BattleGeneralStage *s)
 uint32_t c3_battle_general_stage_shown(const C3BattleGeneralStage *s)
 {
     if(!s)return 0;
-    return s->faint_wait&&s->presentation.cursor?s->presentation.cursor-1:s->presentation.cursor;
+    /* What waits for a hit to play is not told yet, nor is its HP lost. */
+    int waits=s->faint_wait||s->tail_wait||(s->part_wait&&s->part_event.kind!=C3_PREVIEW_EVENT_MOVE);
+    return waits&&s->presentation.cursor?s->presentation.cursor-1:s->presentation.cursor;
 }
 
 int c3_battle_general_stage_idle(const C3BattleGeneralStage *s)
 {
-    return s&&s->presentation.cursor>=s->presentation.count;
+    return s&&s->presentation.cursor>=s->presentation.count&&(s->viewer||!wzx_running(s,2));
 }
 
 /* The move viewer (wazaViewer.c). */
@@ -512,7 +621,7 @@ static void viewer_seat(C3BattleGeneralStage *s)
     int m=model_for_slot(s,0);
     if(m<0)return;
     float scale=s->transforms[m][4];
-    slot_position(0,1,s->transforms[m]);s->transforms[m][4]=scale;
+    slot_position(0,1,s->transforms[m]);s->transforms[m][4]=scale;s->under=s->aloft=0;
     s->clips[m]=s->roles[m][0];s->clocks[m]=0;s->hold[m]=0;s->appear[m]=1;
     s->presentation.visible[0]=1;
     if(s->wzx){s->wzx->owner_tint[0]=0;s->wzx->floor_tint=0;}
@@ -736,10 +845,8 @@ int c3_battle_general_stage_step(C3BattleGeneralStage *s,uint32_t ms,char *error
             faint_begin(s,&s->faint_event);
         }
     }
-    else if(s->wzx_hp_wait){
-        WzxRun *r=s->wzx_damage_run;
-        if(!r||!r->active||c3_wzx_player_reached(&r->player,C3_WZX_TIME_DAMAGE)){s->wzx_hp_wait=0;c3_battle_presentation_wait(&s->presentation,0);}
-    }
+    else if(tail_step(s,ms)){}
+    else if(part_step(s,ms)){}
     /* The damage effect holds the timeline only until its HP gate; its
      * particles and floor flash finish behind the following events. */
     else if(s->presentation.waiting&&(!active||s->wzx_motion_free)&&!s->wzx_attack_wait&&(!s->damage.active||s->damage.hp_gates)){
@@ -819,6 +926,13 @@ int c3_battle_general_stage_swap(C3BattleGeneralStage *s,const C3Battle3dIndex *
     return renderer_start(s,error,cap);
 }
 
+int c3_battle_general_stage_plays(const C3BattlePreviewEvent *e,uint32_t count)
+{
+    for(uint32_t i=0;i<count;++i)
+        if(e[i].kind==C3_PREVIEW_EVENT_MOVE||e[i].part_move||(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].effect))return 1;
+    return 0;
+}
+
 int c3_battle_general_stage_prepared(const C3BattleGeneralStage *s,const C3BattlePreviewEvent *e,uint32_t count)
 {
     if(!s||!s->wzx||s->count!=s->wzx->base_count)return 0;
@@ -830,9 +944,8 @@ int c3_battle_general_stage_prepare(C3BattleGeneralStage *s,const C3BattlePrevie
                                     const char *root,char *error,size_t cap)
 {
     if(!s||!s->wzx)return 1;
-    int moves=0,cutin=0;
-    for(uint32_t i=0;i<count;++i){moves|=e[i].kind==C3_PREVIEW_EVENT_MOVE||(e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].effect);
-        cutin|=e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].cutin;}
+    int moves=c3_battle_general_stage_plays(e,count),cutin=0;
+    for(uint32_t i=0;i<count;++i)cutin|=e[i].kind==C3_PREVIEW_EVENT_STATUS&&e[i].cutin;
     if(!moves&&!cutin&&s->count==s->wzx->base_count)return 1;
     /* Packs stay loaded across turns: a batch whose packs are all in hand
      * (and add no effect model) needs neither the card nor a renderer

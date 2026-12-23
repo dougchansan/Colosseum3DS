@@ -42,6 +42,7 @@ static void check_view(const C3GeneralBattle *b)
             int send = c3_general_view_send_out(b, first + i, &position, &species);
             CHECK(send == (e->kind == C3_PREVIEW_EVENT_SEND_OUT));
             if (send) { CHECK(i == 0 || first + i == 0); CHECK(species && position < 4 && e->target == position); ++send_outs; }
+            CHECK(e->part_move == b->events[first + i].part_move && (!e->part_move || (e->part_from == b->events[first + i].part_by - 1 && e->part_at == b->events[first + i].part_at)));
             if (e->kind == C3_PREVIEW_EVENT_HP) { CHECK(e->target < 4); hits_with_actor += e->actor < 4; }
             if (e->kind == C3_PREVIEW_EVENT_FAINT) CHECK(e->target < 4 && b->events[first + i].hp[e->target] == 0);
             {   /* A move is only named, unless the event says that it plays. */
@@ -153,6 +154,9 @@ static void check_played_view(void)
         for (unsigned q = 0; q < 4; ++q) e->hp[q] = e->max_hp[q] = 100;
     }
     b.events[1].move = 33; b.events[1].play_by = 2; b.events[1].play_at = 3; b.events[1].play_move = 34;
+    for (unsigned i = 0; i < 8; ++i) b.events[i].hidden = (uint8_t)(i & 5), b.events[i].beside = (uint8_t)(i & 1);
+    b.events[1].play_charge = 1; b.events[4].part_by = 2; b.events[4].part_at = 0; b.events[4].part_move = 86; b.events[6].part_by = 5; b.events[6].part_at = 1; b.events[6].part_move = 9; b.events[6].play_charge = 0;
+    b.events[2].part_by = 1; b.events[2].part_at = 3; b.events[2].part_move = 57;
     b.events[2].actor = b.events[2].target = 3; b.events[2].damage = 40; for (unsigned i = 2; i < 8; ++i) b.events[i].hp[3] = 60;
     b.events[3].move = 45; b.events[5].move = 174; b.events[5].special = 0x2D;
     b.events[6].actor = b.events[6].target = 3; b.events[6].play_by = 4; b.events[6].play_at = 0; b.events[6].play_move = 14;
@@ -166,7 +170,10 @@ static void check_played_view(void)
     CHECK(out[5].kind == C3_PREVIEW_EVENT_STATUS && out[5].effect == 0x2D && out[5].actor == 1 && out[5].target == 1 && out[5].group == out[5].sequence);
     CHECK(out[6].kind == C3_PREVIEW_EVENT_MOVE && out[6].move == 14 && out[6].actor == 3 && out[6].target == 0 && out[6].group == out[6].sequence);
     CHECK(out[7].kind == C3_PREVIEW_EVENT_HP && out[7].actor == 3 && out[7].target == 0 && out[7].group == out[6].group);
-    for (unsigned i = 0; i < 8; ++i) CHECK(!strcmp(out[i].text, b.events[i].text));
+    for (unsigned i = 0; i < 8; ++i) CHECK(!strcmp(out[i].text, b.events[i].text) && out[i].charge == (i == 1) && out[i].hidden == (i & 5) && out[i].beside == (i & 1));
+    /* The target's half goes with its event, whatever that is. */
+    CHECK(out[2].part_move == 57 && out[2].part_from == 0 && out[2].part_at == 3 && out[4].part_move == 86 && out[4].part_from == 1 && out[4].part_at == 0);
+    for (unsigned i = 0; i < 8; ++i) if (i != 2 && i != 4) CHECK(!out[i].part_move && !out[i].part_from && !out[i].part_at);
 }
 static void synthetic(void)
 {

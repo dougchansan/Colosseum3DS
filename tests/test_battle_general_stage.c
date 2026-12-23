@@ -177,6 +177,7 @@ static void secret_power_turn(C3BattleGeneralStage *s, const char *root, unsigne
     snprintf(e[0].text, sizeof e[0].text, "UMBREON used SECRET POWER!");
     e[1].kind = C3_PREVIEW_EVENT_HP; e[1].sequence = 10 * turn + 2; e[1].group = 10 * turn; e[1].actor = 0; e[1].target = 2;
     memcpy(e[1].hp, hp, sizeof hp); memcpy(e[1].hp_before, hp, sizeof hp); e[1].hp[2] = (uint16_t)(50 - 10 * turn);
+    e[1].part_move = 290; e[1].part_at = 2;
     unsigned opens = card_opens, inits = renderer_inits;
     long at = ftell(trace);
     CHECK(c3_battle_general_stage_prepared(s, e, 2) == (turn > 1));
@@ -244,6 +245,7 @@ static void knockout(const char *root, const C3Battle3dIndex *x)
     memcpy(e[0].hp, hp, sizeof hp); memcpy(e[0].hp_before, hp, sizeof hp);
     e[1].kind = C3_PREVIEW_EVENT_HP; e[1].sequence = 2; e[1].group = 1; e[1].actor = 0; e[1].target = 2;
     memcpy(e[1].hp, hp, sizeof hp); memcpy(e[1].hp_before, hp, sizeof hp); e[1].hp[2] = 0;
+    e[1].part_move = 290; e[1].part_at = 2;
     e[2].kind = C3_PREVIEW_EVENT_FAINT; e[2].sequence = 3; e[2].group = 1; e[2].actor = 2; e[2].target = 2;
     memcpy(e[2].hp, e[1].hp, sizeof hp); memcpy(e[2].hp_before, e[1].hp, sizeof hp);
     CHECK(c3_battle_general_stage_prepare(s, e, 3, root, error, sizeof error));
@@ -289,6 +291,150 @@ static void trace_order(FILE *trace, int drawn)
     free(text);
 }
 
+/* The target's half of a move (C3BattlePreviewEvent.part_move): once the
+ * attack is over, before the event it is marked on, on each target and for
+ * each strike; and the charge form. Each batch: its trace, and per event the
+ * step at which it was first shown. */
+static char halves_text[65536];
+static long halves_play(C3BattleGeneralStage *s, const char *root, const C3BattlePreviewEvent *e, uint32_t n, FILE *trace, long shown[8])
+{
+    long at = ftell(trace), steps = 0;
+    CHECK(c3_battle_general_stage_prepare(s, e, n, root, error, sizeof error));
+    CHECK(c3_battle_general_stage_submit(s, e, n));
+    for (unsigned i = 0; i < 8; ++i) shown[i] = -1;
+    for (; steps < 4000 && !c3_battle_general_stage_idle(s); ++steps) {
+        CHECK(c3_battle_general_stage_step(s, 16, error, sizeof error));
+        const uint32_t now = c3_battle_general_stage_shown(s);
+        if (now < n && shown[now] < 0) { shown[now] = steps; if (now) { fprintf(trace, "shown %u\n", now); } }
+    }
+    CHECK(steps < 4000);
+    fseek(trace, at, SEEK_SET); size_t got = fread(halves_text, 1, sizeof halves_text - 1, trace); halves_text[got] = 0; fseek(trace, 0, SEEK_END);
+    CHECK(!strstr(halves_text, "general_part_late"));
+    return steps;
+}
+static unsigned halves_count(const char *what) { unsigned n = 0; for (const char *p = halves_text; (p = strstr(p, what)) != NULL; ++p) ++n; return n; }
+/* Every one of `want` in this order (each with a space between). */
+static void halves_order(const char *const *want, unsigned n, int line)
+{
+    const char *p = halves_text;
+    for (unsigned i = 0; i < n; ++i) { const char *q = strstr(p, want[i]); if (!q) { fprintf(stderr, "FAIL line %d: \"%s\" not after the %u before it in:\n%s", line, want[i], i, halves_text); exit(1); } p = q + strlen(want[i]); }
+}
+#define ORDER(...) do { const char *const w_[] = {__VA_ARGS__}; halves_order(w_, sizeof w_ / sizeof *w_, __LINE__); } while (0)
+static uint32_t halves_sequence = 1;
+static C3BattlePreviewEvent halves_event(C3BattlePreviewEventKind kind, unsigned actor, unsigned target, uint16_t move, const char *text)
+{
+    C3BattlePreviewEvent e; memset(&e, 0, sizeof e);
+    e.kind = kind; e.sequence = ++halves_sequence; e.group = kind == C3_PREVIEW_EVENT_MOVE ? e.sequence : e.sequence - 1; e.actor = (uint8_t)actor; e.target = (uint8_t)target; e.move = move;
+    for (unsigned p = 0; p < 4; ++p) e.hp[p] = e.hp_before[p] = 50;
+    snprintf(e.text, sizeof e.text, "%s", text);
+    return e;
+}
+static C3BattlePreviewEvent halves_hit(unsigned target, uint16_t move)
+{
+    C3BattlePreviewEvent e = halves_event(C3_PREVIEW_EVENT_HP, 0, target, 0, "");
+    e.hp[target] = 40; e.part_move = move; e.part_at = (uint8_t)target; return e;
+}
+static void halves(const char *root, const C3Battle3dIndex *x)
+{
+    C3BattleGeneralCast cast = {16, {197, 196, 237, 373}, {1, 196}, 2, 0, 1u << 4};
+    uint16_t hp[4] = {50, 50, 50, 50}; long shown[8]; C3BattlePreviewEvent e[8];
+    FILE *trace = tmpfile(); CHECK(trace);
+    C3BattleGeneralStage *s = calloc(1, sizeof *s); CHECK(s);
+    CHECK(c3_battle_general_stage_load(s, x, &cast, NULL, root, NULL, hp, trace, error, sizeof error));
+    for (unsigned p = 0; p < 4; ++p) s->presentation.visible[p] = 1;
+    /* Thunder Wave: attack, the target's half, then the line with its special. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 86, "UMBREON used THUNDER WAVE!");
+    e[1] = halves_event(C3_PREVIEW_EVENT_STATUS, 0, 2, 86, "HITMONTOP is paralyzed!"); e[1].effect = 0x2F; e[1].part_move = 86; e[1].part_at = 2;
+    halves_play(s, root, e, 2, trace, shown);
+    ORDER("kind=1 owner=0", "wzx_end", "kind=2 owner=2", "wzx_end", "kind=3 owner=2", "shown 1", "wzx_end"); CHECK(halves_count("wzx_begin") == 3);
+    /* A plain line waits too, and a second one with no mark plays none. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 73, "UMBREON used LEECH SEED!");
+    e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "HITMONTOP was seeded!"); e[1].part_move = 73; e[1].part_at = 2;
+    e[2] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "Another line");
+    halves_play(s, root, e, 3, trace, shown);
+    ORDER("kind=1 owner=0", "wzx_end", "kind=2 owner=2", "wzx_end", "shown 1", "shown 2"); CHECK(halves_count("wzx_begin") == 2 && shown[2] - shown[1] > 60);
+    /* Surf at both foes: each one's, with its bar at the damage mark; the
+     * poison that hurts one later in the group plays none. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 57, "UMBREON used SURF!"); e[1] = halves_hit(2, 57); e[2] = halves_hit(3, 57); e[3] = halves_hit(3, 0);
+    halves_play(s, root, e, 4, trace, shown);
+    ORDER("kind=1 owner=0", "wzx_end", "kind=2 owner=2", "kind=2 owner=3", "shown 3"); CHECK(halves_count("kind=2") == 2 && halves_count("kind=1") == 1 && shown[1] > 60 && shown[3] - shown[1] > 40);
+    /* Fury Attack: one for each strike, each in the place of the last. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 31, "UMBREON used FURY ATTACK!"); for (unsigned i = 1; i < 4; ++i) e[i] = halves_hit(2, 31); e[4] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 2, 0, "Hit 3 time(s)!");
+    halves_play(s, root, e, 5, trace, shown);
+    ORDER("kind=1 owner=0", "kind=2 owner=2", "shown 1", "kind=2 owner=2", "shown 2", "kind=2 owner=2", "shown 4"); CHECK(halves_count("kind=2") == 3 && halves_count("wzx_replaced") == 2 && shown[2] - shown[1] >= 28 && shown[2] - shown[1] < 40);
+    /* Whirlwind: on the event that names it, once its attack is over. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 18, "UMBREON used WHIRLWIND!"); e[0].part_move = 18; e[0].part_at = 2; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "Next");
+    halves_play(s, root, e, 2, trace, shown);
+    ORDER("kind=1 owner=0", "wzx_end", "kind=2 owner=2", "wzx_end", "shown 1"); CHECK(shown[0] == 0);
+    /* Dig: the charge form hides its user, the strike shows it again. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 91, "UMBREON used DIG!"); e[0].charge = 1; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "UMBREON dug a hole!"); e[0].hidden = e[1].hidden = 1;
+    halves_play(s, root, e, 2, trace, shown); CHECK(halves_count("kind=3 owner=0") == 1 && halves_count("wzx_begin") == 1 && !s->presentation.visible[0]);
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 91, "UMBREON used DIG!"); e[1] = halves_hit(2, 91);
+    halves_play(s, root, e, 2, trace, shown); ORDER("kind=1 owner=0", "kind=2 owner=2"); CHECK(halves_count("wzx_begin") == 2 && s->presentation.visible[0]);
+    /* A strike that misses plays nothing: its user is in sight again once that
+     * is told, and not before; nor are the others touched. */
+    for (unsigned way = 0; way < 2; ++way) {
+        e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 2, 0, 91, "HITMONTOP used DIG!"); e[0].charge = 1; e[0].hidden = 4;
+        e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "HITMONTOP dug a hole!"); e[1].hidden = 4; s->presentation.visible[1] = 0;
+        halves_play(s, root, e, 2, trace, shown); CHECK(!s->presentation.visible[2] && !halves_count("general_in_sight"));
+        e[0] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 0, 91, "HITMONTOP used DIG!"); e[0].hidden = 4; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 0, 0, "HITMONTOP's attack missed!"); if (way) { e[1].kind = C3_PREVIEW_EVENT_FAINT; e[1].target = 2; e[1].effect = 4; }
+        e[2] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "Next");
+        halves_play(s, root, e, 3, trace, shown);
+        if (way) CHECK(!s->presentation.visible[2] && !halves_count("general_in_sight")); else { ORDER("shown 1", "general_in_sight owner=2", "shown 2"); CHECK(s->presentation.visible[2] && halves_count("general_in_sight") == 1); }
+        CHECK(!s->under && !s->presentation.visible[1]); s->presentation.visible[1] = s->presentation.visible[2] = 1;
+    }
+    /* Fly: carried up and left there, over the turn's end and a rebuild of the
+     * stage; the strike puts it down, and so does one that misses, once told. */
+    for (unsigned way = 0; way < 2; ++way) {
+        unsigned own = 0; while (own < s->count && s->slots[own] != 0) ++own;
+        CHECK(own < s->count); float *at = s->transforms[own]; const float seat[3] = {at[0], at[1], at[2]}; C3BattleStageAway away;
+        e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 19, "UMBREON used FLY!"); e[0].charge = 1; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "UMBREON flew up high!"); e[0].hidden = e[1].hidden = 1;
+        halves_play(s, root, e, 2, trace, shown); const float up = at[1] - seat[1];
+        CHECK(s->presentation.visible[0] && s->aloft == 1 && !s->under && up > 1.95f && up < 2.05f && fabsf(at[0] - seat[0]) < 1e-4f && fabsf(at[2] - seat[2]) < 1e-4f);
+        c3_battle_general_stage_away(s, &away); CHECK(away.aloft == 1 && away.lift[0] == up && !memcmp(s->aloft_base[0], seat, sizeof seat)); memcpy(at, seat, sizeof seat); s->aloft = 0;
+        c3_battle_general_stage_keep_away(s, &away); CHECK(s->aloft == 1 && at[1] == seat[1] + up);
+        e[0] = halves_event(way ? C3_PREVIEW_EVENT_MESSAGE : C3_PREVIEW_EVENT_MOVE, 0, 2, 19, "UMBREON used FLY!"); e[0].hidden = 1; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 2, 0, "UMBREON's attack missed!"); if (!way) { e[1] = halves_hit(2, 19); }
+        halves_play(s, root, e, 2, trace, shown); CHECK(!s->aloft && !memcmp(at, seat, sizeof seat) && halves_count("general_in_sight") == way && s->presentation.visible[0]);
+    }
+    /* A foe's own move waits until the hit on it has played out. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 57, "UMBREON used SURF!"); e[1] = halves_hit(2, 57); e[2] = halves_event(C3_PREVIEW_EVENT_MOVE, 2, 0, 33, "HITMONTOP used TACKLE!"); e[3] = halves_hit(0, 33);
+    halves_play(s, root, e, 4, trace, shown); ORDER("kind=2 owner=2", "shown 1", "wzx_end", "kind=1 owner=2", "shown 2", "wzx_end", "kind=2 owner=0", "shown 3", "wzx_end"); CHECK(!halves_count("wzx_replaced"));
+    /* The strike's own lines are told while it plays on; what comes after it
+     * waits, a second target too, and so does the end of the log. */
+    e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 57, "UMBREON used SURF!"); e[1] = halves_hit(2, 57); e[2] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 2, 0, "A critical hit!"); e[2].beside = 1;
+    e[3] = halves_hit(3, 57); e[4] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 3, 3, 0, "A side effect");
+    halves_play(s, root, e, 5, trace, shown); ORDER("kind=2 owner=2", "shown 1", "shown 2", "wzx_end", "kind=2 owner=3", "shown 3", "wzx_end", "shown 4");
+    CHECK(shown[2] - shown[1] >= 28 && halves_count("wzx_begin") == halves_count("wzx_end"));
+    /* What plays on a target runs to its own end, but only to its end mark
+     * once the target has fainted; and a Pokemon called back stays away. */
+    for (unsigned way = 0; way < 2; ++way) {
+        e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, 33, "UMBREON used TACKLE!"); e[1] = halves_hit(2, 33); e[2] = halves_event(way ? C3_PREVIEW_EVENT_FAINT : C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "HITMONTOP fainted!"); if (way) e[2].effect = 4;
+        halves_play(s, root, e, 3, trace, shown); const char *end = strstr(halves_text, "kind=2 owner=2"), *mark = end ? strstr(end, " end=") : NULL, *ticks = end ? strstr(end, " ticks=") : NULL;
+        CHECK(mark && ticks); const long at = atol(mark + 5), ran = atol(ticks + 7);
+        if (way) CHECK(ran >= at && ran < at + 4 && !s->presentation.visible[2]); else CHECK(ran > at + 30);
+        s->presentation.visible[2] = 1;
+    }
+    e[0] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "HITMONTOP, come back!"); e[0].effect = 0x104; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 0, 0, "Next"); e[2] = e[1]; e[2].sequence = ++halves_sequence;
+    halves_play(s, root, e, 3, trace, shown); CHECK(halves_count("wzx_begin") == 1 && !s->presentation.visible[2] && !halves_count("general_in_sight")); s->presentation.visible[2] = 1;
+    /* Each move's half ends on its own, well inside the time it is given. */
+    long longest = 0; unsigned which = 0, played = 0, both = 0, user_of = 0; long users = 0;
+    for (uint16_t m = 1; m <= 354; ++m) {
+        e[0] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 0, 2, m, "A move"); e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "Its line"); e[1].part_move = m; e[1].part_at = 2;
+        halves_play(s, root, e, 2, trace, shown);
+        const unsigned n = halves_count("kind=2 owner=2"); played += n; both += n > 1;
+        if (n && shown[1] - shown[0] > longest) { longest = shown[1] - shown[0]; which = m; }
+        for (unsigned charge = 0; charge < 2; ++charge) {   /* and its user's */
+            e[0] = halves_event(C3_PREVIEW_EVENT_MOVE, 0, 2, m, "A move"); e[0].charge = (uint8_t)charge; e[1] = halves_event(C3_PREVIEW_EVENT_MESSAGE, 2, 2, 0, "Its line");
+            halves_play(s, root, e, 2, trace, shown); CHECK(!strstr(halves_text, "wzx_begin") == !strstr(halves_text, "wzx_end"));
+            if (shown[1] > users) { users = shown[1]; user_of = m; }
+        }
+    }
+    printf("user halves: longest=%ldms move=%u\n", users * 16, user_of);
+    printf("target halves: moves=%u longest=%ldms move=%u\n", played, longest * 16, which);
+    CHECK(played > 230 && !both && longest * 16 < 9000);
+    CHECK(c3_battle_general_stage_close(s)); free(s); fclose(trace);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { puts("battle-general-stage: private battle3d directory not given, skipped"); return 0; }
@@ -305,6 +451,7 @@ int main(int argc, char **argv)
     fclose(trace);
     secret_power(argv[1], &x);
     knockout(argv[1], &x);
+    halves(argv[1], &x);
     c3_battle3d_index_free(&x);
     printf("battle-general-stage: partner cut-in %d frames in the hero trainer's place, then the aura; without trn050 the aura alone\n", frames);
     return 0;

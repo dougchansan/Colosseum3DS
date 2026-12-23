@@ -50,6 +50,12 @@ typedef struct {
     uint8_t confusion[4], taunt[4], reflect[2];
     uint8_t cutin; /* general battles: the partner's cut-in comes first (C3GeneralEvent.cutin) */
     uint8_t hold;  /* once played, the timeline stays on this event until released (A) */
+    /* General battles (C3GeneralEvent.part_by, play_charge): part_move's
+     * target half (0: none) plays at part_at, from part_from, before the
+     * event; charge: a MOVE event plays the move's charge form. */
+    uint8_t part_from, part_at, charge;
+    uint8_t hidden, beside; /* as C3GeneralEvent's */
+    uint16_t part_move;
     C3BattlePreviewOutcome outcome;
     char text[128];
     uint16_t hp[4];

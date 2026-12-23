@@ -63,10 +63,24 @@ typedef struct {
     int8_t scale_selector[6]; /* the WZX camera scale selector (PKX header +0x0C) */
     float timing[6][C3_BATTLE3D_ENTRIES][4];
     uint32_t entry_clip[6][C3_BATTLE3D_ENTRIES];
-    char wzx_damage[48];
-    uint32_t wzx_damage_target;
-    void *wzx_damage_run;
-    uint8_t wzx_attack_wait, wzx_hp_wait, wzx_move, particle_bind_logged;
+    uint8_t wzx_attack_wait, wzx_move, particle_bind_logged;
+    /* A target's half (C3BattlePreviewEvent.part_move) plays before its
+     * event: PART_*; part_run while it plays. */
+    uint8_t part_wait;
+    /* A bit per position whose own charge form hid it (Dig, Dive): shown again
+     * once the log has it back (C3BattlePreviewEvent.hidden). */
+    uint8_t under;
+    /* The same for one left in the air (Fly, Bounce), with its seat. */
+    uint8_t aloft;
+    float aloft_base[4][3];
+    uint32_t part_wait_ms;
+    /* An event that waits for the end of the target's half before it
+     * (waitanimation 6), and how long one has played on. */
+    C3BattlePreviewEvent tail_event;
+    uint8_t tail_wait;
+    uint32_t tail_ms;
+    void *part_run;
+    C3BattlePreviewEvent part_event;
     /* A move's attack pack ended: fightWazaDoEffect moves on to damage without
        waiting for the user's motion to finish. */
     uint8_t wzx_motion_free;
@@ -107,9 +121,16 @@ const char *c3_battle_general_stage_missing(const C3Battle3dIndex *, const C3Bat
 /* root: the battle3d directory; effects: the directory holding the generic
  * damage effect pack (optional, may be NULL). hp: per position at the
  * start of the first batch. */
+/* Who is out of sight or in the air, kept over a rebuild of the stage. */
+typedef struct { uint8_t under, aloft; float lift[4]; } C3BattleStageAway;
+void c3_battle_general_stage_away(const C3BattleGeneralStage *, C3BattleStageAway *);
+void c3_battle_general_stage_keep_away(C3BattleGeneralStage *, const C3BattleStageAway *);
 int c3_battle_general_stage_load(C3BattleGeneralStage *, const C3Battle3dIndex *, const C3BattleGeneralCast *,
                                  const C3BattlePack *, const char *root, const char *effects,
                                  const uint16_t hp[4], FILE *, char *, size_t);
+/* Whether a batch plays any effect sequence (a move, its target's half, a
+ * battle special): only then is there something to prepare. */
+int c3_battle_general_stage_plays(const C3BattlePreviewEvent *, uint32_t);
 int c3_battle_general_stage_submit(C3BattleGeneralStage *, const C3BattlePreviewEvent *, uint32_t);
 /* Put a different species at a Pokemon position without reloading the
  * stage: the caller drains the GPU first; only that position's pack is
