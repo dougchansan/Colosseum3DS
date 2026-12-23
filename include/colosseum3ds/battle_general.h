@@ -69,6 +69,7 @@ typedef struct C3BattleEncounterInfo {
      * nigeru, getExp, getOkane, okanePool, doCriticalAttack and
      * darkpokemonHypermode. */
     uint8_t back_save, use_item, can_run, get_exp, get_money, money_pool, critical, hyper_mode;
+    uint8_t soul_dew; /* the kind lets Soul Dew work (+0x10) */
     /* Kind byte 0x13 (floor status 0x2F, fn_8020E2C0): with it set (every
      * story, colosseum and Mt. Battle kind) only the hero's Pokemon take
      * an item with Thief or Covet. */

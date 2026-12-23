@@ -50,9 +50,15 @@ branches on it. The 3D and bottom-screen scenes run the battle without input.
 - **End of turn** (`fn_80213270`): Reflect and Light Screen wear off first.
   Then, in speed order, each Pokémon takes poison (/8), bad poison
   (max/16 x count) and burn (/8), and Hyper Mode reminds.
-- **Not ported:** weather, abilities, the other held items, and the other
-  end-of-turn effects (Leech Seed, Wish, Perish Song and the rest). The engine
-  does not model those moves.
+- **Held items in a hit** (`fn_80232110`, `fn_802284B0`, `fn_802271E0`): the
+  type items, Sea Incense, Soul Dew, DeepSeaTooth and DeepSeaScale, Light Ball,
+  Metal Powder and Thick Club change the raw stats; Scope Lens, Lucky Punch and
+  Stick raise the critical stage; BrightPowder and Lax Incense lower the
+  accuracy; Focus Band (10 in 100, drawn at every hit) leaves 1 HP, as Endure
+  does. The AI's estimate and a confused blow at oneself use the same formula.
+- **Not ported:** Choice Band (its bonus and its hold on the move), King's
+  Rock, Shell Bell, Leftovers, the berries, White Herb and Mental Herb in
+  battle, EXP. Share and Lucky Egg.
 
 ## Trainer AI (`fn_802342CC`, `fn_8023A308`, `fn_8023A740`)
 

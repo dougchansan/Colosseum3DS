@@ -136,7 +136,7 @@ int main(void)
     CHECK(has(&b, "ignoring your orders") && moves_by(&b, 0) == 0);
     hero(3, OPEN); CHECK(c3_general_battle_begin(&b, &pack, 0, party, 6, error));
     b.party[0][0].hyper = 1; { unsigned before = b.party[0][0].hp; turn(&b, 0, 1);
-        CHECK(has(&b, "hit itself") && moves_by(&b, 0) == 0 && b.party[0][0].hp < before); }
+        CHECK(has(&b, "is in HYPER MODE!\nIt attacked itself!") && has(&b, "It hurt itself in its confusion!") && moves_by(&b, 0) == 0 && b.party[0][0].hp < before); }
     /* Shadow Rush in Hyper Mode obeys, and is a critical hit about 90% of the time. */
     {   unsigned crits = 0, uses = 0;
         for (uint32_t seed = 0; seed < 100; ++seed) {

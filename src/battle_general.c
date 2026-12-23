@@ -162,7 +162,7 @@ int c3_battle_pack_info(const C3BattlePack *p,uint32_t id,C3BattleEncounterInfo 
     i.intro_wzx=be32(enc+20);if(!i.intro_wzx)i.intro_wzx=be32(floor+8);
     i.environment_sound=be32(floor+16);i.terrain=floor[0];
     {const uint8_t *k=r+88;i.back_save=k[0];i.use_item=k[4];i.can_run=k[6];i.draws=k[7];i.get_exp=k[8];i.get_money=k[9];
-     i.money_pool=k[10];i.critical=k[14];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
+     i.money_pool=k[10];i.critical=k[14];i.soul_dew=k[16];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
     for(unsigned k=0;k<i.party_count;++k){const uint8_t *m=r+192+k*TRAINER_MON;
         i.species[k]=be16(m+10);i.levels[k]=m[4];i.shadow_count=(uint8_t)(i.shadow_count+(m[3]!=0));}
     const uint8_t *names=p->bytes+p->names_at+(p->species+p->moves+2u*id)*C3_GB_NAME;
@@ -706,6 +706,30 @@ static unsigned staged(unsigned v,int s)
 #define ITEM_WHITE_HERB 180u
 /* Item 189 (Amulet Coin): soubi data 0x20, the prize doubler (fn_8022D084). */
 #define ITEM_AMULET_COIN 189u
+/* Held items read by the hit check, the critical check and the damage
+ * (ItemDataBios +0x0A soubi data, +0x18 its strength). */
+#define ITEM_BRIGHT_POWDER 179u
+#define ITEM_LAX_INCENSE 221u
+#define ITEM_SOUL_DEW 191u
+#define ITEM_DEEP_SEA_TOOTH 192u
+#define ITEM_DEEP_SEA_SCALE 193u
+#define ITEM_FOCUS_BAND 196u
+#define ITEM_SCOPE_LENS 198u
+#define ITEM_LIGHT_BALL 202u
+#define ITEM_LUCKY_PUNCH 222u
+#define ITEM_METAL_POWDER 223u
+#define ITEM_THICK_CLUB 224u
+#define ITEM_STICK 225u
+#define SPECIES_PIKACHU 25u
+#define SPECIES_FARFETCHD 83u
+#define SPECIES_CUBONE 104u
+#define SPECIES_MAROWAK 105u
+#define SPECIES_CHANSEY 113u
+#define SPECIES_DITTO 132u
+#define SPECIES_CLAMPERL 373u
+#define SPECIES_CASTFORM 385u
+#define SPECIES_LATIAS 407u
+#define SPECIES_LATIOS 408u
 #define QUICK_CLAW_BUFF 20u
 /* The item as the battle sees it: none once knocked off. */
 static unsigned live_item(const C3GeneralMon *m){return m->knocked_off?0u:m->held_item;}
@@ -1233,12 +1257,11 @@ static int faint_message(C3GeneralBattle *b,unsigned pos)
 {return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
 /* announce 0: a move's hit, whose faint is told after the hit's own lines
  * (critical, hit count, effectiveness, drain) as in the original (#93). */
-static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok,int announce)
+static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int announce)
 {
     C3GeneralMon *m=at(b,pos);
     if(!m||!m->hp)return 1;
     if(!amount)amount=1;
-    if(amount>=m->hp&&endure_ok&&m->protect==2){amount=m->hp-1u;}
     m->hp=(uint16_t)(amount>=m->hp?0:m->hp-amount);
     /* No message: the original only drains the HP bar (defect #54). */
     unsigned logged=b->event_count;
@@ -1250,7 +1273,7 @@ static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok
     }
     return 1;
 }
-static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount,int endure_ok){return hurt_as(b,pos,amount,endure_ok,1);}
+static int hurt(C3GeneralBattle *b,unsigned pos,unsigned amount){return hurt_as(b,pos,amount,1);}
 static void heal(C3GeneralBattle *b,unsigned pos,unsigned amount)
 {
     C3GeneralMon *m=at(b,pos);if(!m||!m->hp)return;
@@ -1265,6 +1288,35 @@ static int set_hp(C3GeneralBattle *b,unsigned pos,unsigned hp)
     if(!say(b,C3_GB_EVENT_HP,pos,pos,0,"%s",""))return 0;
     if(b->event_count>logged&&m->hp<was)b->events[logged].damage=(uint16_t)(was-m->hp);
     return 1;
+}
+/* fn_802271E0's end, after any random factor: a Focus Band draws at every
+ * hit, and one that works holds until its action is over (status 0x11A). It
+ * or Endure (joutai 0x2C) leaves 1 HP. *how: 1 Endure, 2 the band, 0 not
+ * asked for. */
+static int band_roll(C3GeneralBattle *b,unsigned d,int *band)
+{
+    unsigned r;
+    if(live_item(at(b,d))!=ITEM_FOCUS_BAND)return 1;
+    if(!roll(b,100,&r))return 0;
+    if(r<10)*band=1;
+    return 1;
+}
+static void last_stand(const C3GeneralMon *y,uint32_t *v,int band,int *how)
+{
+    *how=0;
+    if(*v<y->hp||(y->protect!=2&&!band))return;
+    *v=y->hp-1u;*how=y->protect==2?1:2;
+}
+/* The bar for v, or for a hit that takes nothing. */
+static int strike(C3GeneralBattle *b,unsigned d,uint32_t v){return v?hurt_as(b,d,v,0):set_hp(b,d,at(b,d)->hp);}
+/* fn_8022631C's lines for it (0x75C9, 0x76BC), before the type's. */
+static int stands(C3GeneralBattle *b,unsigned a,unsigned d,int how)
+{
+    char s[96];const C3GeneralMon *y=at(b,d);
+    if(!how)return 1;
+    if(how==1)snprintf(s,sizeof s,"%s ENDURED the hit!",who(b,d));
+    else snprintf(s,sizeof s,"%s hung on by\nusing its %s!",who(b,d),y->item_name[0]?y->item_name:"FOCUS BAND");
+    return tells(b,a,d,s);
 }
 /* fn_8022D20C / fn_8022D2CC: Synchronize (0x1C) passes the poison, burn or
  * paralysis its holder just took to the other Pokemon of the exchange; bad
@@ -1307,7 +1359,7 @@ static int touched(C3GeneralBattle *b,unsigned a,unsigned d,int contact,unsigned
         x->love=(uint8_t)(d+1u);
         return say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\ninfatuated %s!",who(b,d),ability_name(y->ability),who(b,a));
     case AB_ROUGH_SKIN:
-        return hurt_as(b,a,x->max_hp/16u,0,0)&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's Rough Skin hurt %s!",who(b,d),who(b,a))&&
+        return hurt_as(b,a,x->max_hp/16u,0)&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s's Rough Skin hurt %s!",who(b,d),who(b,a))&&
                (x->hp||faint_message(b,a));
     case AB_EFFECT_SPORE:
         if(!roll(b,10,&r))return 0;
@@ -1348,7 +1400,7 @@ static int knock_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
         c3_battle_pack_move_name(p,x->moves[k],gn);
         if(!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s's %s\nlost all its PP due to the GRUDGE!",who(b,a),gn))return 0;}
     if(bound&&x->hp){C3GeneralMon was=*x;
-        if(!hurt_as(b,a,x->hp,0,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
+        if(!hurt_as(b,a,x->hp,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
            !faint_message(b,a)||!faint_message(b,d))return 0;
         *x=was;x->hp=0;return 2;}
     return faint_message(b,d);
@@ -1599,7 +1651,8 @@ static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv)
     return id==MOVE_WEATHER_BALL&&w?ball[w]:mv[2];
 }
 /* WS_CRITICAL_CHECK's stages over the table at 0x80478D58: +1 for a
- * high-critical move, +2 with Focus Energy (#120), at most 4.
+ * high-critical move or a Scope Lens, +2 with Focus Energy (#120), for
+ * Chansey's Lucky Punch and Farfetch'd's Stick, at most 4.
  * doCriticalAttackFlag: colosseum and Mt. Battle kinds have none. Battle
  * Armor (4) and Shell Armor (0x4B) on the defender skip the roll (no draw)
  * and the hit is never critical. */
@@ -1607,6 +1660,8 @@ static int critical_roll(C3GeneralBattle *b,const C3GeneralMon *x,const C3Genera
 {
     static const uint8_t table[5]={16,8,4,3,2};
     unsigned r,stage=(be16(mv+26)==E_HIGH_CRITICAL?1u:0u)+(x->focus_energy?2u:0u);
+    if(live_item(x)==ITEM_SCOPE_LENS)++stage;
+    if((live_item(x)==ITEM_LUCKY_PUNCH&&x->species==SPECIES_CHANSEY)||(live_item(x)==ITEM_STICK&&x->species==SPECIES_FARFETCHD))stage+=2u;
     *critical=0;
     if((!b->link&&!b->info.critical)||y->ability==AB_BATTLE_ARMOR||y->ability==AB_SHELL_ARMOR)return 1;
     if(!roll(b,table[stage>4?4:stage],&r))return 0;
@@ -1623,6 +1678,85 @@ static uint32_t beat_up_damage(const C3BattlePack *p,const C3GeneralMon *m,const
     unsigned def=ys?be16(ys+0x88):0;
     return (ms?be16(ms+0x86):0u)*power*(2u*m->level/5u+2u)/(def?def:1u)/50u+2u;
 }
+/* The type an item (soubi 0x1F..0x3C, table 0x80279ED0) strengthens and by
+ * how much in a hundred, 0 for any other item. */
+static unsigned type_item(unsigned item,unsigned type)
+{
+    static const uint8_t of[17][2]={{188,6},{199,8},{203,4},{204,5},{205,12},{206,17},{207,1},{208,13},{209,11},{210,2},{211,3},{212,15},
+        {213,7},{214,14},{215,10},{216,16},{217,0}};
+    if(item==220)return type==11?5u:0u;   /* Sea Incense */
+    for(unsigned k=0;k<17;++k)if(of[k][0]==item)return of[k][1]==type?10u:0u;
+    return 0;
+}
+/* fn_80232110: what a hit, a Pokemon's blow at itself, the AI's estimate and
+ * Future Sight's store all start from. No draw. */
+static uint32_t base_damage(C3GeneralBattle *b,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,unsigned type,unsigned power,int critical)
+{
+    const C3GeneralMon *x=at(b,a),*y=at(b,d);
+    const unsigned special=type>=10,w=weather_now(b,1),xi=live_item(x),yi=live_item(y);
+    int as=x->stages[special?2:0],ds=y->stages[special?3:1];
+    if(critical){if(as<0)as=0;if(ds>0)ds=0;}
+    /* On the raw stats, before the stages, and the power: Huge Power / Pure
+     * Power x2 Attack; the items (Soul Dew for Latias and Latios x1.5, where
+     * the fight kind lets it; Clamperl's DeepSeaTooth and DeepSeaScale,
+     * Pikachu's Light Ball, Ditto's Metal Powder and Cubone and Marowak's
+     * Thick Club x2); Thick Fat halves a Fire or Ice attacker's Sp. Atk;
+     * Hustle x1.5 Attack; Plus / Minus x1.5 Sp. Atk while a Minus / Plus
+     * Pokemon is out; Guts x1.5 Attack with a status; Marvel Scale x1.5
+     * Defense with a status; Overgrow, Blaze, Torrent, Swarm x1.5 power to
+     * Grass, Fire, Water, Bug at max HP/3 or less
+     * (pokemonIsNokoriHpFollowing); Explosion / Selfdestruct (effect 7)
+     * halve the Defense. Not here: Choice Band (0x1D), whose hold on the
+     * move is not ported. */
+    unsigned sa=x->stats[special?3:1],sd=y->stats[special?4:2];
+    if(!special&&(x->ability==AB_HUGE_POWER||x->ability==AB_PURE_POWER))sa=(sa&0x7FFFu)<<1;
+    sa=sa*(100u+type_item(xi,type))/100u;
+    if(special){
+        const int dew=b->link||b->info.soul_dew;
+        if(dew&&xi==ITEM_SOUL_DEW&&(x->species==SPECIES_LATIAS||x->species==SPECIES_LATIOS))sa=sa*150u/100u;
+        if(dew&&yi==ITEM_SOUL_DEW&&(y->species==SPECIES_LATIAS||y->species==SPECIES_LATIOS))sd=sd*150u/100u;
+        if(xi==ITEM_DEEP_SEA_TOOTH&&x->species==SPECIES_CLAMPERL)sa=(sa&0x7FFFu)<<1;
+        if(yi==ITEM_DEEP_SEA_SCALE&&y->species==SPECIES_CLAMPERL)sd=(sd&0x7FFFu)<<1;
+        if(xi==ITEM_LIGHT_BALL&&x->species==SPECIES_PIKACHU)sa=(sa&0x7FFFu)<<1;
+        if(y->ability==AB_THICK_FAT&&(type==10||type==15))sa/=2u;
+        if((x->ability==AB_PLUS&&ability_out(b,AB_MINUS))||(x->ability==AB_MINUS&&ability_out(b,AB_PLUS)))sa=sa*150u/100u;
+    }else{
+        if(yi==ITEM_METAL_POWDER&&y->species==SPECIES_DITTO)sd=(sd&0x7FFFu)<<1;
+        if(xi==ITEM_THICK_CLUB&&(x->species==SPECIES_CUBONE||x->species==SPECIES_MAROWAK))sa=(sa&0x7FFFu)<<1;
+        if(x->ability==AB_HUSTLE)sa=sa*150u/100u;
+        if(x->ability==AB_GUTS&&x->status)sa=sa*150u/100u;
+        if(y->ability==AB_MARVEL_SCALE&&y->status)sd=sd*150u/100u;
+    }
+    power=sport_power(b,type,power);
+    {static const uint8_t pinch[][2]={{AB_OVERGROW,12},{AB_BLAZE,10},{AB_TORRENT,11},{AB_SWARM,6}};
+     for(unsigned k=0;k<4;++k)if(x->ability==pinch[k][0]&&type==pinch[k][1]&&x->max_hp/3u>=x->hp)power=power*150u/100u;}
+    if(!special&&be16(mv+26)==E_EXPLOSION)sd>>=1;
+    unsigned atk=staged(sa,as),def=staged(sd,ds);
+    if(!def)def=1;
+    /* Staged attack * power * (2L/5+2) / staged defense / 50, then burn /2
+     * (physical, not with Guts), the screen of the target's own side (/3*2
+     * with two Pokemon on it in a double battle, else /2; not on a critical
+     * hit), the both-foes halving (range 4, two defenders), at least 1
+     * (physical only), +2. */
+    uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
+    if(!special&&x->status==C3_GB_BURN&&x->ability!=AB_GUTS)v/=2u;
+    unsigned side=d/2,defenders=0;
+    for(unsigned i=0;i<b->active_count;++i)defenders+=alive(b,side*2+i)!=0;
+    int doubles=b->active_count==2;
+    if(!critical&&b->screens[side][special])v=doubles&&defenders>=2?v/3u*2u:v/2u;
+    if(doubles&&mv[3]==4&&defenders>=2)v/=2u;
+    /* The special side, where Fire and Water fall: rain halves Fire and
+     * makes Water x1.5; Solar Beam (move 0x4C) is halved whenever
+     * tenkouDataBiosGetSolarFlag is 0 (rain, sandstorm, hail); sun makes
+     * Fire x1.5 and halves Water. */
+    if(w==W_RAIN){if(type==10)v/=2u;else if(type==11)v=v*15u/10u;}
+    if(id==MOVE_SOLARBEAM&&(w==W_RAIN||w==W_SAND||w==W_HAIL))v/=2u;
+    if(w==W_SUN){if(type==10)v=v*15u/10u;else if(type==11)v/=2u;}
+    /* Flash Fire's boost (status 0x3A on the attacker): Fire x1.5. */
+    if(x->flash_fire&&type==10)v=v*15u/10u;
+    if(!v&&!special)v=1;
+    return v+2u;
+}
 /* stock: 0, or for Spit Up (fn_8021C308) the Stockpile count its damage is
  * multiplied by; its script has neither a critical hit nor the random factor.
  * critical: NULL for a hit whose script never asks for one (a crash). num:
@@ -1638,7 +1772,6 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
      * hail (fn_80234A0C's type table) and double power in any weather. */
     unsigned type=mv[2];
     if(id==MOVE_WEATHER_BALL&&w){static const uint8_t ball[5]={0,10,11,5,15};type=ball[w];power*=2u;}
-    unsigned special=type>=10;
     /* fn_802274F0 skips STAB, Levitate, type effectiveness and Wonder Guard
      * for Struggle and Shadow Rush: neutral, no effectiveness message. */
     int typeless=id==STRUGGLE||id==SHADOW_RUSH;
@@ -1646,52 +1779,7 @@ static int damage(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d
     else if(num&&!effectiveness(p,type,y,num,den)){*out=0;return 1;}
     if(stock||!asked)*critical=0;
     else if(!critical_roll(b,x,y,id,mv,critical))return 0;
-    int as=x->stages[special?2:0],ds=y->stages[special?3:1];
-    if(*critical){if(as<0)as=0;if(ds>0)ds=0;}
-    /* fn_80232110's ability terms on the raw stats (before the stages) and
-     * the power: Huge Power / Pure Power x2 Attack; Thick Fat halves a Fire
-     * or Ice attacker's Sp. Atk; Hustle x1.5 Attack; Plus / Minus x1.5
-     * Sp. Atk while a Minus / Plus Pokemon is out; Guts x1.5 Attack with a
-     * status; Marvel Scale x1.5 Defense with a status; Overgrow, Blaze,
-     * Torrent, Swarm x1.5 power to Grass, Fire, Water, Bug at max HP/3 or
-     * less (pokemonIsNokoriHpFollowing); Explosion / Selfdestruct (effect
-     * 7) halve the Defense. */
-    unsigned sa=x->stats[special?3:1],sd=y->stats[special?4:2];
-    if(!special&&(x->ability==AB_HUGE_POWER||x->ability==AB_PURE_POWER))sa=(sa&0x7FFFu)<<1;
-    if(special&&y->ability==AB_THICK_FAT&&(type==10||type==15))sa/=2u;
-    if(!special&&x->ability==AB_HUSTLE)sa=sa*150u/100u;
-    if(special&&((x->ability==AB_PLUS&&ability_out(b,AB_MINUS))||(x->ability==AB_MINUS&&ability_out(b,AB_PLUS))))sa=sa*150u/100u;
-    if(!special&&x->ability==AB_GUTS&&x->status)sa=sa*150u/100u;
-    if(!special&&y->ability==AB_MARVEL_SCALE&&y->status)sd=sd*150u/100u;
-    power=sport_power(b,type,power);
-    {static const uint8_t pinch[][2]={{AB_OVERGROW,12},{AB_BLAZE,10},{AB_TORRENT,11},{AB_SWARM,6}};
-     for(unsigned k=0;k<4;++k)if(x->ability==pinch[k][0]&&type==pinch[k][1]&&x->max_hp/3u>=x->hp)power=power*150u/100u;}
-    if(!special&&be16(mv+26)==E_EXPLOSION)sd>>=1;
-    unsigned atk=staged(sa,as),def=staged(sd,ds);
-    if(!def)def=1;
-    /* fn_80232110: staged attack * power * (2L/5+2) / staged defense / 50,
-     * then burn /2 (physical, not with Guts), the screen (/3*2 with two
-     * Pokemon on the defender's side in a double battle, else /2; not on a
-     * critical hit), the both-foes halving (range 4, two defenders), at
-     * least 1 (physical only), +2. */
-    uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
-    if(!special&&x->status==C3_GB_BURN&&x->ability!=AB_GUTS)v/=2u;
-    unsigned side=d/2,defenders=0;
-    for(unsigned i=0;i<b->active_count;++i)defenders+=alive(b,side*2+i)!=0;
-    int doubles=b->active_count==2;
-    if(!*critical&&b->screens[side][special]&&a/2!=d/2)v=doubles&&defenders>=2?v/3u*2u:v/2u;
-    if(doubles&&mv[3]==4&&defenders>=2)v/=2u;
-    /* fn_80232110 (special side, where Fire and Water fall): rain halves
-     * Fire and makes Water x1.5; Solar Beam (move 0x4C) is halved whenever
-     * tenkouDataBiosGetSolarFlag is 0 (rain, sandstorm, hail); sun makes
-     * Fire x1.5 and halves Water. */
-    if(w==W_RAIN){if(type==10)v/=2u;else if(type==11)v=v*15u/10u;}
-    if(id==MOVE_SOLARBEAM&&(w==W_RAIN||w==W_SAND||w==W_HAIL))v/=2u;
-    if(w==W_SUN){if(type==10)v=v*15u/10u;else if(type==11)v/=2u;}
-    /* Flash Fire's boost (status 0x3A on the attacker): Fire x1.5. */
-    if(x->flash_fire&&type==10)v=v*15u/10u;
-    if(!v&&!special)v=1;
-    v+=2u;
+    uint32_t v=base_damage(b,a,d,id,mv,type,power,*critical);
     if(!num){*out=x->helping?v*15u/10u:v;return 1;}
     if(stock)v*=stock;
     if(*critical)v*=2u;
@@ -1938,6 +2026,19 @@ static int call_pokemon(C3GeneralBattle *b,const C3BattlePack *p,unsigned a)
     if(x->status==C3_GB_SLEEP){x->status=0;return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s woke up!",x->name);}
     return say(b,C3_GB_EVENT_MESSAGE,a,a,0,x->shadow?"%s stared back coldly.":"%s turned to look at you.",x->name);
 }
+/* A confused Pokemon's blow at itself, and Hyper Mode's (0x8037934F): Pound
+ * (move 1) at power 40 by the whole formula, its own side's Reflect too, the
+ * random factor and its own Focus Band; the bar comes before the line. */
+static int hits_itself(C3GeneralBattle *b,const C3BattlePack *p,unsigned a)
+{
+    C3GeneralMon *x=at(b,a);const uint8_t *mv=move_row(p,1);unsigned r;int band=0,how;
+    if(!mv||!roll(b,16,&r))return 0;
+    uint32_t v=base_damage(b,a,a,1,mv,0,40,0)*(85u+r)/100u;
+    if(!band_roll(b,a,&band))return 0;
+    last_stand(x,&v,band,&how);
+    bide_store(x,v,a);   /* the turn is not counted */
+    return strike(b,a,v)&&say(b,C3_GB_EVENT_MESSAGE,a,a,0,"It hurt itself in its confusion!")&&stands(b,a,a,how)&&(x->hp||faint_message(b,a));
+}
 /* Returns 1 to go on with *c (possibly another move), 2 when the action is
  * spent, 0 on an RNG failure. */
 static int hyper_before_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3GeneralCommand *c)
@@ -1972,9 +2073,7 @@ static int hyper_before_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     if(r<(cum+=n[0x0C])||r<(cum+=n[0x0D]))
         return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is ignoring your orders!",x->name)?2:0;
     if(r<(cum+=n[0x0E])){
-        unsigned atk=staged(x->stats[1],x->stages[0]),def=staged(x->stats[2],x->stages[1]);
-        uint32_t v=atk*40u*(2u*x->level/5u+2u)/(def?def:1)/50u;if(!v)v=1;v+=2u;
-        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s hit itself in its rage!",x->name)&&hurt(b,a,v,0)?2:0;
+        return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is in HYPER MODE!\nIt attacked itself!",x->name)&&hits_itself(b,p,a)?2:0;
     }
     if(r<(cum+=n[0x0F]))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is lost in thought...",x->name)?2:0;
     if(r<(cum+=n[0x10]))return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s tried to use its item, but couldn't!",x->name)?2:0;
@@ -2002,7 +2101,7 @@ static int enter_field(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);unsigned layers=b->spikes[pos/2&1u];
     if(layers&&m&&m->hp&&m->types[0]!=2&&m->types[1]!=2&&m->ability!=AB_LEVITATE){
-        if(!hurt_as(b,pos,m->max_hp/((5u-layers)*2u),0,0)||
+        if(!hurt_as(b,pos,m->max_hp/((5u-layers)*2u),0)||
            !say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by SPIKES!",who(b,pos)))return 0;
         if(!m->hp)return faint_message(b,pos);
     }
@@ -2078,10 +2177,13 @@ static int hit_roll(C3GeneralBattle *b,unsigned a,unsigned d,const uint8_t *mv,u
     unsigned base=effect==E_THUNDER&&hw==W_SUN?50u:mv[4];
     unsigned chance=base*num[st+6]/100u;
     /* fn_802284B0: Compound Eyes x1.3, then Sand Veil, then Hustle
-     * x0.8 on a physical move. */
+     * x0.8 on a physical move, then the target's item. */
     if(x->ability==AB_COMPOUND_EYES)chance=chance*130u/100u;
     if(hw==W_SAND&&y->ability==AB_SAND_VEIL)chance=chance*80u/100u;
     if(x->ability==AB_HUSTLE&&mv[2]<10)chance=chance*80u/100u;
+    /* BrightPowder and Lax Incense (soubi 0x16) on the target. */
+    if(live_item(y)==ITEM_BRIGHT_POWDER)chance=chance*90u/100u;
+    if(live_item(y)==ITEM_LAX_INCENSE)chance=chance*95u/100u;
     if(!roll(b,100,&r))return 0;
     *hit=r<chance;return 1;
 }
@@ -2114,8 +2216,8 @@ static int miss_line(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
 }
 /* Jump Kick and Hi Jump Kick (0x803768FE, fn_8021C900): their user takes
  * half of what the kick would have done to the target, without a critical
- * hit but with a damage roll of its own (and never more than Endure would
- * have let through), at least 1 and at most half the target's maximum HP.
+ * hit but with a damage roll of its own (and never more than Endure or a
+ * Focus Band, asked here too by op 07, would have let through), at least 1 and at most half the target's maximum HP.
  * A target its type cannot touch costs nothing; the line is told all the
  * same. */
 static int crash(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,uint16_t id,const uint8_t *mv,unsigned power)
@@ -2123,9 +2225,11 @@ static int crash(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigned d,
     const C3GeneralMon *x=at(b,a),*y=at(b,d);uint32_t v=0;unsigned num,den;
     if(!damage(b,p,a,d,id,mv,power,0,&v,NULL,&num,&den))return 0;
     if(num){
-        if(y->protect==2&&v>=y->hp)v=y->hp-1u;
+        int band=0,how;
+        if(!band_roll(b,d,&band))return 0;
+        last_stand(y,&v,band,&how);
         v=v/2u?v/2u:1u;if(v>y->max_hp/2u)v=y->max_hp/2u;
-        if(v&&!hurt_as(b,a,v,0,0))return 0;}
+        if(v&&!hurt_as(b,a,v,0))return 0;}
     return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s kept going and\ncrashed!",who(b,a))&&(x->hp||faint_message(b,a));
 }
 /* A miss: Rollout's lock ends (fn_80217E20), Fury Cutter's count resets
@@ -2233,10 +2337,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!--x->confusion){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s snapped out of confusion!",who(b,a)))return 0;}
         else{
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is confused!",who(b,a))||!roll(b,2,&r))return 0;
-            if(!r){unsigned atk=staged(x->stats[1],x->stages[0]),def=staged(x->stats[2],x->stages[1]);
-                uint32_t v=((2u*x->level/5u+2u)*40u*atk/(def?def:1))/50u+2u;
-                bide_store(x,v,a);   /* the turn is not counted */
-                return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"It hurt itself in its confusion!")&&hurt(b,a,v,0);}
+            if(!r)return hits_itself(b,p,a);
         }
     }
     if(x->status==C3_GB_PARALYSIS){
@@ -2481,7 +2582,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         unsigned d=one[0];C3GeneralMon *y=at(b,d);
         if(!y||(y->vanish&&y->locked_by!=a+1u)||y->cursed)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
         plays(b,told,a,d,id);landing_start(b,land,d);y->cursed=1;
-        if(!hurt_as(b,a,x->max_hp/2u,0,0))return 0;
+        if(!hurt_as(b,a,x->max_hp/2u,0))return 0;
         uint32_t first=b->event_count;   /* its second op 09: after the user's bar */
         if(
            !say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s cut its own HP and\nlaid a CURSE on %s!",who(b,a),who(b,d)))return 0;
@@ -2499,7 +2600,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if(!k)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But there was no target...");
         unsigned d=one[0];C3GeneralMon *y=at(b,d);int guarded=y->protect==1&&mv[7];
         if(!guarded&&y->stages[0]<=-6&&y->stages[2]<=-6)return say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!");
-        if(!hurt_as(b,a,x->hp,0,0))return 0;
+        if(!hurt_as(b,a,x->hp,0))return 0;
         if(guarded){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s protected itself!",who(b,d)))return 0;}
         else{int low0=at_floor(b,d,0),low2=at_floor(b,d,2);
             plays(b,told,a,d,id);
@@ -2590,7 +2691,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * for Attack +6 from any lower stage. No roll. 0x75CB. */
         case E_BELLY_DRUM:{unsigned half=x->max_hp/2u?x->max_hp/2u:1u,before;int was=x->stages[0];
             if(was>=6||x->hp<=half)return fails(b,told,a);
-            x->stages[0]=6;if(!hurt_as(b,a,half,0,0))return 0;
+            x->stages[0]=6;if(!hurt_as(b,a,half,0))return 0;
             before=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s cut its own HP and\nmaximized ATTACK!",who(b,a)))return 0;
             if(b->event_count>before){b->events[before].stat=0;b->events[before].stat_delta=(int8_t)(6-was);}
@@ -2884,10 +2985,12 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * weather leave alone: under the row's 30 + the levels' difference
          * from 1..100, and never against a higher level (0x75AD). A user
          * locked on to the target needs the level alone. */
+        int band=0,how=0;
         if(effect==E_OHKO){unsigned en,ed;int able=x->level>=y->level,hit=able;
             if(levitates(y,mv[2])){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s makes Ground moves miss with Levitate!",who(b,d)))return 0;continue;}
             if(wonder_guards(b,p,y,id,mv)){if(!wonder_line(b,a,d))return 0;continue;}
             if(!effectiveness(p,mv[2],y,&en,&ed)){if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It doesn't affect %s...",who(b,d)))return 0;continue;}
+            if(!band_roll(b,d,&band))return 0;
             if(y->ability==AB_STURDY){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"%s was protected by Sturdy!",who(b,d)))return 0;continue;}
             if(!sure){if(!roll(b,100,&r))return 0;hit=able&&r+1u<mv[4]+(unsigned)x->level-y->level;}
             if(!hit){if(!(able?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack missed!",who(b,a)):
@@ -2928,11 +3031,13 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 if(!critical_roll(b,x,y,id,mv,&critical)||!roll(b,16,&r))return 0;
                 if(critical)v*=2u;
                 v=v*(100u-r)/100u;if(!v)v=1;
+                if(!band_roll(b,d,&band))return 0;
+                last_stand(y,&v,band,&how);
                 ++strikes;plays(b,told,a,d,id);bide_store(y,v,a);
                 uint32_t first=b->event_count;
-                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack!",m->name)||!hurt_as(b,d,v,1,0))return 0;
+                if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack!",m->name)||!strike(b,d,v))return 0;
                 part(b,first,a,d,id);
-                if(critical&&!tells(b,a,d,"A critical hit!"))return 0;
+                if((critical&&!tells(b,a,d,"A critical hit!"))||!stands(b,a,d,how))return 0;
                 y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
                 if(!(down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged)))return 0;
                 if(down==2){taken=1;break;}
@@ -3207,14 +3312,15 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         for(unsigned h=0;h<hits&&y->hp&&(x->hp||taken)&&(x->status!=C3_GB_SLEEP||dozing);++h){
             if(triple&&h){int hit;if(!hit_roll(b,a,d,mv,effect,&hit))return 0;if(!hit)break;}
             uint32_t hv=v;if(h&&!(effect==E_OHKO)){int cr;unsigned nn,dd;if(!damage(b,p,a,d,id,mv,triple?power*(h+1u):power,0,&hv,&cr,&nn,&dd))return 0;critical=cr;num=nn;den=dd;}   /* the last strike's line */
+            if(effect!=E_OHKO&&!band_roll(b,d,&band))return 0;
+            last_stand(y,&hv,band,&how);
             if(effect==E_FALSE_SWIPE&&hv>=y->hp)hv=y->hp-1u;
             unsigned before=y->hp;
             bide_store(y,hv,a);
-            /* False Swipe on 1 HP takes nothing (hurt_as takes at least 1):
-             * the bar stays. The critical line follows the bar (0x80375F9C:
+            /* A hit held off at 1 HP takes nothing: the bar stays. The critical line follows the bar (0x80375F9C:
              * 0B 12, then 0D). */
             uint32_t first=b->event_count;
-            if(!(hv||effect!=E_FALSE_SWIPE?hurt_as(b,d,hv,1,0):set_hp(b,d,y->hp)))return 0;
+            if(!strike(b,d,hv))return 0;
             if(!parted)part(b,first,a,d,id);
             parted=0;
             if(critical&&!tells(b,a,d,"A critical hit!"))return 0;
@@ -3227,10 +3333,12 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(hits>1&&before>y->hp&&!rage_builds(b,a,d))return 0;
             if(hits==1)struck=before>y->hp;
             if(hits>1&&!after_hit(b,a,d,mv[6]&&before>y->hp,hue_of(b,id,mv,before>y->hp)))return 0; /* each strike touches */
-            if(triple&&y->protect==2&&hv>=before)break;
+            /* Endure's mark ends the series (0x803764DB), the band's does not. */
+            if(how==1)break;
         }
         if(landed){met=d;contact=struck&&mv[6]&&a!=d;hue=hue_of(b,id,mv,struck);}
         /* The result message (op 0F) comes before the count (0x8037652D). */
+        if(landed&&!stands(b,a,d,how))return 0;
         if(effect==E_OHKO&&!y->hp&&!tells(b,a,d,"It's a one-hit KO!"))return 0;
         if(num>den&&!tells(b,a,d,"It's super effective!"))return 0;
         if(num<den&&!tells(b,a,d,"It's not very effective..."))return 0;
@@ -3243,7 +3351,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * Liquid Ooze; Dream Eater's (0x80376243) does not ask. */
         if((effect==E_ABSORB||effect==E_DREAM_EATER)&&x->hp&&landed){unsigned share=dealt_total/2u?dealt_total/2u:1u;
             int ooze=effect==E_ABSORB&&y->ability==AB_LIQUID_OOZE;
-            if(!(ooze?hurt_as(b,a,share,0,0):set_hp(b,a,x->hp+share)))return 0;
+            if(!(ooze?hurt_as(b,a,share,0):set_hp(b,a,x->hp+share)))return 0;
             if(!(ooze?say(b,C3_GB_EVENT_MESSAGE,a,d,0,"It sucked up the LIQUID OOZE!"):
                  say(b,C3_GB_EVENT_MESSAGE,a,d,0,effect==E_ABSORB?"%s had its energy\ndrained!":"%s's dream was eaten!",who(b,d))))return 0;
             if(!x->hp&&!faint_message(b,a))return 0;}
@@ -3263,7 +3371,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
         if((effect==E_RECOIL||effect==E_DOUBLE_EDGE)&&x->hp&&dealt_total&&(x->ability!=AB_ROCK_HEAD||id==STRUGGLE||id==SHADOW_RUSH)){
             unsigned rv=dealt_total/(effect==E_RECOIL?4u:3u);
             if(id==SHADOW_RUSH){if(!roll(b,3,&r))return 0;rv=x->max_hp/16u+r;rv=rv?rv-1u:0;}
-            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is hit with recoil!",who(b,a))||!hurt(b,a,rv?rv:1,0))return 0;}
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s is hit with recoil!",who(b,a))||!hurt(b,a,rv?rv:1))return 0;}
         if(landed){int down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged);if(!down)return 0;
             if(down==2){taken=1;met=NO_MON;contact=0;struck=0;hue=0;continue;}}
         if(landed)move_landed(b,p,a,d,chosen,id,move_type(b,id,mv));
@@ -3364,7 +3472,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(!say(b,C3_GB_EVENT_MESSAGE,a,q,0,"%s got free of %s's %s!",who(b,a),who(b,q),mn))return 0;}
         if(x->seeded_by){x->seeded_by=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s shed LEECH SEED!",who(b,a)))return 0;}
         if(b->spikes[a/2]){b->spikes[a/2]=0;if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s blew away SPIKES!",who(b,a)))return 0;}}
-    if(effect==E_EXPLOSION&&x->hp){x->hp=1;if(!hurt(b,a,1,0))return 0;}
+    if(effect==E_EXPLOSION&&x->hp){x->hp=1;if(!hurt(b,a,1))return 0;}
     if(effect==E_RECHARGE&&x->hp&&dealt_total)x->recharge=1;
     if(effect==E_OVERHEAT&&x->hp&&dealt_total&&!change_stage(b,a,2,-2))return 0;
     if(effect==E_SUPERPOWER&&x->hp&&dealt_total&&(!change_stage(b,a,0,-1)||!change_stage(b,a,1,-1)))return 0;
@@ -3506,7 +3614,8 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     if(be16(mv+26)==E_FUTURE_SIGHT){uint32_t v=0;   /* Damage148: what it would store */
         return damage(b,p,a,d,id,mv,be16(mv+22),0,&v,NULL,NULL,NULL)?v:0;}
     if(be16(mv+26)==E_PAIN_SPLIT)return y->hp-((unsigned)x->hp+y->hp)/2u;
-    unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num,den,type=mv[2],special=type>=10;
+    unsigned power=(unsigned)(int16_t)be16(mv+22),effect=be16(mv+26),num=1,den=1,type=mv[2];
+    const int typeless=id==STRUGGLE||id==SHADOW_RUSH;   /* fn_802274F0 passes both by */
     if(!power)return 0;
     if(kick)power=kick;
     /* fightTrainerAiWazaDamage089 / 144 / 026 / 081 give 0, 088 the level, 189 the HP
@@ -3520,7 +3629,7 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     if(effect==E_LEVEL_DAMAGE)return x->level;
     if(effect==E_OHKO)return y->hp;   /* 038 */
     /* Super Fang (040) is worked out as the move of power 1 it is. */
-    if((id!=STRUGGLE&&id!=SHADOW_RUSH&&levitates(y,type))||wonder_guards(b,p,y,id,mv)||!effectiveness(p,type,y,&num,&den))return 0;
+    if(!typeless&&(levitates(y,type)||wonder_guards(b,p,y,id,mv)||!effectiveness(p,type,y,&num,&den)))return 0;
     if(effect==E_MAGNITUDE)power=70;
     if(effect==E_PRESENT)power=40;
     if(effect==E_FLAIL)power=flail_power(x);
@@ -3532,20 +3641,9 @@ static uint32_t ai_damage_at(C3GeneralBattle *b,const C3BattlePack *p,unsigned a
     if(effect==E_STOMP&&y->minimized)power*=2u;
     if(effect==E_ROLLOUT&&x->curled)power*=2u;   /* Damage117: Defense Curl only, not the count */
     if(doubled_on(y->vanish,id,effect))power*=2u;
-    power=sport_power(b,type,power);
-    unsigned atk=staged(x->stats[special?3:1],x->stages[special?2:0]),def=staged(y->stats[special?4:2],y->stages[special?3:1]);
-    if(!def)def=1;
-    uint32_t v=atk*power*(2u*x->level/5u+2u)/def/50u;
-    if(!special&&x->status==C3_GB_BURN)v/=2u;
-    unsigned side=d/2,defenders=0;
-    for(unsigned i=0;i<b->active_count;++i)defenders+=alive(b,side*2+i)!=0;
-    int doubles=b->active_count==2;
-    if(b->screens[side][special]&&a/2!=d/2)v=doubles&&defenders>=2?v/3u*2u:v/2u;
-    if(doubles&&mv[3]==4&&defenders>=2)v/=2u;
-    if(!v&&!special)v=1;
-    v+=2u;
+    uint32_t v=base_damage(b,a,d,id,mv,type,power,0);
     if(x->charged&&type==13)v*=2u;
-    if(type==x->types[0]||type==x->types[1])v=v*3u/2u;
+    if(!typeless&&(type==x->types[0]||type==x->types[1]))v=v*3u/2u;
     /* fightTrainerAiWazaDamage161: Spit Up by the stock, one when unseen. */
     if(effect==E_SPIT_UP&&see&&x->stockpile)v*=x->stockpile;
     /* fightTrainerAiWazaDamage128: Pursuit always counts double. */
@@ -3695,7 +3793,6 @@ static const struct AiSky{uint8_t effect,weather;uint16_t code;uint8_t types[3],
     {E_RAIN_DANCE,W_RAIN,0x14E,{11,11,11},{AB_SWIFT_SWIM,AB_RAIN_DISH}},
     {E_SANDSTORM,W_SAND,0x15B,{5,4,8},{AB_SAND_VEIL,AB_SAND_VEIL}},
     {E_HAIL,W_HAIL,0x156,{15,15,15},{0,0}}};
-#define SPECIES_CASTFORM 385u
 #define SPECIES_SHEDINJA 303u
 /* The status moves' value functions. */
 static int32_t ai_rate_status(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,unsigned pos,unsigned target,
@@ -5103,11 +5200,13 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         if(!num){if(!say(b,C3_GB_EVENT_MESSAGE,q,pos,0,"It doesn't affect %s...",who(b,pos)))return 0;continue;}
         plays(b,told,q,pos,MOVE_PURSUIT);
         /* No Counter / Mirror Coat record: leaving the field clears it. */
-        unsigned before=y->hp;
+        unsigned before=y->hp;int band=0,how;
+        if(!band_roll(b,pos,&band))return 0;
+        last_stand(y,&v,band,&how);
         uint32_t first=b->event_count;
-        if(!hurt_as(b,pos,v,1,0))return 0;
+        if(!strike(b,pos,v))return 0;
         part(b,first,q,pos,MOVE_PURSUIT);
-        if(critical&&!tells(b,q,pos,"A critical hit!"))return 0;
+        if((critical&&!tells(b,q,pos,"A critical hit!"))||!stands(b,q,pos,how))return 0;
         if(num>den&&!tells(b,q,pos,"It's super effective!"))return 0;
         if(num<den&&!tells(b,q,pos,"It's not very effective..."))return 0;
         if(!y->hp){if(!faint_message(b,pos))return 0;
@@ -5260,7 +5359,10 @@ static int future_lands(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRu
         if(hit)part(b,first,by,d,b->future_move[d]);   /* playanimation 0x12, 0x13 */
         if(!hit){if(!say(b,C3_GB_EVENT_MESSAGE,d,d,0,"But it failed!"))return 0;continue;}
         if(!roll(b,16,&r))return 0;
-        if(!hurt_as(b,d,b->future_damage[d]*(85u+r)/100u,0,0)||(!y->hp&&!faint_message(b,d))||!rage_builds(b,by,d))return 0;
+        uint32_t v=b->future_damage[d]*(85u+r)/100u;int band=0,how;
+        if(!band_roll(b,d,&band))return 0;
+        last_stand(y,&v,band,&how);
+        if(!strike(b,d,v)||!stands(b,by,d,how)||(!y->hp&&!faint_message(b,d))||!rage_builds(b,by,d))return 0;
         const int s=faint_check(b,p,run,NULL);if(s!=1)return s;}
     return 1;
 }
@@ -5318,7 +5420,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
                 immune|=w==W_SAND?(t==4||t==5||t==8):t==15;}
             if(immune)continue;
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,w==W_SAND?"%s is buffeted by the sandstorm!":"%s is stricken by HAIL!",who(b,pos))||
-               !hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u,0))return 0;
+               !hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u))return 0;
         }
     }
     for(unsigned k=0;k<4;++k){unsigned pos=ary[k];C3GeneralMon *m=pos<4?at(b,pos):NULL;
@@ -5353,20 +5455,20 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
          * position, if it is out; Liquid Ooze (0x40) hurts it instead. */
         if(m->seeded_by&&alive(b,m->seeded_by-1u)){unsigned q=m->seeded_by-1u,v=m->max_hp/8u?m->max_hp/8u:1u;
             if(v>m->hp)v=m->hp;
-            if(!say(b,C3_GB_EVENT_MESSAGE,pos,q,0,"%s's health is sapped by LEECH SEED!",who(b,pos))||!hurt_as(b,pos,v,0,0))return 0;
-            if(m->ability==AB_LIQUID_OOZE){if(!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"It sucked up the LIQUID OOZE!")||!hurt(b,q,v,0))return 0;}
+            if(!say(b,C3_GB_EVENT_MESSAGE,pos,q,0,"%s's health is sapped by LEECH SEED!",who(b,pos))||!hurt_as(b,pos,v,0))return 0;
+            if(m->ability==AB_LIQUID_OOZE){if(!say(b,C3_GB_EVENT_MESSAGE,q,q,0,"It sucked up the LIQUID OOZE!")||!hurt(b,q,v))return 0;}
             else heal(b,q,v);
             if(!m->hp){if(!faint_message(b,pos))return 0;continue;}}
         if(m->status==C3_GB_POISON||m->status==C3_GB_BURN){
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by its %s!",who(b,pos),m->status==C3_GB_BURN?"burn":"poison")||
-               !hurt(b,pos,m->max_hp/8u,0))return 0;}
+               !hurt(b,pos,m->max_hp/8u))return 0;}
         else if(m->status==C3_GB_TOXIC){if(m->toxic_count<15)++m->toxic_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by poison!",who(b,pos))||
-               !hurt(b,pos,(m->max_hp/16u?m->max_hp/16u:1u)*m->toxic_count,0))return 0;}
+               !hurt(b,pos,(m->max_hp/16u?m->max_hp/16u:1u)*m->toxic_count))return 0;}
         if(!m->hp)continue;
         /* Curse (fn_80230568 :7271): max HP/4, the bar before 0x75C3. */
         if(m->cursed){
-            if(!hurt_as(b,pos,m->max_hp/4u,0,0)||!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is afflicted by\nthe CURSE!",who(b,pos)))return 0;
+            if(!hurt_as(b,pos,m->max_hp/4u,0)||!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is afflicted by\nthe CURSE!",who(b,pos)))return 0;
             if(!m->hp){if(!faint_message(b,pos))return 0;continue;}}
         /* A bind (fn_80230568, after Curse): max HP/16 for its 2..5 turns
          * (0x758E), then freed the turn after (0x758F). */
@@ -5374,7 +5476,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
             if(m->bound_count>=m->bound_turns){m->bound_by=0;m->bound_move=0;m->bound_turns=0;m->bound_count=0;
                 if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s was freed from %s!",who(b,pos),mn))return 0;}
             else{++m->bound_count;
-                if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by %s!",who(b,pos),mn)||!hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u,0))return 0;
+                if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by %s!",who(b,pos),mn)||!hurt(b,pos,m->max_hp/16u?m->max_hp/16u:1u))return 0;
                 if(!m->hp)continue;}}
         /* Uproar (fn_80230568 :7310, after bind): every sleeper out but a
          * Soundproof one wakes (0x759F); then the count; a turn the user
@@ -5429,7 +5531,7 @@ static int perish_counts(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnR
     while(run->step<4){unsigned pos=run->ending[run->step++];C3GeneralMon *m=pos<4?at(b,pos):NULL;
         if(!m||!m->hp||!m->perish)continue;
         unsigned left=--m->perish;
-        if(!left&&!hurt_as(b,pos,m->hp,0,0))return 0;
+        if(!left&&!hurt_as(b,pos,m->hp,0))return 0;
         if(!say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s's PERISH count fell\nto %u!",who(b,pos),left)||(!left&&!faint_message(b,pos)))return 0;
         const int s=faint_check(b,p,run,NULL);if(s!=1)return s;}
     return 1;

@@ -47,7 +47,7 @@ static void check_log(const C3GeneralBattle *b, const C3BattlePack *p)
         /* The strike's own lines are told beside the half, and only they; the
          * count comes after the result (0x8037652D). */
         const int count = !strncmp(e->text, "Hit ", 4);
-        CHECK(e->beside == (!strcmp(e->text, "A critical hit!") || count || !strcmp(e->text, "It's super effective!") || !strcmp(e->text, "It's not very effective...") || !strcmp(e->text, "It's a one-hit KO!")));
+        CHECK(e->beside == (!strcmp(e->text, "A critical hit!") || count || !strcmp(e->text, "It's super effective!") || !strcmp(e->text, "It's not very effective...") || !strcmp(e->text, "It's a one-hit KO!") || strstr(e->text, " ENDURED the hit!") || strstr(e->text, " hung on by\nusing its ")));
         if (count && i + 1 < b->event_count) CHECK(!strstr(e[1].text, "effective"));
         if (!e->part_by) { CHECK(!e->part_move && !e->part_at); continue; }
         CHECK(e->part_by <= 4 && e->part_at < 4 && e->part_move);
@@ -5451,6 +5451,7 @@ static void y_rough(C3GeneralBattle *b) { mark(b)->ability = 0x18; lead(b)->hp =
 static void y_rage(C3GeneralBattle *b) { mark(b)->rage = 1; }
 static void y_aimed(C3GeneralBattle *b) { mark(b)->locked_by = 1; mark(b)->locked_turns = 2; }
 static void y_single(C3GeneralBattle *b) { b->active_count = 1; w_floor(b); }
+static void y_banded(C3GeneralBattle *b) { q_shield(b); mark(b)->held_item = 196; mark(b)->hp = (uint16_t)y_hp; }
 static void y_soft(C3GeneralBattle *b) { mark(b)->types[0] = mark(b)->types[1] = 13; }
 static unsigned y_kicks(const C3GeneralBattle *b, unsigned hit[3])
 {
@@ -5498,6 +5499,13 @@ static void check_kicks(C3GeneralBattle *b)
     y_more = y_last; own_turn(b, 7764, 136, 150, y_plain, idle); CHECK(!lead(b)->hp && text_at(b, "crashed!") > 0 && text_at(b, "HERO fainted!") > text_at(b, "crashed!") && count_text(b, "fainted!", -1) == 1);
     y_more = y_endures; y_hp = 21; own_turn(b, 7765, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 - 10);
     y_hp = 1; own_turn(b, 7766, 136, 150, y_plain, idle); CHECK(lead(b)->hp == 999 - 1);
+    /* Op 07 (0x80376944) asks a Focus Band too: a second draw, and one time
+     * in ten the kick is held to 20, half of it 10. */
+    y_more = y_banded; y_hp = 21; CHECK(own_draws(b, 7767, 136, 150, y_plain) == 2);
+    {   unsigned held = 0;
+        for (uint32_t k = 0; k < 200; ++k) { own_turn(b, spread(k), 136, 150, y_plain, idle); held += lead(b)->hp == 999 - 10; }
+        CHECK(held >= 8 && held <= 36);
+    }
     /* A Ghost: guarded or hidden the line alone; missed or not, no crash. */
     static const Prep pale[] = {y_ghost_shield, y_ghost_gone, p_ghost, y_ghost_floor};
     for (unsigned i = 0; i < 4; ++i) for (uint32_t k = 0; k < 12; ++k) {
@@ -7917,6 +7925,136 @@ static void check_shield(C3GeneralBattle *b)
         sh_set(b, 10120, 182, 1, 182); c3_general_battle_mirror(b, &m); CHECK(c3_general_battle_hash(&m) == c3_general_battle_hash(&m)); const uint64_t h = c3_general_battle_hash(b); lead(b)->shielded = 2; CHECK(c3_general_battle_hash(b) != h); }
 }
 
+/* Held items in the hit check, the critical check and the damage. A hit with
+ * the item equals the same draws without it on the stat it stands for. */
+static struct { uint16_t item, species, stat; uint8_t foe, special, off; } hi;
+static void hi_bare(C3GeneralBattle *b)
+{
+    lead(b)->stats[1] = lead(b)->stats[3] = 217; mark(b)->stats[2] = mark(b)->stats[4] = 131;
+    mark(b)->types[0] = mark(b)->types[1] = 9; lead(b)->types[0] = lead(b)->types[1] = 9;
+    b->info.soul_dew = !hi.off;
+}
+static void hi_item(C3GeneralBattle *b)
+{
+    C3GeneralMon *m; hi_bare(b); m = hi.foe ? mark(b) : lead(b);
+    m->held_item = hi.item; if (hi.species) m->species = hi.species;
+}
+static void hi_stat(C3GeneralBattle *b)
+{
+    hi_bare(b); (hi.foe ? mark(b) : lead(b))->stats[(hi.special ? 3 : 1) + hi.foe] = hi.stat;
+}
+static void hi_gone(C3GeneralBattle *b) { hi_item(b); (hi.foe ? mark(b) : lead(b))->knocked_off = 1; }
+static void hi_same(C3GeneralBattle *b, uint16_t move, Prep one, Prep two)
+{
+    for (uint32_t k = 0; k < 6; ++k) {
+        unsigned v = hit_with(b, spread(k), move, one); const unsigned long long n = b->rng.draws;
+        CHECK(v > 0 && hit_with(b, spread(k), move, two) == v && b->rng.draws == n);
+    }
+}
+static unsigned hi_hp; static uint16_t hi_own; static uint8_t hi_protect;
+static void hi_frail(C3GeneralBattle *b) { hi_bare(b); mark(b)->hp = (uint16_t)hi_hp; mark(b)->protect = hi_protect; mark(b)->held_item = hi_own; strcpy(mark(b)->item_name, hi_own ? "FOCUS BAND" : ""); }
+static void hi_dizzy(C3GeneralBattle *b) { hi_item(b); lead(b)->confusion = 5; lead(b)->stats[2] = 131; if (hi.off) b->screens[0][0] = 5; }
+static void hi_dizzy_stat(C3GeneralBattle *b) { hi_bare(b); lead(b)->confusion = 5; lead(b)->stats[1] = hi.stat; lead(b)->stats[2] = 131; }
+static void hi_dizzy_frail(C3GeneralBattle *b) { hi_dizzy_stat(b); lead(b)->hp = 3; lead(b)->held_item = 196; }
+static unsigned hi_self(const C3GeneralBattle *b)
+{
+    for (uint32_t i = 0; i < b->event_count; ++i) if (b->events[i].kind == C3_GB_EVENT_HP && b->events[i].target == 0 && !b->events[i].part_by) return b->events[i].damage;
+    return 0;
+}
+static void hi_eyes(C3GeneralBattle *b) { hi_bare(b); mark(b)->held_item = hi.item; }
+static void hi_crit(C3GeneralBattle *b) { hi_item(b); b->info.critical = 1; }
+static void check_held_items(C3GeneralBattle *b)
+{
+    static const uint8_t of[18][3] = {{188, 6, 10}, {199, 8, 10}, {203, 4, 10}, {204, 5, 10}, {205, 12, 10}, {206, 17, 10}, {207, 1, 10}, {208, 13, 10}, {209, 11, 10},
+        {210, 2, 10}, {211, 3, 10}, {212, 15, 10}, {213, 7, 10}, {214, 14, 10}, {215, 10, 10}, {216, 16, 10}, {217, 0, 10}, {220, 11, 5}};
+    for (unsigned i = 0; i < 18; ++i) {
+        memset(&hi, 0, sizeof hi); hi.item = of[i][0]; hi.special = of[i][1] >= 10; hi.stat = (uint16_t)(217u * (100u + of[i][2]) / 100u);
+        typed_row(153, 0, 120, of[i][1], 0, 0); hi_same(b, 153, hi_item, hi_stat);
+        CHECK(hit_with(b, 200, 153, hi_item) > hit_with(b, 200, 153, hi_bare));
+        hi_same(b, 153, hi_gone, hi_bare);   /* knocked off */
+        typed_row(153, 0, 120, of[i][1] == 6 ? 5 : 6, 0, 0); hi_same(b, 153, hi_item, hi_bare);   /* another type */
+    }
+    /* The ones for a species: who holds it, its number and what its stat
+     * becomes; nothing on the other side of the formula or for another. */
+    static const struct { uint16_t item, species; uint8_t foe, special; uint16_t stat; } own[] = {
+        {191, 407, 0, 1, 325}, {191, 408, 0, 1, 325}, {191, 407, 1, 1, 196}, {191, 408, 1, 1, 196}, {192, 373, 0, 1, 434}, {193, 373, 1, 1, 262},
+        {202, 25, 0, 1, 434}, {223, 132, 1, 0, 262}, {224, 104, 0, 0, 434}, {224, 105, 0, 0, 434}};
+    for (unsigned i = 0; i < sizeof own / sizeof *own; ++i) {
+        memset(&hi, 0, sizeof hi); hi.item = own[i].item; hi.species = own[i].species; hi.foe = own[i].foe; hi.special = own[i].special; hi.stat = own[i].stat;
+        typed_row(153, 0, 120, hi.special ? 16 : 1, 0, 0); hi_same(b, 153, hi_item, hi_stat); hi_same(b, 153, hi_gone, hi_bare);
+        if (hi.item == 191) { hi.off = 1; hi_same(b, 153, hi_item, hi_bare); hi.off = 0; }
+        else { hi.foe ^= 1; hi_same(b, 153, hi_item, hi_bare); hi.foe ^= 1; }
+        typed_row(153, 0, 120, hi.special ? 1 : 16, 0, 0); hi_same(b, 153, hi_item, hi_bare);
+        typed_row(153, 0, 120, hi.special ? 16 : 1, 0, 0); hi.species = 30; hi_same(b, 153, hi_item, hi_bare);
+    }
+    {   /* Critical hits: 1 in 16, 8, 4: none, the lens, the two that are a species' own. */
+        static const struct { uint16_t item, species, lo, hi; } c[] = {{0, 0, 10, 45}, {198, 0, 48, 100}, {222, 113, 110, 180}, {225, 83, 110, 180}, {222, 83, 10, 45}, {225, 113, 10, 45}};
+        typed_row(153, 0, 40, 1, 0, 0);
+        for (unsigned i = 0; i < 6; ++i) { unsigned n = 0;
+            memset(&hi, 0, sizeof hi); hi.item = c[i].item; hi.species = c[i].species;
+            for (uint32_t k = 0; k < 480; ++k) { hit_with(b, spread(k), 153, hi_crit); n += count_text(b, "A critical hit!", 2) != 0; }
+            CHECK(n >= c[i].lo && n <= c[i].hi);
+        }
+    }
+    {   /* BrightPowder 90, Lax Incense 95 in a hundred on the target: each miss
+         * without one stays a miss. */
+        unsigned miss[3] = {0};
+        typed_row(153, 0, 40, 1, 0, 100);
+        for (uint32_t k = 0; k < 400; ++k) for (unsigned i = 0; i < 3; ++i) { hi.item = i == 0 ? 0 : i == 1 ? 221 : 179; miss[i] += hit_with(b, spread(k), 153, hi_eyes) == 0; }
+        CHECK(!miss[0] && miss[1] >= 8 && miss[1] <= 34 && miss[2] >= 24 && miss[2] <= 58 && miss[2] > miss[1]);
+    }
+    /* Endure: 1 HP and its line, after the critical one and before the
+     * type's; a set amount and a one-hit KO too. */
+    memset(&hi, 0, sizeof hi); hi_protect = 2; hi_own = 0;
+    typed_row(153, 0, 120, 1, 0, 0); typed_row(154, 130, 1, 1, 0, 0); typed_row(155, 38, 1, 1, 0, 30); typed_row(156, 101, 40, 1, 0, 0); typed_row(157, 29, 40, 1, 0, 0); typed_row(158, 44, 40, 1, 0, 0);
+    for (unsigned i = 0; i < 4; ++i) for (hi_hp = 1; hi_hp <= 20; hi_hp += 19) { unsigned seen = 0;
+        for (uint32_t k = 0; k < 12; ++k) { hit_with(b, spread(k), (uint16_t)(153 + i), hi_frail);
+            const int at = text_at(b, "Foe FOE ENDURED the hit!");
+            if (at < 0) { CHECK(i == 2 && mark(b)->hp == hi_hp); continue; }
+            ++seen; CHECK(at > 0 && b->events[at - 1].kind == C3_GB_EVENT_HP && mark(b)->hp == 1 && text_at(b, "one-hit KO") < 0 && text_at(b, "fainted!") < 0 && b->events[at - 1].damage == hi_hp - 1u);
+        }
+        CHECK(i == 2 ? seen > 0 : seen == 12);
+    }
+    hi_hp = 500; hit_with(b, 5, 153, hi_frail); CHECK(mark(b)->hp < 500 && text_at(b, "ENDURED") < 0);
+    /* Endure ends a series, at its first hit here; the band does not. */
+    hi_hp = 5;
+    for (uint32_t k = 0; k < 12; ++k) for (uint16_t id = 157; id <= 158; ++id) {
+        hit_with(b, spread(k), id, hi_frail); const int at = text_at(b, "Hit 1 time(s)!");
+        CHECK(at > 0 && text_at(b, "ENDURED") == at - 1 && mark(b)->hp == 1);
+    }
+    hi_protect = 0; hi_own = 196;
+    {   unsigned held = 0, on = 0, waits = 0;
+        for (uint32_t k = 0; k < 400; ++k) { hi_hp = 20;
+            hit_with(b, spread(k), 153, hi_frail); const int at = text_at(b, "Foe FOE hung on by\nusing its FOCUS BAND!"), one = mark(b)->hp == 1;
+            CHECK((at > 0) == one && one == (text_at(b, "fainted!") < 0)); held += (unsigned)one;
+            hit_with(b, spread(k), 157, hi_frail);
+            if (text_at(b, "hung on by") > 0) { const int n = text_at(b, "time(s)!"); CHECK(n == text_at(b, "hung on by") + 1 && mark(b)->hp == 1); on += b->events[n].text[4] > '1'; ++waits; }
+        }
+        /* 10 in a hundred: 400 fixed seeds, pinned. */
+        CHECK(held == 38 && waits && on == waits);
+        /* One more draw for every hit it could be asked for, lethal or not. */
+        hi_hp = 900; hit_with(b, 9, 153, hi_frail); const unsigned long long with = b->rng.draws;
+        hi_own = 0; hit_with(b, 9, 153, hi_frail); CHECK(b->rng.draws + 1 == with);
+    }
+    {   /* A confused Pokemon's blow at itself: the whole formula with its item
+         * and its own Reflect, a random factor, the bar before the line. */
+        unsigned hits = 0, least = 999, most = 0, kept = 0; const uint32_t top = 238u * 40u * 22u / 131u / 50u + 2u;
+        typed_row(153, 0, 40, 1, 0, 0); memset(&hi, 0, sizeof hi); hi.item = 217; hi.stat = 238;
+        for (uint32_t k = 0; k < 400; ++k) {
+            hi.off = 0; hit_with(b, spread(k), 153, hi_dizzy); const int at = text_at(b, "It hurt itself in its confusion!");
+            if (at < 0) continue;
+            const unsigned v = hi_self(b);
+            CHECK(b->events[at - 1].kind == C3_GB_EVENT_HP && text_at(b, "HERO fainted!") < 0); ++hits; if (v < least) least = v;
+            if (v > most) most = v;
+            hit_with(b, spread(k), 153, hi_dizzy_stat); CHECK(hi_self(b) == v);
+            hi.off = 1; hit_with(b, spread(k), 153, hi_dizzy); const unsigned half = hi_self(b); CHECK(half >= (top / 3u * 2u) * 85u / 100u && half < v); hi.off = 0;
+            hit_with(b, spread(k), 153, hi_dizzy_frail); const int hung = text_at(b, "HERO hung on by\nusing its FOCUS BAND!");
+            /* A foe strikes later on. */
+            CHECK(hung < 0 ? hi_self(b) > 3 && text_at(b, "HERO fainted!") > 0 : hi_self(b) == 2 && b->events[hung - 1].text[0] == 'I'); kept += hung >= 0;
+        }
+        CHECK(hits >= 100 && least == top * 85u / 100u && most == top && kept);
+    }
+}
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -8093,7 +8231,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

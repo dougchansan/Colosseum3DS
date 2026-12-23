@@ -1096,11 +1096,16 @@ int main(void)
             {117, 40, 2, 0, 4}, {117, 40, 0, 0, 5},
             /* Pursuit (128): Damage128 is the normal damage << 1, always: at
              * 40 it beats the Normal 60 move, at 20 it does not. */
-            {128, 40, 0, 0, 4}, {128, 20, 0, 0, 5}};
+            {128, 40, 0, 0, 4}, {128, 20, 0, 0, 5},
+            /* All that a hit goes by (fn_80232110) is known to it. Move 4 is of
+             * the Fighting type, with (3) and without (4) a Black Belt; a
+             * Dragon one (special), with the user's Huge Power (5), with the
+             * target's Marvel Scale (6) and with neither (7). */
+            {0, 58, 3, 0, 4}, {0, 58, 4, 0, 5}, {0, 90, 5, 0, 5}, {0, 90, 7, 0, 4}, {0, 50, 6, 0, 4}, {0, 50, 7, 0, 5}};
         for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
             load(1, 1, 0);
             uint8_t *m4 = pack.bytes + 128 + 4 * 56, *m5 = pack.bytes + 128 + 5 * 56;
-            m4[1] = 10; m4[2] = 0; m4[3] = 0; m4[4] = 100; m4[5] = 0; p16(m4 + 22, cases[i].power); p16(m4 + 26, cases[i].effect);
+            m4[1] = 10; m4[2] = cases[i].minimized < 3 ? 0 : cases[i].minimized < 5 ? 1 : 16; m4[3] = 0; m4[4] = 100; m4[5] = 0; p16(m4 + 22, cases[i].power); p16(m4 + 26, cases[i].effect);
             m5[1] = 10; m5[2] = 0; m5[3] = 0; m5[4] = 100; m5[5] = 0; p16(m5 + 22, 60); p16(m5 + 26, 0);
             for (uint32_t seed = 0; seed < 10; ++seed) {
                 make_party(party, 1, 50, 1, 0);
@@ -1109,6 +1114,12 @@ int main(void)
                 b.party[0][0].minimized = (uint8_t)(cases[i].minimized == 1); b.party[0][0].vanish = (uint8_t)cases[i].vanish;
                 C3GeneralMon *f = &b.party[1][b.active[1][0]];
                 f->curled = (uint8_t)(cases[i].minimized == 2);
+                if (cases[i].minimized >= 3) { C3GeneralMon *t = &b.party[0][0];
+                    f->types[0] = f->types[1] = t->types[0] = t->types[1] = 9; f->ability = t->ability = 0; f->held_item = 0;
+                    for (unsigned k = 1; k < 5; ++k) f->stats[k] = t->stats[k] = 200;
+                    if (cases[i].minimized == 3) f->held_item = 207;
+                    if (cases[i].minimized == 5) f->ability = 0x25;
+                    if (cases[i].minimized == 6) { t->ability = 0x3F; t->status = C3_GB_PARALYSIS; } }
                 memset(f->moves, 0, sizeof f->moves); f->moves[0] = 4; f->pp[0] = 10; f->moves[1] = 5; f->pp[1] = 10;
                 f->stats[5] = 999;
                 C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
