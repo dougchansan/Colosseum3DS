@@ -51,6 +51,7 @@ int main(void)
          * friendship and the status 0x3E entry. */
         put16(before + 0xD8, 7); put32(before + 0xDC, 0);
         uint8_t level = before[0x60];
+        put16(before + 0x8A, 1); /* up: a fainted one gains no friendship by a level */
         put32(before + 0xE0, 20000); put16(before + 0xE4, 30); put16(before + 0xB0, 100);
         put16(before + 0xE8, 0x3E); before[0xEF] = 0x5A; /* pad7 kept */
         before[0xC6] = 0;
@@ -65,7 +66,8 @@ int main(void)
         CHECK(c3_game_state_pokemon(&state, 0, after));
         CHECK((int32_t)be32(after + 0xDC) == -100 && !c3_relive_is_shadow(after));
         CHECK(c3_game_state_get_flag(&state, c3_relive_purify_flag(7), &flag) && flag == 1);
-        CHECK(res.pool_exp == 20000 && res.friendship_before == 100 && be16(after + 0xB0) == 200);  /* 100 + 30 + 70 */
+        CHECK(res.pool_exp == 20000 && res.friendship_before == 100 && res.friendship_after == 200);  /* 100 + 30 + 70 */
+        CHECK(be16(after + 0xB0) >= 200 + 2 * res.exp.level_count || be16(after + 0xB0) == 255); /* and each level's */
         CHECK(be16(after + 0xE4) == 0 && after[0xC6] == 1);
         CHECK(res.status_cleared && be16(after + 0xE8) == 0 && after[0xEF] == 0x5A);
         CHECK(be32(after + 0x5C) >= be32(before + 0x5C));

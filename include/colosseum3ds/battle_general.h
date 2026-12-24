@@ -70,6 +70,8 @@ typedef struct C3BattleEncounterInfo {
      * darkpokemonHypermode. */
     uint8_t back_save, use_item, can_run, get_exp, get_money, money_pool, critical, hyper_mode;
     uint8_t soul_dew; /* the kind lets Soul Dew work (+0x10) */
+    uint8_t friendship, friendship_entry; /* the hero's Pokemon change friendship
+                       * (+0x0B); they gain some when it begins (+0x12) */
     uint8_t exp_bonus; /* EXP. Points x1.5 (+0x11): every trainer */
     /* Kind byte 0x13 (floor status 0x2F, fn_8020E2C0): with it set (every
      * story, colosseum and Mt. Battle kind) only the hero's Pokemon take
@@ -110,6 +112,9 @@ typedef struct C3GeneralMon {
     uint8_t nature, party_slot;
     uint8_t ball;      /* catch ball item (PokemonBios +0x0F; opponents: Poke Ball 4) */
     uint32_t exp;
+    uint16_t friend_pool; /* friendship a Shadow Pokemon stores up (+0xE4) */
+    uint8_t grown;        /* levels its EXP. Points reached this battle; the
+                           * record takes them at the end */
     uint16_t ev_gain[6]; /* effort earned this battle (species giveEffort, +0x90) */
     char name[C3_GB_NAME];
     /* Shadow Pokemon of the hero (PokemonBios +0xDC, status 0xC5: heart

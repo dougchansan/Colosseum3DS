@@ -3087,6 +3087,8 @@ static void d_boosted(C3GeneralBattle *b) { d_last_hp_pair(b); lead(b)->stats[5]
 static void d_boosted_bond(C3GeneralBattle *b) { d_boosted(b); lead(b)->bond = 1; }
 static void d_bonded_frail(C3GeneralBattle *b) { d_bonded_slow(b); mark(b)->hp = 1; }
 static void d_foe_bonded(C3GeneralBattle *b) { mark(b)->bond = 1; mark(b)->hp = 1; }
+static void d_foe_bonded_high(C3GeneralBattle *b)
+{ d_foe_bonded(b); b->info.friendship = 1; b->party[0][0].friendship = 70; b->party[1][1].level = 100; }
 static void d_rage(C3GeneralBattle *b) { p_alone(b); lead(b)->rage = 1; }
 static void d_rage_slow(C3GeneralBattle *b) { d_rage(b); lead(b)->stats[5] = 0; }
 static void d_rage_top(C3GeneralBattle *b) { d_rage(b); lead(b)->stages[0] = 6; }
@@ -3259,6 +3261,8 @@ static void check_bond(C3GeneralBattle *b)
     }
     {   /* The hero's Pokemon taken so gets no experience. */
         const C3GeneralCommand away = {0, 1, 0};
+        own_turn(b, 5190, 1, 150, d_foe_bonded_high, away);
+        CHECK(b->party[0][0].friendship == 65);   /* and loses friendship to the higher level */
         own_turn(b, 5190, 1, 150, d_foe_bonded, away);
         CHECK(text_at(b, "Foe FOE took\nHERO with it!") >= 0 && !b->party[0][0].hp && !b->party[1][0].hp);
         CHECK(b->party[0][0].exp == 125000u && b->party[0][1].exp > 125000u);

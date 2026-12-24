@@ -1,3 +1,4 @@
+#include "colosseum3ds/friendship.h"
 #include "colosseum3ds/inventory.h"
 #include "colosseum3ds/pokemon.h"
 #include <stdlib.h>
@@ -42,10 +43,9 @@ static C3InventoryCode learn(uint8_t *p,const C3PdaAssets *a,unsigned move,const
 int c3_inventory_friendship(uint8_t *p,int bell,const uint8_t param[3],const uint8_t *body){
  int shadow=is_shadow(p);unsigned base=r16(p+0xb0),old=base;
  if(shadow){unsigned id=r16(p+0xd8);if(id>96)return 0;unsigned initial=r16(body+0x1b014+id*24+0x4a6);if(!initial)initial=1;if(c3_pda_be32(p+0xdc)>=60*initial)return 0;old=r16(p+0xe4);}
- unsigned effective=base+(shadow?old:0),which=effective<100?0:effective<200?1:2;int delta=(int8_t)param[which];
- if(delta>0){if(bell)delta=delta*150/100;if(p[15]==11)++delta;}
- int next=(int)old+delta;if(next<0)next=0;if(next>255)next=255;w16(p+(shadow?0xe4:0xb0),(unsigned)next);
- return next!=(int)old;
+ unsigned next=c3_friendship_after(base,old,shadow,bell,p[15]==C3_FRIEND_LUXURY_BALL,param);
+ w16(p+(shadow?0xe4:0xb0),next);
+ return next!=old;
 }
 static void friendship(uint8_t *p,const C3PdaAssets *a,const uint8_t *param,const uint8_t *body){
  size_t n;const uint8_t *held=c3_pda_entry(a,7,r16(p+0x88),&n);

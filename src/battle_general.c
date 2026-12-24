@@ -1,3 +1,4 @@
+#include "colosseum3ds/friendship.h"
 #include "colosseum3ds/battle_general.h"
 #include "colosseum3ds/heart_gauge.h"
 #include "colosseum3ds/shadow_moves.h"
@@ -162,7 +163,7 @@ int c3_battle_pack_info(const C3BattlePack *p,uint32_t id,C3BattleEncounterInfo 
     i.intro_wzx=be32(enc+20);if(!i.intro_wzx)i.intro_wzx=be32(floor+8);
     i.environment_sound=be32(floor+16);i.terrain=floor[0];
     {const uint8_t *k=r+88;i.back_save=k[0];i.use_item=k[4];i.can_run=k[6];i.draws=k[7];i.get_exp=k[8];i.get_money=k[9];
-     i.money_pool=k[10];i.critical=k[14];i.soul_dew=k[16];i.exp_bonus=k[17];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
+     i.money_pool=k[10];i.critical=k[14];i.soul_dew=k[16];i.friendship=k[11];i.friendship_entry=k[18];i.exp_bonus=k[17];i.partner_aura=k[15];i.hero_steals=k[19];i.hyper_mode=k[22];}
     for(unsigned k=0;k<i.party_count;++k){const uint8_t *m=r+192+k*TRAINER_MON;
         i.species[k]=be16(m+10);i.levels[k]=m[4];i.shadow_count=(uint8_t)(i.shadow_count+(m[3]!=0));}
     const uint8_t *names=p->bytes+p->names_at+(p->species+p->moves+2u*id)*C3_GB_NAME;
@@ -281,6 +282,7 @@ static unsigned status_to_record(unsigned status)
     static const uint8_t id[]={0,8,3,6,7,5,4}; /* C3_GB_NONE..C3_GB_TOXIC */
     return status<sizeof id?id[status]:0;
 }
+static void befriend(C3GeneralMon *m,unsigned row);
 /* Such an entry (0x10 bytes: id +0, sub id +2, turns it lasts +4, turns gone
  * +5, count +6, value +8, +0xC) as fn_8011B2C0 enters it: kaisuu row 0, -1,
  * for one without an end; bad poison counts from 1, which is also where
@@ -302,7 +304,7 @@ static int mon_from_party(const C3BattlePack *p,C3GeneralMon *m,const uint8_t *r
     m->party_slot=(uint8_t)slot;m->exp=be32(r+0x5c);m->held_item=be16(r+0x88);
     /* pokemonBiosGetDarkFlag (status 0xC2): a Shadow data ID and a gauge
      * that is not negative (purification writes -100). */
-    m->hp=be16(r+0x8a);m->friendship=be16(r+0xb0);m->shadow=(uint8_t)c3_shadow_record_is_shadow(r);m->nature=(uint8_t)(be32(r+4)%25u);
+    m->hp=be16(r+0x8a);m->friendship=be16(r+0xb0);m->friend_pool=be16(r+0xe4);m->shadow=(uint8_t)c3_shadow_record_is_shadow(r);m->nature=(uint8_t)(be32(r+4)%25u);
     m->ability=species_ability(p,m->species,r[0xcc]); /* PokemonBios tokuseiFlag */
     {unsigned ratio=species_row(p,m->species)[2];   /* pokemonGetSex: personality & 255 under the ratio is female */
      m->gender=ratio==255?2:ratio==254?1:!ratio?0:(be32(r+4)&255u)<ratio?1:0;}
@@ -445,6 +447,7 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     }else for(unsigned i=0;i<C3_GB_PARTY;++i){
         if(!be16(party+i*C3_GB_POKEMON_SIZE))continue;
         if(!mon_from_party(p,&b->party[0][b->party_count[0]],party+i*C3_GB_POKEMON_SIZE,i))continue;
+        if(info.friendship&&info.friendship_entry)befriend(&b->party[0][b->party_count[0]],C3_FRIEND_ENTRY);
         b->player_order[b->party_count[0]++]=(uint8_t)i;
     }
     const uint8_t *r=entry(p,id);
@@ -768,6 +771,19 @@ static unsigned staged(unsigned v,int s)
 #define QUICK_CLAW_BUFF 20u
 /* The item as the battle sees it: none once knocked off. */
 static unsigned live_item(const C3GeneralMon *m){return m->knocked_off?0u:m->held_item;}
+/* fightPokemonGetFriendFormPokemonFriendFilterId on one of the hero's: a
+ * Shadow Pokemon only below 60% of its gauge; a fainted one only by the rows
+ * for fainting. Its caller checks the kind (status 0x27). */
+static void befriend(C3GeneralMon *m,unsigned row)
+{
+    static const uint8_t change[9][3]={[C3_FRIEND_LEVEL]={5,3,2},[C3_FRIEND_ENTRY]={3,2,1},
+        [C3_FRIEND_FAINT]={0xFF,0xFF,0xFF},[C3_FRIEND_FAINT_FAR]={0xFB,0xFB,0xF6}};
+    if((!m->hp&&row<C3_FRIEND_FAINT)||(m->shadow&&c3_general_dark_level(m)<3))return;
+    unsigned next=c3_friendship_after(m->friendship,m->friend_pool,m->shadow!=0,live_item(m)==C3_FRIEND_SOOTHE_BELL,
+                                      m->ball==C3_FRIEND_LUXURY_BALL,change[row]);
+    if(m->shadow)m->friend_pool=(uint16_t)next;else m->friendship=(uint16_t)next;
+}
+static uint32_t exp_for(const C3BattlePack *p,unsigned group,unsigned level);
 static int is_ghost(const C3GeneralMon *m){return m->types[0]==7||m->types[1]==7;}
 /* fightOutPokemonGetNowNimbleness (fight_out_pokemon.c:455): Speed, the
  * stage multiplier, Macho Brace >>1, paralysis >>2, and Quick Claw wins
@@ -1289,8 +1305,19 @@ int c3_general_battle_switch_refusal(const C3GeneralBattle *b,unsigned pos,char 
     if(kept==2)snprintf(text,size,"%s's %s\nprevents %s from\nswitching out!",who((C3GeneralBattle *)b,by),ability_name(cat(b,by)->ability),cat(b,pos)->name);
     return kept;
 }
+/* The faint command's part (fn_80224158): one of the hero's that fainted with
+ * a higher level out among the foes, fainted ones too, loses friendship: more
+ * when that is 30 levels or more. */
+static void faint_friendship(C3GeneralBattle *b,unsigned pos)
+{
+    C3GeneralMon *m=at(b,pos);unsigned level,top=0;
+    if(!m||pos/2||b->info.cpu_side0||!b->info.friendship)return;
+    for(unsigned i=2;i<4;++i){const C3GeneralMon *y=at(b,i);if(y&&y->level>top)top=y->level;}
+    level=m->level+m->grown;
+    if(top>level)befriend(m,top-level>=30u?C3_FRIEND_FAINT_FAR:C3_FRIEND_FAINT);
+}
 static int faint_message(C3GeneralBattle *b,unsigned pos)
-{return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
+{faint_friendship(b,pos);return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
 /* announce 0: a move's hit, whose faint is told after the hit's own lines
  * (critical, hit count, effectiveness, drain) as in the original (#93). */
 static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int announce)
@@ -1588,6 +1615,7 @@ static int knock_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
     if(bound&&x->hp){C3GeneralMon was=*x;
         if(!hurt_as(b,a,x->hp,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
            !faint_message(b,a)||!faint_message(b,d))return 0;
+        was.friendship=x->friendship;was.friend_pool=x->friend_pool;
         *x=was;x->hp=0;x->hyper=0;return 2;}
     return faint_message(b,d);
 }
@@ -1784,7 +1812,7 @@ static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
     const uint8_t *fs=species_row(p,foe->species);
     for(unsigned i=0;i<b->party_count[0];++i){C3GeneralMon *m=&b->party[0][i];
         const unsigned item=live_item(m);uint32_t gain=0;
-        if(!m->hp||m->level>=100)continue;
+        if(!m->hp||m->level+m->grown>=100)continue;
         if(foe->participated>>i&1u)gain=each;
         if(item==ITEM_EXP_SHARE)gain+=held;
         if(!gain)continue;
@@ -1802,6 +1830,8 @@ static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
                 if(total+y>510u)y=total<510u?510u-total:0;
                 m->ev_gain[j]=(uint16_t)(m->ev_gain[j]+y);total+=y;}}
         m->exp+=gain;m->participated=1;
+        while(m->level+m->grown<100&&m->exp>=exp_for(p,m->growth,m->level+m->grown+1u)){
+            ++m->grown;if(b->info.friendship)befriend(m,C3_FRIEND_LEVEL);}
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s gained%s\n%lu EXP. Points!",m->name,m->foreign?" a boosted":"",(unsigned long)gain);
     }
     foe->participated=0;
@@ -6258,6 +6288,8 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         /* fightTrainerBackFightPokemonToTemotiPokemon copies the battle
          * record whole: an item taken with Thief or Covet is kept. */
         put16(r+0x88,m->held_item);
+        if(r[0xcd]!=1){ /* never a record marked as illegal */
+            put16(r+0xb0,m->friendship);if(m->shadow)put16(r+0xe4,m->friend_pool);}
         for(unsigned j=0;j<4;++j)if(m->own_moves[j])r[0x7a+4*j]=own_pp(m,j);
         /* Persistent condition: a fainted Pokemon keeps none. */
         write_condition(r+REC_CONDITION,m->hp?status_to_record(m->status):0,m->status_turns);
@@ -6333,7 +6365,8 @@ int c3_general_snag_record(const C3BattlePack *p,const C3GeneralBattle *b,unsign
     return 1;
 }
 
-/* _expRecover (pokemon_relive.c): pay `add` experience into one party
+/* _expRecover (pokemon_relive.c): each level also raises friendship (filter
+ * 0), as in battle. It pays `add` experience into one party
  * record a level at a time. Each level reached sets the experience to that
  * level's threshold, recomputes the stats (the writeback's stat rule and HP
  * carry) and tries the species' level-up moves for the new level
@@ -6365,6 +6398,8 @@ int c3_battle_pack_recover_exp(const C3BattlePack *p,uint8_t r[C3_GB_POKEMON_SIZ
         if(hp)hp+=new_max>old_max?new_max-old_max:0;
         put16(r+0x8a,hp>new_max?new_max:hp);
         r[0x60]=(uint8_t)level;
+        if(be16(r+0x8a)&&r[0xcb]!=1&&r[0xcd]!=1){static const uint8_t change[3]={5,3,2}; /* friend filter 0 */
+            put16(r+0xb0,c3_friendship_after(be16(r+0xb0),0,0,be16(r+0x88)==C3_FRIEND_SOOTHE_BELL,r[0x0f]==C3_FRIEND_LUXURY_BALL,change));}
         if(o.level_count<C3_EXP_RECOVERY_MAX)o.levels[o.level_count++]=(uint8_t)level;
         for(unsigned j=0;j<20;++j){const uint8_t *l=s+0xba+4*j;uint16_t id=be16(l+2);
             if(l[0]!=level||!id||id>=p->moves)continue;

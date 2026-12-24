@@ -1207,8 +1207,115 @@ static void no_send_out_after_win(void)
     puts("battle-general: no send-out once the last foe has fainted (#96) ok");
 }
 
+/* Friendship in battle: fight_action.c's entry (filter 3), a level's (0) and
+ * fn_80224158's faint (6 and 8), on the kind's switches +0x0B and +0x12. */
+enum { KIND_FRIEND = 88 + 11, KIND_ENTRY = 88 + 18 };
+static C3BattlePack friend_pack;
+static uint8_t friend_party[6][0x138];
+static uint8_t *friend_row(void) { return friend_pack.bytes + friend_pack.entries_at; }
+static void friends(unsigned count, unsigned level, unsigned friendship)
+{
+    make_party(friend_party, 1, level, count, 0);
+    for (unsigned i = 0; i < count; ++i) { p16(friend_party[i] + 0xb0, friendship); friend_party[i][0xf] = 4; }
+}
+static unsigned entry_gives(const uint8_t *r, unsigned at)
+{
+    static C3GeneralBattle b; uint8_t copy[6][0x138]; C3GeneralRewards rw;
+    memcpy(copy, friend_party, sizeof copy); memcpy(copy[0], r, 0x138);
+    CHECK(c3_general_battle_begin(&b, &friend_pack, 0, copy, 7, error));
+    b.outcome = C3_GB_WON; CHECK(c3_general_battle_writeback(&b, &friend_pack, copy, &rw) && rw.written);
+    return g16(copy[0] + at);
+}
+static void friendship_rules(void)
+{
+    size_t n; uint8_t *bytes = make_pack(2, 5, &n); static C3GeneralBattle b; C3GeneralRewards rw;
+    uint8_t r[0x138], copy[6][0x138]; unsigned turns = 0;
+    CHECK(c3_battle_pack_decode(&friend_pack, bytes, n, error));
+
+    /* When it begins: both switches, and nobody that has fainted. */
+    friends(2, 50, 70); memcpy(r, friend_party[0], sizeof r);
+    CHECK(entry_gives(r, 0xb0) == 70);
+    friend_row()[KIND_ENTRY] = 1; CHECK(entry_gives(r, 0xb0) == 70);
+    friend_row()[KIND_ENTRY] = 0; friend_row()[KIND_FRIEND] = 1; CHECK(entry_gives(r, 0xb0) == 70);
+    friend_row()[KIND_ENTRY] = 1; CHECK(entry_gives(r, 0xb0) == 73);
+    static const unsigned steps[][2] = {{0, 3}, {99, 102}, {100, 102}, {199, 201}, {200, 201}, {254, 255}, {255, 255}};
+    for (unsigned i = 0; i < sizeof steps / sizeof *steps; ++i) { p16(r + 0xb0, steps[i][0]); CHECK(entry_gives(r, 0xb0) == steps[i][1]); }
+    p16(r + 0xb0, 70); p16(r + 0x88, 184); CHECK(entry_gives(r, 0xb0) == 74);   /* Soothe Bell: 3 x 3/2 */
+    r[0xf] = 11; CHECK(entry_gives(r, 0xb0) == 75);                               /* and a Luxury Ball */
+    p16(r + 0x88, 0); CHECK(entry_gives(r, 0xb0) == 74); r[0xf] = 4;
+    r[0xcd] = 1; CHECK(entry_gives(r, 0xb0) == 70); r[0xcd] = 0;   /* marked as illegal */
+    p16(r + 0x8a, 0); CHECK(entry_gives(r, 0xb0) == 70); p16(r + 0x8a, g16(r + 0x8c));
+    /* A Shadow Pokemon stores it up, below 60% of its gauge (3000) only;
+     * friendship and store together choose the change. */
+    p16(r + 0xd8, 1); p16(r + 0xe4, 20);
+    p32(r + 0xdc, 1800); CHECK(entry_gives(r, 0xe4) == 20 && entry_gives(r, 0xb0) == 70);
+    p32(r + 0xdc, 1799); CHECK(entry_gives(r, 0xe4) == 23 && entry_gives(r, 0xb0) == 70);
+    p16(r + 0xe4, 30); CHECK(entry_gives(r, 0xe4) == 32 && entry_gives(r, 0xb0) == 70);
+
+    /* Levels: each one reached, while it is up. */
+    friend_row()[KIND_ENTRY] = 0;
+    for (unsigned on = 0; on < 2; ++on) for (unsigned base = 50; base <= 5000; base += 4950) {
+        friend_row()[KIND_FRIEND] = (uint8_t)on; p16(friend_pack.bytes + friend_pack.species_at + 2 * 284 + 6, base);
+        friends(2, 5, 90);
+        for (unsigned i = 0; i < 2; ++i) { p32(friend_party[i] + 0x5c, 215); p16(friend_party[i] + 0x8a, 500);
+            for (unsigned j = 0; j < 6; ++j) p16(friend_party[i] + 0x8c + 2 * j, 500); }
+        CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error) && play(&b, &friend_pack, &turns) == C3_GB_WON);
+        memcpy(copy, friend_party, sizeof copy); CHECK(c3_general_battle_writeback(&b, &friend_pack, copy, &rw) && rw.written);
+        unsigned total = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned want = 90;
+            for (unsigned l = 0; on && l < rw.levels_gained[i]; ++l) want += want < 100 ? 5 : want < 200 ? 3 : 2;
+            total += rw.levels_gained[i];
+            CHECK(copy[i][0x60] == 5 + rw.levels_gained[i] && b.party[0][i].grown == rw.levels_gained[i] && g16(copy[i] + 0xb0) == want);
+        }
+        CHECK(base == 50 ? total == 2 : total > 8);
+    }
+    {   /* The hundredth level is the last. */
+        friends(2, 99, 90);
+        CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error));
+        b.party[0][0].exp = b.party[0][1].exp = 999999; CHECK(play(&b, &friend_pack, &turns) == C3_GB_WON);
+        for (unsigned i = 0; i < 2; ++i) CHECK(b.party[0][i].grown == 1 && b.party[0][i].friendship == 95);
+        friends(2, 99, 200);
+        CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error));
+        b.party[0][0].exp = b.party[0][1].exp = 999999; CHECK(play(&b, &friend_pack, &turns) == C3_GB_WON);
+        for (unsigned i = 0; i < 2; ++i) CHECK(b.party[0][i].friendship == 202);
+    }
+
+    /* Fainting: 1 with a higher level out among the foes, 5 (10 from 200 up)
+     * when it is 30 or more. */
+    static const unsigned falls[][3] = {{5, 70, 70}, {4, 70, 70}, {6, 70, 69}, {6, 150, 149}, {6, 200, 199}, {34, 70, 69}, {35, 70, 65}, {60, 199, 194}, {60, 200, 190}, {60, 3, 0}, {6, 0, 0}};
+    for (unsigned on = 0; on < 3; ++on) for (unsigned i = 0; i < sizeof falls / sizeof *falls; ++i) {
+        friend_row()[KIND_FRIEND] = on != 0;
+        /* the higher of the two counts, in either place */
+        friend_row()[192 + (on == 2 ? 80 : 0) + 4] = 4; friend_row()[192 + (on == 2 ? 0 : 80) + 4] = (uint8_t)falls[i][0];
+        friends(2, 5, falls[i][1]);
+        for (unsigned k = 0; k < 2; ++k) p16(friend_party[k] + 0x8a, 1);
+        CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error));
+        for (unsigned k = 0; k < 2; ++k) { b.party[1][k].max_hp = b.party[1][k].hp = 60000; b.party[1][k].stats[5] = 60000; }
+        CHECK(play(&b, &friend_pack, &turns) == C3_GB_LOST);
+        memcpy(copy, friend_party, sizeof copy); CHECK(c3_general_battle_writeback(&b, &friend_pack, copy, &rw) && rw.written);
+        for (unsigned k = 0; k < 2; ++k) CHECK(g16(copy[k] + 0xb0) == (on ? falls[i][2] : falls[i][1]));
+    }
+    {   /* Purification's levels (_expRecover) give it too. */
+        C3ExpRecovery o; friends(1, 5, 90); memcpy(r, friend_party[0], sizeof r);
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 10 * 10 * 10 - 125, &o) && o.level_count == 5 && r[0x60] == 10);
+        CHECK(g16(r + 0xb0) == 109);   /* 95, 100, 103, 106, 109 */
+        memcpy(r, friend_party[0], sizeof r); p16(r + 0xb0, 200);
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 6 * 6 * 6 - 125, &o) && g16(r + 0xb0) == 202);
+        memcpy(r, friend_party[0], sizeof r); r[0xf] = 11; p16(r + 0x88, 184);
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 6 * 6 * 6 - 125, &o) && g16(r + 0xb0) == 98);
+        memcpy(r, friend_party[0], sizeof r); r[0xcb] = 1;
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 6 * 6 * 6 - 125, &o) && g16(r + 0xb0) == 90);
+        memcpy(r, friend_party[0], sizeof r); r[0xcd] = 1;
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 6 * 6 * 6 - 125, &o) && g16(r + 0xb0) == 90);
+        memcpy(r, friend_party[0], sizeof r); p16(r + 0x8a, 0);
+        CHECK(c3_battle_pack_recover_exp(&friend_pack, r, 6 * 6 * 6 - 125, &o) && g16(r + 0xb0) == 90);
+    }
+    c3_battle_pack_free(&friend_pack);
+}
 int main(int argc, char **argv)
 {
+    friendship_rules();
     no_send_out_after_win();
     faint_order();
     synthetic();

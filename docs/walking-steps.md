@@ -46,4 +46,15 @@ renders them and hands the lines to `c3_field_story_poison`.
 - Eggs and records marked as illegal (+0xCD) never change, and walking does
   not raise a fainted member's.
 
-The changes in battle (filters 0 to 3, 6 and 8) are not ported yet.
+In battle (`befriend` in `src/battle_general.c`) the hero's Pokemon change it
+too, when the fight kind allows (kind byte 11); the change is live, so Return
+and Frustration see it, and goes to the record with the other results:
+
+- filter 3 when the battle begins, only for the kinds with byte 18 set, for
+  every party member that has not fainted;
+- filter 0 at each level its EXP. Points reach, and at each level gained by
+  purification (`c3_battle_pack_recover_exp`);
+- filter 6 when it faints while a foe on the field, fainted or not, has a
+  higher level; filter 8 instead when that is 30 levels or more.
+
+Filters 1 and 2 have no caller in the code read so far.
