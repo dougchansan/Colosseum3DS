@@ -8398,6 +8398,14 @@ static void check_words(C3GeneralBattle *b)
         words_set(b, 11791, 153); lead(b)->hp = 1; mark(b)->hp = other_foe(b)->hp = 1; partner(b)->hp = partner(b)->max_hp = 60000; b->party[1][2].hp = 1; b->party[1][4] = b->party[1][3]; b->party_count[1] = 5; b->spikes[1] = 1; words_turn(b, hit);
         CHECK(b->active[1][0] == 4 && b->active[1][1] == 3 && !b->party[1][2].hp && count_text(b, "sent out", -1) == 3);
     }
+    {   /* So too while the hero is asked for its own. */
+        words_set(b, 11794, 153); b->choose_replace = 1; lead(b)->hp = mark(b)->hp = 1; b->party[1][2].hp = 1; b->spikes[1] = 1; words_turn(b, hit);
+        const uint8_t second[2] = {2, 2}; CHECK(b->replace_pending == 1 && c3_general_battle_replace(b, &pack, second, error));
+        CHECK(b->active[0][0] == 2 && b->active[1][0] == 3 && !b->party[1][2].hp);
+        /* A fallen foe nobody replaces is not met by whoever comes in. */
+        words_set(b, 11795, 153); lead(b)->hp = mark(b)->hp = 1; for (unsigned k = 2; k < 4; ++k) b->party[1][k].hp = 0; words_turn(b, hit);
+        CHECK(b->active[0][0] == 2 && !b->faced[0][0].met && b->faced[0][1].met && b->outcome == C3_GB_RUNNING);
+    }
     {   /* Players have a name and no class. */
         const C3GeneralCommand foe_go = {1, 2, 0}; chase_setup(b, 11793); strcpy(b->side_name[1], "AMY"); chase_turn(b, stay, stay, rest_foe, foe_go);
         const int back = text_at(b, "AMY withdrew\nFOE!"), out = text_at(b, "AMY sent out\nFOE!"); CHECK(back >= 0 && out == back + 1 && b->events[back].actor == 3 && b->events[out].actor == 3);
