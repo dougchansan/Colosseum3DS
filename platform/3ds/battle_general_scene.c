@@ -246,7 +246,7 @@ const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEv
     if (!e->text[0] && (e->kind == C3_GB_EVENT_HP || e->kind == C3_GB_EVENT_SWITCH || e->kind == C3_GB_EVENT_MOVE || (e->kind == C3_GB_EVENT_MESSAGE && e->special && e->special != 0x88)) && e >= b->events && e < b->events + b->event_count)
         for (const C3GeneralEvent *p = e; p-- > b->events;) {
             if (p->text[0]) return p->text;
-            if (p->kind != C3_GB_EVENT_HP) break;
+            if (p->kind != C3_GB_EVENT_HP && p->kind != C3_GB_EVENT_MOVE) break;
         }
     return e->text;
 }

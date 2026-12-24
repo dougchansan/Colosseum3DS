@@ -675,7 +675,8 @@ int main(void)
         /* The move Hyper Mode chose is told by the line before it; special
          * 0x88, which opens an action, shows nothing. */
         one.events[1].special = 0; one.events[1].kind = C3_GB_EVENT_MOVE; CHECK(!strcmp(c3_general_ui_event_text(&one, &one.events[1]), one.events[0].text));
-        one.events[1].kind = C3_GB_EVENT_MESSAGE; one.events[1].special = 0x88; CHECK(!c3_general_ui_event_text(&one, &one.events[1])[0]);
+        one.events[2].kind = C3_GB_EVENT_HP; CHECK(!strcmp(c3_general_ui_event_text(&one, &one.events[2]), one.events[0].text));   /* and as it lands */
+        one.events[1].kind = C3_GB_EVENT_MESSAGE; one.events[1].special = 0x88; CHECK(!c3_general_ui_event_text(&one, &one.events[1])[0] && !c3_general_ui_event_text(&one, &one.events[2])[0]);
         /* The command pages show the battle as it now stands. */
         ui.page = C3_GUI_ACTION;
         for (unsigned pos = 0; pos < 4; ++pos) {
