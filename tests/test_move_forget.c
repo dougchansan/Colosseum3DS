@@ -132,6 +132,12 @@ static void mid_battle(const C3BattlePack *pack)
     /* A lock keeps the move it began with. */
     b = was; m->bide = 3; CHECK(c3_general_battle_learn(&b, pack, 0, 2) && m->called_move == 4 && m->moves[2] == 2);
     b = was; m->bide = 3; CHECK(c3_general_battle_learn(&b, pack, 0, 1) && !m->called_move);
+    b = was; m->charge = 3; CHECK(c3_general_battle_learn(&b, pack, 0, 2) && m->called_move == 4);
+    b = was; m->rampage = 3; CHECK(c3_general_battle_learn(&b, pack, 0, 2) && m->called_move == 4);
+    b = was; m->charge = 3; m->called_move = 9; CHECK(c3_general_battle_learn(&b, pack, 0, 2) && m->called_move == 9);
+    /* A copied move goes with the slot it was in, and only that one. */
+    b = was; m->mimicked = 0xC; m->moves[2] = 5; m->moves[3] = 6;
+    CHECK(c3_general_battle_learn(&b, pack, 0, 2) && m->mimicked == 8 && m->moves[2] == 2 && m->own_moves[2] == 2 && m->moves[3] == 6 && b.learn[0].forgot == 4);
     {   /* An HM stays. */
         C3BattlePack k = *pack; k.bytes = malloc(pack->size); CHECK(k.bytes); memcpy(k.bytes, pack->bytes, pack->size);
         k.bytes[128 + 4 * 56 + 0x12] = 1; b = was;
