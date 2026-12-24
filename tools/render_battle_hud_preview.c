@@ -29,6 +29,7 @@ int c3_music_play(int slot, uint32_t sound, uint32_t volume, uint32_t fade_ms) {
 void c3_music_stop_slot(int slot, uint32_t fade_ms) { (void)slot; (void)fade_ms; }
 uint32_t c3_music_current(int slot) { (void)slot; return 0; }
 void c3_move_forget_scene_bind(FILE *trace) { (void)trace; }
+int c3_move_forget_scene_battle(const C3BattlePack *pack, const C3GeneralBattle *battle, unsigned index) { (void)pack; (void)battle; (void)index; return -1; }
 bool c3_n3ds_poll(C3N3dsInput *input) { (void)input; return false; }
 uint64_t c3_n3ds_time_us(void) { return 0; }
 int c3_battle_general_autoplaying(void) { return 0; }
@@ -55,7 +56,7 @@ static void mon(C3GeneralMon *m, unsigned species, const char *name, unsigned le
 
 int main(int argc, char **argv)
 {
-    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single|event|refusal|target]\n"); return 1; }
+    if (argc != 4 && argc != 5) { fprintf(stderr, "usage: render_battle_hud_preview ui.c3ui pda.c3pd output.ppm [bag|confirm|party|switch|action|single|event|refusal|target|gains|stats]\n"); return 1; }
     const char *page = argc == 5 ? argv[4] : "bag";
     size_t ui_size, pda_size = 0;
     int markers = !strcmp(argv[2], "-");
@@ -115,6 +116,7 @@ int main(int argc, char **argv)
     if (!strcmp(page, "check")) { free(ui_data); free(pda_data); free(pixels); return set == (unsigned)(b.party_count[0] + b.party_count[1]) ? 0 : 1; }
 
     C3GeneralUi ui; memset(&ui, 0, sizeof ui);
+    int drawn = 0;
     ui.page = C3_GUI_BAG; ui.bag_pocket = C3_GUI_BAG_ITEMS; ui.bag_cursor = 1; ui.bag_entry = 1;
     if (!strcmp(page, "confirm")) ui.bag_confirm = 1;
     else if (!strcmp(page, "party")) { ui.page = C3_GUI_BAG_PARTY; ui.cursor = 3; }
@@ -127,8 +129,23 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < 4; ++i) { const C3GeneralMon *m = &b.party[i / 2][i % 2]; b.events[0].mon[i] = (uint8_t)(i % 2); b.events[0].hp[i] = m->hp; b.events[0].max_hp[i] = m->max_hp; }
         snprintf(b.events[0].text, sizeof b.events[0].text, "Foe GOLDUCK's Damp\nprevents FORRETRESS from using\nSELFDESTRUCT!");
     }
-    c3_ui_begin(&screen, pixels, 0, &ui_assets, NULL);
-    c3_general_ui_draw(&pack, &b, &ui, ui.page == C3_GUI_EVENTS ? &b.events[0] : NULL);
+    else if (!strcmp(page, "gains") || !strcmp(page, "stats")) {
+        /* A level gained: the line, then the stat window under it. */
+        const int gains = !strcmp(page, "gains");
+        static const uint16_t up[6] = {3, 2, 2, 1, 2, 10}, now[6] = {97, 101, 118, 34, 65, 34};
+        ui.page = C3_GUI_EVENTS; b.event_count = 3;
+        for (unsigned k = 0; k < 3; ++k) {
+            C3GeneralEvent *e = &b.events[k]; e->kind = C3_GB_EVENT_MESSAGE; e->hold = k != 0; e->grew = (uint8_t)k;
+            for (unsigned i = 0; i < 4; ++i) { const C3GeneralMon *m = &b.party[i / 2][i % 2]; e->mon[i] = (uint8_t)(i % 2); e->hp[i] = m->hp; e->max_hp[i] = m->max_hp; e->level[i] = m->level; }
+            e->level[1] = 36; memcpy(e->stats, k == 1 ? up : now, sizeof up);
+        }
+        snprintf(b.events[0].text, sizeof b.events[0].text, "SUDOWOODO grew to\nLV. 36!");
+        c3_ui_begin(&screen, pixels, 0, &ui_assets, NULL);
+        c3_general_ui_draw(&pack, &b, &ui, &b.events[gains ? 1 : 2]);
+        drawn = 1;
+    }
+    if (!drawn) c3_ui_begin(&screen, pixels, 0, &ui_assets, NULL);
+    if (!drawn) c3_general_ui_draw(&pack, &b, &ui, ui.page == C3_GUI_EVENTS ? &b.events[0] : NULL);
 
     FILE *f = fopen(argv[3], "wb");
     if (!f) failed = 1;

@@ -113,8 +113,7 @@ typedef struct C3GeneralMon {
     uint8_t ball;      /* catch ball item (PokemonBios +0x0F; opponents: Poke Ball 4) */
     uint32_t exp;
     uint16_t friend_pool; /* friendship a Shadow Pokemon stores up (+0xE4) */
-    uint8_t grown;        /* levels its EXP. Points reached this battle; the
-                           * record takes them at the end */
+    uint8_t grown;        /* levels gained this battle, already in level, stats and hp */
     uint16_t ev_gain[6]; /* effort earned this battle (species giveEffort, +0x90) */
     char name[C3_GB_NAME];
     /* Shadow Pokemon of the hero (PokemonBios +0xDC, status 0xC5: heart
@@ -371,8 +370,23 @@ typedef struct C3GeneralEvent {
     /* Castform at `actor` looks like this from here on: its species, or one
      * of its weather forms (C3_GB_CASTFORM_*, PKX rows past the species). */
     uint16_t form;
+    uint8_t level[4];   /* per battle position after the event */
+    /* A level gained (script 0x80378724). grew: the stat window, 1 what each
+     * stat gained and 2 what it is now, in stats (HP Atk Def SpA SpD Spe).
+     * learn: here the player is asked about C3GeneralBattle.learn[learn - 1].
+     * All three stay up until answered (hold). sound: played as it shows. */
+    uint8_t grew, learn;
+    uint16_t stats[6], sound;
     char text[96];
 } C3GeneralEvent;
+
+/* A move a level brought to the hero's Pokemon `mon` (its party index).
+ * With four moves known the player is asked: c3_general_battle_learn. */
+enum { C3_GB_LEARN_ASK = 0, C3_GB_LEARN_DONE, C3_GB_LEARN_REFUSED, C3_GB_LEARNS = 24 };
+typedef struct C3GeneralLearn {
+    uint8_t mon, state, slot;
+    uint16_t move, forgot; /* forgot: the move it replaced, 0 for a free slot */
+} C3GeneralLearn;
 
 typedef struct C3GeneralBattle {
     uint32_t magic, encounter, turn;
@@ -481,7 +495,9 @@ typedef struct C3GeneralBattle {
      * (same shape as C3GeneralEvent hp/max_hp/mon): what the HUD keeps
      * showing once a turn is committed until its first event plays. */
     uint16_t log_start_hp[4], log_start_max_hp[4];
-    uint8_t log_start_mon[4];
+    uint8_t log_start_mon[4], log_start_level[4];
+    C3GeneralLearn learn[C3_GB_LEARNS]; /* this battle's, in order */
+    uint8_t learn_count;
     uint32_t event_count;
     C3GeneralEvent events[C3_GB_EVENT_LIMIT];
 } C3GeneralBattle;
@@ -675,6 +691,10 @@ int c3_general_battle_command_valid(const C3GeneralBattle *battle, const C3Battl
 int c3_general_battle_choose_with(const C3GeneralBattle *battle, const C3BattlePack *pack,
                                   unsigned position, C3BattleRng *rng, C3GeneralCommand *command);
 /* FNV-1a over the battle state both consoles must agree on. */
+/* The player's answer to learn[index]: the slot 0..3 it goes into, or -1 to
+ * give it up. Returns 0 (still asked) for one already answered, an empty slot
+ * or an HM move. One never answered is asked by the writeback's prompt. */
+int c3_general_battle_learn(C3GeneralBattle *battle, const C3BattlePack *pack, unsigned index, int slot);
 uint32_t c3_general_battle_hash(const C3GeneralBattle *battle);
 /* The battle seen from side 1: sides, positions and outcome swapped, so the
  * 2D/3D scenes (which show side 0 as the player's) can present it. */

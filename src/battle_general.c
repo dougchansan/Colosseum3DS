@@ -336,7 +336,7 @@ static int say(C3GeneralBattle *b,C3GeneralEventKind kind,unsigned actor,unsigne
     if(b->event_count>=C3_GB_EVENT_LIMIT)return 1; /* the log saturates; the battle continues */
     C3GeneralEvent *e=&b->events[b->event_count++];
     memset(e,0,sizeof *e);e->kind=(uint8_t)kind;e->actor=(uint8_t)actor;e->target=(uint8_t)target;e->move=move;
-    for(unsigned i=0;i<4;++i){const C3GeneralMon *m=cat(b,i);e->hp[i]=m?m->hp:0;e->max_hp[i]=m?m->max_hp:0;e->mon[i]=m?b->active[i/2][i%2]:NO_MON;
+    for(unsigned i=0;i<4;++i){const C3GeneralMon *m=cat(b,i);e->hp[i]=m?m->hp:0;e->max_hp[i]=m?m->max_hp:0;e->mon[i]=m?b->active[i/2][i%2]:NO_MON;e->level[i]=m?m->level:0;
         if(m&&m->vanish)e->hidden|=(uint8_t)(1u<<i);}
     {const C3GeneralMon *m=actor<4?cat(b,actor):NULL;e->species=m?m->species:0;e->ball=m?m->ball:0;}
     e->stat=-1;
@@ -385,7 +385,7 @@ static void begin_log(C3GeneralBattle *b)
 {
     b->event_count=0;
     for(unsigned i=0;i<4;++i){const C3GeneralMon *m=cat(b,i);
-        b->log_start_hp[i]=m?m->hp:0;b->log_start_max_hp[i]=m?m->max_hp:0;b->log_start_mon[i]=m?b->active[i/2][i%2]:NO_MON;}
+        b->log_start_hp[i]=m?m->hp:0;b->log_start_max_hp[i]=m?m->max_hp:0;b->log_start_mon[i]=m?b->active[i/2][i%2]:NO_MON;b->log_start_level[i]=m?m->level:0;}
 }
 static const char *who(C3GeneralBattle *b,unsigned pos)
 {
@@ -1313,7 +1313,7 @@ static void faint_friendship(C3GeneralBattle *b,unsigned pos)
     C3GeneralMon *m=at(b,pos);unsigned level,top=0;
     if(!m||pos/2||b->info.cpu_side0||!b->info.friendship)return;
     for(unsigned i=2;i<4;++i){const C3GeneralMon *y=at(b,i);if(y&&y->level>top)top=y->level;}
-    level=m->level+m->grown;
+    level=m->level;
     if(top>level)befriend(m,top-level>=30u?C3_FRIEND_FAINT_FAR:C3_FRIEND_FAINT);
 }
 static int faint_message(C3GeneralBattle *b,unsigned pos)
@@ -1790,6 +1790,63 @@ static void check_outcome(C3GeneralBattle *b)
      * only a kind that allows a draw keeps both (#120). */
     b->outcome=left[0]?(left[1]?C3_GB_RUNNING:C3_GB_WON):left[1]||(!b->link&&!b->info.draws)?C3_GB_LOST:C3_GB_DRAW;
 }
+static void take_move(const C3BattlePack *p,C3GeneralMon *m,unsigned k,uint16_t id)
+{
+    /* A lock goes on with the move it began with (status 0xF8). */
+    if(!m->called_move&&(m->charge==k+1u||m->rampage==k+1u||m->bide==k+1u))m->called_move=m->moves[k];
+    m->moves[k]=m->own_moves[k]=id;
+    m->pp[k]=m->pp_max[k]=m->own_pp[k]=m->own_pp_max[k]=(uint8_t)move_pp(p,id,0);
+    m->mimicked&=(uint8_t)~(1u<<k);
+}
+static C3GeneralEvent *told(C3GeneralBattle *b,uint32_t before)
+{return b->event_count>before?&b->events[b->event_count-1u]:NULL;}
+enum{SOUND_LEVEL_UP=0x4CA};
+/* One level (fightPokemonGrowBasisStatus, script 0x80378724): the stats with
+ * the effort earned so far, HP up by what the maximum gained, friendship, the
+ * line, the stat window twice, then each move of the level: into a free slot,
+ * or the player is asked. */
+static void grow(const C3BattlePack *p,C3GeneralBattle *b,unsigned index)
+{
+    C3GeneralMon *m=&b->party[0][index];const uint8_t *s=species_row(p,m->species);
+    uint16_t old[6];C3GeneralEvent *e;uint32_t n;
+    memcpy(old,m->stats,sizeof old);++m->level;++m->grown;
+    for(unsigned j=0;j<6;++j)m->stats[j]=(uint16_t)compute_stat(j,be16(s+0x84+2*j),m->ivs[j]&31u,m->evs[j]+m->ev_gain[j],m->level,m->nature);
+    m->max_hp=m->stats[0];
+    if(m->hp&&m->max_hp>old[0])m->hp=(uint16_t)(m->hp+m->max_hp-old[0]);
+    if(m->hp>m->max_hp)m->hp=m->max_hp;
+    if(b->info.friendship)befriend(m,C3_FRIEND_LEVEL);
+    n=b->event_count;say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s grew to\nLV. %u!",m->name,m->level);
+    if((e=told(b,n))!=NULL)e->sound=SOUND_LEVEL_UP;
+    for(unsigned page=1;page<3;++page){
+        n=b->event_count;say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
+        if((e=told(b,n))==NULL)break;
+        e->grew=(uint8_t)page;e->hold=1;
+        for(unsigned j=0;j<6;++j)e->stats[j]=(uint16_t)(page==1?(m->stats[j]>old[j]?m->stats[j]-old[j]:0):m->stats[j]);}
+    for(unsigned j=0;j<20;++j){
+        const uint8_t *l=s+0xba+4*j;const uint16_t id=be16(l+2);int known=0,slot=-1;
+        if(l[0]!=m->level||!id||id>=p->moves)continue;
+        for(unsigned k=4;k--;){known|=m->own_moves[k]==id;if(!m->own_moves[k])slot=(int)k;}
+        if(known||b->learn_count>=C3_GB_LEARNS)continue;
+        C3GeneralLearn *w=&b->learn[b->learn_count++];memset(w,0,sizeof *w);w->mon=(uint8_t)index;w->move=id;
+        n=b->event_count;
+        if(slot>=0){char name[C3_GB_NAME];
+            take_move(p,m,(unsigned)slot,id);w->slot=(uint8_t)slot;w->state=C3_GB_LEARN_DONE;
+            if(!c3_battle_pack_move_name(p,id,name))snprintf(name,sizeof name,"?");
+            say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s learned\n%s!",m->name,name);
+            if((e=told(b,n))!=NULL)e->sound=SOUND_LEVEL_UP;
+        }else{say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
+            if((e=told(b,n))!=NULL){e->learn=b->learn_count;e->hold=1;}}
+    }
+}
+int c3_general_battle_learn(C3GeneralBattle *b,const C3BattlePack *p,unsigned index,int slot)
+{
+    if(!b||!p||b->magic!=MAGIC||index>=b->learn_count||b->learn[index].state!=C3_GB_LEARN_ASK)return 0;
+    C3GeneralLearn *w=&b->learn[index];C3GeneralMon *m=&b->party[0][w->mon];
+    if(slot<0){w->state=C3_GB_LEARN_REFUSED;return 1;}
+    if(slot>3||!m->own_moves[slot]||c3_battle_pack_move_is_hm(p,m->own_moves[slot]))return 0;
+    w->forgot=m->own_moves[slot];w->slot=(uint8_t)slot;w->state=C3_GB_LEARN_DONE;
+    take_move(p,m,(unsigned)slot,w->move);return 1;
+}
 /* Experience owed for a fainted foe (fn_802232F4): giveExp * level / 7,
  * shared among the hero's Pokemon up that faced it; when any of them up holds
  * an EXP. SHARE (soubi 0x19), half of it, and the other half among the
@@ -1812,7 +1869,7 @@ static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
     const uint8_t *fs=species_row(p,foe->species);
     for(unsigned i=0;i<b->party_count[0];++i){C3GeneralMon *m=&b->party[0][i];
         const unsigned item=live_item(m);uint32_t gain=0;
-        if(!m->hp||m->level+m->grown>=100)continue;
+        if(!m->hp||m->level>=100)continue;
         if(foe->participated>>i&1u)gain=each;
         if(item==ITEM_EXP_SHARE)gain+=held;
         if(!gain)continue;
@@ -1830,9 +1887,9 @@ static void award(const C3BattlePack *p,C3GeneralBattle *b,unsigned foe_index)
                 if(total+y>510u)y=total<510u?510u-total:0;
                 m->ev_gain[j]=(uint16_t)(m->ev_gain[j]+y);total+=y;}}
         m->exp+=gain;m->participated=1;
-        while(m->level+m->grown<100&&m->exp>=exp_for(p,m->growth,m->level+m->grown+1u)){
-            ++m->grown;if(b->info.friendship)befriend(m,C3_FRIEND_LEVEL);}
         say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s gained%s\n%lu EXP. Points!",m->name,m->foreign?" a boosted":"",(unsigned long)gain);
+        while(m->level<100&&m->exp>=exp_for(p,m->growth,m->level+1u))grow(p,b,i);
+        if(m->level>=100)m->exp=exp_for(p,m->growth,100);
     }
     foe->participated=0;
 }
@@ -6230,7 +6287,8 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
         ev->hidden=(uint8_t)((ev->hidden<<2|ev->hidden>>2)&15u);
         for(unsigned k=0;k<2;++k){uint16_t x=ev->hp[k];ev->hp[k]=ev->hp[k+2];ev->hp[k+2]=x;
             x=ev->max_hp[k];ev->max_hp[k]=ev->max_hp[k+2];ev->max_hp[k+2]=x;
-            uint8_t y=ev->mon[k];ev->mon[k]=ev->mon[k+2];ev->mon[k+2]=y;}}
+            uint8_t y=ev->mon[k];ev->mon[k]=ev->mon[k+2];ev->mon[k+2]=y;
+            y=ev->level[k];ev->level[k]=ev->level[k+2];ev->level[k+2]=y;}}
 }
 
 /* ---- writeback ----------------------------------------------------------- */
@@ -6288,9 +6346,20 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         /* fightTrainerBackFightPokemonToTemotiPokemon copies the battle
          * record whole: an item taken with Thief or Covet is kept. */
         put16(r+0x88,m->held_item);
+        /* The moves its levels brought, in order; one the player was never
+         * asked about is asked now. */
+        unsigned fresh=0; /* slots filled here, with their full PP */
+        for(unsigned k=0;k<b->learn_count;++k){const C3GeneralLearn *w=&b->learn[k];uint16_t forgot=w->forgot;int at=-1;
+            if(w->mon!=i)continue;
+            if(w->state==C3_GB_LEARN_DONE)c3_battle_pack_set_move(p,r,w->slot,w->move);
+            else if(w->state==C3_GB_LEARN_REFUSED||(at=learn_move(p,r,w->move,&forgot))<0){
+                if(out.skipped_count[slot]<4)out.skipped[slot][out.skipped_count[slot]++]=w->move;
+                continue;}
+            if(out.learned_count[slot]<4){out.forgot[slot][out.learned_count[slot]]=forgot;out.learned[slot][out.learned_count[slot]++]=w->move;}
+            if(at>=0)fresh|=1u<<at;}
         if(r[0xcd]!=1){ /* never a record marked as illegal */
             put16(r+0xb0,m->friendship);if(m->shadow)put16(r+0xe4,m->friend_pool);}
-        for(unsigned j=0;j<4;++j)if(m->own_moves[j])r[0x7a+4*j]=own_pp(m,j);
+        for(unsigned j=0;j<4;++j)if(m->own_moves[j]&&!(fresh>>j&1u))r[0x7a+4*j]=own_pp(m,j);
         /* Persistent condition: a fainted Pokemon keeps none. */
         write_condition(r+REC_CONDITION,m->hp?status_to_record(m->status):0,m->status_turns);
         for(unsigned j=0;j<6;++j)if(m->ev_gain[j])put16(r+0x98+2*j,be16(r+0x98+2*j)+m->ev_gain[j]);
@@ -6300,29 +6369,11 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         if(!gain)continue;
         if(m->shadow){put32(r+0xe0,be32(r+0xe0)+gain);continue;}
         uint32_t cap=exp_for(p,m->growth,100),exp=before+gain>cap?cap:before+gain;
-        unsigned level=r[0x60],from=level;
-        while(level<100&&exp>=exp_for(p,m->growth,level+1))++level;
         put32(r+0x5c,exp);
-        if(level!=from){
-            const uint8_t *s=species_row(p,m->species);unsigned nature=be32(r+4)%25u;
-            unsigned old_max=be16(r+0x8c);
-            for(unsigned j=0;j<6;++j)
-                put16(r+0x8c+2*j,(unsigned)compute_stat(j,be16(s+0x84+2*j),be16(r+0xa4+2*j)&31u,be16(r+0x98+2*j),level,nature));
-            unsigned new_max=be16(r+0x8c),hp=be16(r+0x8a);
-            if(hp)hp+=new_max>old_max?new_max-old_max:0;
-            put16(r+0x8a,hp>new_max?new_max:hp);
-            out.levels_gained[slot]=(uint8_t)(level-from);
-            r[0x60]=(uint8_t)level;
-            /* Each level reached tries its getWaza moves (as _expRecover). */
-            for(unsigned lv=from+1;lv<=level;++lv)for(unsigned j=0;j<20;++j){
-                const uint8_t *l=s+0xba+4*j;uint16_t id=be16(l+2);
-                if(l[0]!=lv||!id||id>=p->moves)continue;
-                int known=0;uint16_t forgot;
-                for(unsigned k=0;k<4;++k)known|=be16(r+0x78+4*k)==id;
-                if(known)continue;
-                if(learn_move(p,r,id,&forgot)<0){if(out.skipped_count[slot]<4)out.skipped[slot][out.skipped_count[slot]++]=id;continue;}
-                if(out.learned_count[slot]<4){out.forgot[slot][out.learned_count[slot]]=forgot;out.learned[slot][out.learned_count[slot]++]=id;}
-            }
+        if(m->grown){
+            /* Level and stats as the battle left them (HP is above). */
+            for(unsigned j=0;j<6;++j)put16(r+0x8c+2*j,m->stats[j]);
+            r[0x60]=m->level;out.levels_gained[slot]=m->grown;
         }
     }
     *rw=out;return 1;

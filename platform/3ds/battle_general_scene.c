@@ -243,10 +243,10 @@ const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEv
     /* An HP drain, the recall after a Pursuit hit, an item's special or the
      * move Hyper Mode chose has no message of its own: the one before it
      * stays up. Special 0x88 opens an action, with the last one's closed. */
-    if (!e->text[0] && (e->kind == C3_GB_EVENT_HP || e->kind == C3_GB_EVENT_SWITCH || e->kind == C3_GB_EVENT_MOVE || (e->kind == C3_GB_EVENT_MESSAGE && e->special && e->special != 0x88)) && e >= b->events && e < b->events + b->event_count)
+    if (!e->text[0] && (e->kind == C3_GB_EVENT_HP || e->kind == C3_GB_EVENT_SWITCH || e->kind == C3_GB_EVENT_MOVE || (e->kind == C3_GB_EVENT_MESSAGE && ((e->special && e->special != 0x88) || e->grew || e->learn))) && e >= b->events && e < b->events + b->event_count)
         for (const C3GeneralEvent *p = e; p-- > b->events;) {
             if (p->text[0]) return p->text;
-            if (p->kind != C3_GB_EVENT_HP && p->kind != C3_GB_EVENT_MOVE) break;
+            if (p->kind != C3_GB_EVENT_HP && p->kind != C3_GB_EVENT_MOVE && !p->grew) break;
         }
     return e->text;
 }
@@ -268,7 +268,9 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         uint8_t m;
         if (!c3_general_ui_hud(b, ui, e, pos, &m, &hp, &max)) continue;
         const C3GeneralMon *mon = m != 255 ? &b->party[side][m] : NULL;
-        snprintf(text, sizeof text, "%s Lv%u", mon ? mon->name : "-", mon ? mon->level : 0);
+        /* The level at that event, as the HP: one gained later in the log is not up yet. */
+        const unsigned level = !mon ? 0u : e ? e->level[pos] : ui->page == C3_GUI_EVENTS && b->event_count ? b->log_start_level[pos] : mon->level;
+        snprintf(text, sizeof text, "%s Lv%u", mon ? mon->name : "-", level);
         int width = b->active_count == 2 ? 151 : 310;
         unsigned face_width = 0, face_height = 0;
         const uint8_t *face = mon ? c3_general_ui_face(side, m, &face_width, &face_height) : NULL;
@@ -311,6 +313,17 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
     int tall = c3_ui_text_rows(s, 294, message, NULL) > 2;
     c3_ui_panel(s, 5, 94, 310, tall ? 53 : 50);
     c3_ui_text(s, 13, tall ? 96 : 100, 294, tall ? 3 : 2, message, C3_UI_WHITE);
+    if (e && e->grew) {
+        /* fightMenuOpenLevelUpStatusMenu: what each stat gained, then what it is. */
+        static const char *const stat[6] = { "MAX. HP", "ATTACK", "DEFENSE", "SP. ATK", "SP. DEF", "SPEED" };
+        c3_ui_panel(s, 5, 148, 310, 68);
+        for (unsigned i = 0; i < 6; ++i) {
+            const int x = 14 + (int)(i / 3) * 154, y = 152 + (int)(i % 3) * 20;
+            snprintf(text, sizeof text, e->grew == 1 ? "+%u" : "%u", e->stats[i]);
+            c3_ui_text(s, x, y, 90, 1, stat[i], C3_UI_WHITE);
+            c3_ui_text_right(s, x + 136, y, 44, text, C3_UI_GOLD);
+        }
+    }
     if (ui->page == C3_GUI_ACTION) {
         int unavailable[C3_GUI_ACTIONS] = { 0, !b->info.use_item || b->link || b->info.cpu_side0, 0, !c3_general_battle_can_call(b, ui->position) };
         c3_ui_panel(s, 5, 148, 310, 68);
@@ -662,6 +675,13 @@ int c3_battle_general_scene_run(const C3BattlePack *pack, C3GeneralBattle *b, FI
             /* The partner's page (the Shadow notice) waits for A. */
             int hold = event < b->event_count && b->events[event].hold && !c3_battle_general_autoplaying();
             if ((pressed & C3_PAD_A) || (!hold && now - event_start >= EVENT_MS * 1000u)) {
+                /* A move to learn with four known: the question, in its place. */
+                const unsigned learn = event < b->event_count ? b->events[event].learn : 0;
+                if (learn && b->learn[learn - 1].state == C3_GB_LEARN_ASK) {
+                    int slot = c3_battle_general_autoplaying() ? -1 : c3_move_forget_scene_battle(pack, b, learn - 1);
+                    if (!c3_general_battle_learn(b, pack, learn - 1, slot)) c3_general_battle_learn(b, pack, learn - 1, -1);
+                    now = c3_n3ds_time_us();
+                }
                 ++event; event_start = now; dirty = 1;
                 if (event >= b->event_count) {
                     if (b->outcome != C3_GB_RUNNING) { ui.page = C3_GUI_RESULT; c3_press_gate_close(&ui.gate); }

@@ -124,7 +124,8 @@ estimate is the engine's formula at the full roll.
 ## Forget-a-move prompt (`evolutionWazaLearn`)
 
 A level-up move that finds four moves known now asks the bound prompt. This
-applies to the battle writeback and to purification's `_expRecover`. The
+applies to purification's `_expRecover`, and to a battle's writeback for a
+move the battle did not get to ask about (story-battles.md, Levels in battle). The
 questions run in the original order:
 
 1. Forget a move? (0x4243)

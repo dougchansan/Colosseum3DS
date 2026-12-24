@@ -117,15 +117,35 @@ winning!" with the hero's name and the amount.
   a fainted Pokemon keeps none. A condition also enters the battle from
   the record (sleep with two turns left: the record's counter is not
   identified);
-- experience (Shadow Pokemon bank it in +0xE0 instead), levels with stats
-  recomputed, and each level's getWaza moves into a free slot (the move a
-  full moveset needs is offered through the bound forget prompt; headless
-  callers without a prompt report it in `forget_prompt_skipped`);
+- experience (Shadow Pokemon bank it in +0xE0 instead), and the level, stats
+  and moves the battle left (see Levels in battle). A move the player was
+  never asked about is offered through the bound forget prompt; headless
+  callers without a prompt report it in `forget_prompt_skipped`;
 - effort: each fainted foe's species giveEffort (+0x90) to every
   non-Shadow Pokemon that faced it, capped at 255 a stat and 510 in all;
 - prize money on a win (the prize opcode's amount, see Fight kind rules).
 
 The private sweep checks these invariants on every admitted encounter.
+
+## Levels in battle
+
+A level counts as soon as its EXP. Points are paid (0x802232F4 and script
+0x80378724), one level at a time: the stats are worked out again with the
+effort earned so far, HP rises by what the maximum gained, and friendship
+rises. The event log then has, for each level:
+
+1. "grew to LV. N!" (sound 0x4CA; the card's sound pack does not have it yet,
+   so it is silent);
+2. the stat window twice, first what each stat gained and then what it is now
+   (`C3GeneralEvent.grew`), each up until A;
+3. each move of that level: taken at once into a free slot, or an event with
+   `learn` set when four are known. The scene asks there and passes the answer
+   to `c3_general_battle_learn`.
+
+The engine does not wait for the answer. The rest of that turn is already
+worked out when the question shows, so a new move is first used next turn.
+The questions have the battle's own texts (0x7536 to 0x753C, 0x7633 to
+0x7635), and cancelling "Stop learning?" goes back to the first of them.
 
 ## Loss and whiteout
 

@@ -1,4 +1,5 @@
 #include "colosseum3ds/move_forget.h"
+#include <stdio.h>
 #include <string.h>
 
 static uint16_t be16(const uint8_t *p) { return (uint16_t)((unsigned)p[0] << 8 | p[1]); }
@@ -15,6 +16,32 @@ void c3_move_forget_begin(C3MoveForget *f, const C3BattlePack *pack,
     }
 }
 
+void c3_move_forget_begin_battle(C3MoveForget *f, const C3BattlePack *pack,
+                                 const uint8_t record[C3_GB_POKEMON_SIZE], uint16_t move)
+{
+    c3_move_forget_begin(f, pack, record, move);
+    if (f) { f->battle = 1; f->step = C3_MF_TRYING; }
+}
+
+int c3_move_forget_battle_text(const C3MoveForget *f, const char *nickname, const char *move,
+                               const char *forgotten, char *out, size_t capacity)
+{
+    if (!f || !nickname || !move || !forgotten || !out || !capacity) return 0;
+    switch (f->step) {
+    case C3_MF_TRYING: snprintf(out, capacity, "%s is trying to\nlearn %s.", nickname, move); break;
+    case C3_MF_CANNOT: snprintf(out, capacity, "But %s can't learn\nmore than four moves.", nickname); break;
+    case C3_MF_ASK_FORGET: snprintf(out, capacity, "Delete a move to make\nroom for %s?", move); break;
+    case C3_MF_ASK_GIVE_UP: snprintf(out, capacity, "Stop learning\n%s?", move); break;
+    case C3_MF_POOF: snprintf(out, capacity, "1, 2 and... ... ...\nPoof!"); break;
+    case C3_MF_FORGOT: snprintf(out, capacity, "%s forgot\n%s.", nickname, forgotten); break;
+    case C3_MF_AND: snprintf(out, capacity, "And..."); break;
+    case C3_MF_LEARNED: snprintf(out, capacity, "%s learned\n%s!", nickname, move); break;
+    case C3_MF_DID_NOT_LEARN: snprintf(out, capacity, "%s did not learn\n%s.", nickname, move); break;
+    default: out[0] = 0; return 0;
+    }
+    return 1;
+}
+
 C3MoveForgetStep c3_move_forget_answer(C3MoveForget *f, int answer)
 {
     if (!f) return C3_MF_DONE;
@@ -24,11 +51,15 @@ C3MoveForgetStep c3_move_forget_answer(C3MoveForget *f, int answer)
         f->hm_refused = 0;
         if (answer >= 0 && answer < 4 && f->known[answer]) {
             if (f->hm[answer]) { f->hm_refused = 1; break; }
-            f->slot = answer; f->forgotten = f->known[answer]; f->step = C3_MF_FORGOT;
+            f->slot = answer; f->forgotten = f->known[answer]; f->step = f->battle ? C3_MF_POOF : C3_MF_FORGOT;
         } else if (answer == 4) f->step = C3_MF_ASK_GIVE_UP;
         break;
-    case C3_MF_ASK_GIVE_UP: f->step = answer == 1 ? C3_MF_DID_NOT_LEARN : C3_MF_ASK_FORGET; break;
-    case C3_MF_FORGOT: f->step = C3_MF_LEARNED; break;
+    case C3_MF_ASK_GIVE_UP: f->step = answer == 1 ? C3_MF_DID_NOT_LEARN : f->battle ? C3_MF_TRYING : C3_MF_ASK_FORGET; break;
+    case C3_MF_TRYING: f->step = C3_MF_CANNOT; break;
+    case C3_MF_CANNOT: f->step = C3_MF_ASK_FORGET; break;
+    case C3_MF_POOF: f->step = C3_MF_FORGOT; break;
+    case C3_MF_FORGOT: f->step = f->battle ? C3_MF_AND : C3_MF_LEARNED; break;
+    case C3_MF_AND: f->step = C3_MF_LEARNED; break;
     case C3_MF_LEARNED: f->step = C3_MF_DONE; break;
     case C3_MF_DID_NOT_LEARN: f->slot = -1; f->step = C3_MF_DONE; break;
     case C3_MF_DONE: break;

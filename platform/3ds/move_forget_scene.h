@@ -1,6 +1,7 @@
 #ifndef C3_MOVE_FORGET_SCENE_H
 #define C3_MOVE_FORGET_SCENE_H
 #include "colosseum3ds/battle_general.h"
+#include "n3ds_platform.h"
 #include <stdio.h>
 
 /* The forget-a-move prompt on the bottom screen (evolutionWazaLearn's
@@ -10,6 +11,13 @@
  * purification's _expRecover ask the player. Blocks until answered. */
 int c3_move_forget_scene_prompt(void *context, const C3BattlePack *pack,
                                 const uint8_t record[C3_GB_POKEMON_SIZE], uint16_t move);
+/* The question of battle->learn[index], in the battle's own words. open it,
+ * step it once a frame with the frame's input until it returns 0, then close
+ * gives the slot (-1: given up). scene_battle does all of it and blocks. */
+void c3_move_forget_scene_open_battle(const C3BattlePack *pack, const C3GeneralBattle *battle, unsigned index);
+int c3_move_forget_scene_step(const C3N3dsInput *input);
+int c3_move_forget_scene_close(void);
+int c3_move_forget_scene_battle(const C3BattlePack *pack, const C3GeneralBattle *battle, unsigned index);
 /* Bind the prompt (and its trace, may be NULL) to the engine. */
 void c3_move_forget_scene_bind(FILE *trace);
 /* Probes: answer from a script instead of the pad. answers: per decision,
