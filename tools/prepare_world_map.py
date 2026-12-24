@@ -12,7 +12,8 @@ C3W1 layout (little endian):
   per image: u32 key, u32 width, u32 height, width*height RGBA8
     key 0 map (320x240), 1 cursor (outline diamond), 2 marker (solid diamond),
     3 + n the location picture of world-map table row n (134x100; the
-    original menu shows it for the highlighted destination)
+    original menu shows it for the highlighted destination), 19 the finished
+    tower's picture that replaces row 4's (entry 0x66) once flag 0x45D is set
   per item: u16 item id, s16 x, s16 y, u16 w, u16 h  (bottom-screen pixels)
 """
 import argparse
@@ -30,6 +31,9 @@ DESTINATION_ITEMS = (0x907, 0x908, 0x909, 0x90A, 0x90B, 0x90C, 0x90D, 0x918, 0x9
 # worldmap_menu_rel.c): the fourth word of each row, in table order.
 LOCATION_IMAGES = (0x0C671200, 0x0C991200, 0x0C621200, 0x0C611200, 0x0C601200,
                    0x0C661200, 0x0C651200, 0x0C641200, 0x0C631200)
+# gs_title.c fn_80024A2C/fn_80024BA4: entry 0x66 shows this picture instead
+# once 0x45D is set; key C3_WORLD_MAP_TOWER_PICTURE_KEY (world_map.h).
+TOWER_IMAGE, TOWER_KEY = 0x0C5F1200, 19
 
 
 def red_box(image, region):
@@ -60,11 +64,11 @@ def prepare(disc):
     cursor = sheet.crop(red_box(sheet, (24, 30, 66, 70)))
     marker = sheet.crop(red_box(sheet, (24, 68, 46, 90)))
     images = [(0, board), (1, cursor), (2, marker)]
-    for entry, member in enumerate(LOCATION_IMAGES):
+    for key, member in [(3 + n, m) for n, m in enumerate(LOCATION_IMAGES)] + [(TOWER_KEY, TOWER_IMAGE)]:
         w, h, pixels = pda.decode_texture(pda.read_member(archive, member, 1024 * 1024))
         if not (1 <= w <= 400 and 1 <= h <= 240):
             raise ValueError("Unexpected location image size %dx%d" % (w, h))
-        images.append((3 + entry, Image.frombytes("RGBA", (w, h), bytes(pixels))))
+        images.append((key, Image.frombytes("RGBA", (w, h), bytes(pixels))))
     items = []
     for item in DESTINATION_ITEMS:
         record = dol.read(ITEM_TABLE + item * ITEM_BYTES, ITEM_BYTES)

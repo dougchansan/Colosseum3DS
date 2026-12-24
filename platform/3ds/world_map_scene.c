@@ -100,8 +100,9 @@ int c3_world_map_scene_available(void) { return 1; }
 typedef struct { const uint8_t *rgba; uint32_t w, h; } MapImage;
 typedef struct { uint16_t item; int16_t x, y; uint16_t w, h; } MapItem;
 typedef struct {
-    /* image 0-2 map, cursor, marker; 3 + row: the row's location picture. */
-    uint8_t *data; MapImage image[C3_WORLD_MAP_PICTURE_KEY + 16]; MapItem items[16]; uint32_t item_count;
+    /* image 0-2 map, cursor, marker; 3 + row: the row's location picture;
+     * C3_WORLD_MAP_TOWER_PICTURE_KEY: the finished tower's. */
+    uint8_t *data; MapImage image[C3_WORLD_MAP_TOWER_PICTURE_KEY + 1]; MapItem items[16]; uint32_t item_count;
 } MapPack;
 
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -127,7 +128,7 @@ static int pack_load(MapPack *pack)
         uint32_t key = le32(d + at), w = le32(d + at + 4), h = le32(d + at + 8);
         at += 12;
         if (!w || !h || w > 640 || h > 480 || at + (size_t)w * h * 4 > (size_t)size) goto bad;
-        if (key < C3_WORLD_MAP_PICTURE_KEY + 16) { pack->image[key].rgba = d + at; pack->image[key].w = w; pack->image[key].h = h; }
+        if (key <= C3_WORLD_MAP_TOWER_PICTURE_KEY) { pack->image[key].rgba = d + at; pack->image[key].w = w; pack->image[key].h = h; }
         at += (size_t)w * h * 4;
     }
     for (uint32_t i = 0; i < items && i < 16; ++i, at += 10) {
@@ -981,7 +982,9 @@ int c3_world_map_scene_run(C3GameState *state, FILE *trace, char *error, size_t 
             /* The highlighted destination becomes the top screen's preview. */
             C3WorldMapEntry entry; int index = c3_world_map_visible(&map, map.cursor);
             if (preview && index >= 0 && c3_world_map_entry((uint32_t)index, &entry)) {
-                const MapImage *still = native && (uint32_t)index < 16 ? pack.image + C3_WORLD_MAP_PICTURE_KEY + index : NULL;
+                uint32_t key = 0;
+                const MapImage *still = native && c3_world_map_picture_key((uint32_t)index, read_flag, state, &key) &&
+                    key <= C3_WORLD_MAP_TOWER_PICTURE_KEY ? pack.image + key : NULL;
                 preview->picture = still && still->rgba ? still : NULL;
                 if (entry.floor != preview->wanted) { preview->wanted = entry.floor; preview->rest = 0; }
             }

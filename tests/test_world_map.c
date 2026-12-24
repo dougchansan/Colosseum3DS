@@ -118,6 +118,22 @@ int main(void)
         CHECK(c3_world_map_info_message(4, read_flag, &early) == 0u);
         CHECK(c3_world_map_info_message(4, NULL, NULL) == 0u); }
 
+    /* Location pictures (#100): each entry shows its row's picture, except
+     * entry 0x66 (row 4), which fn_80024A2C/fn_80024BA4 switch to the
+     * finished tower (0C5F1200) once 0x45D is set. */
+    {   Flags f = {{0xA59}, 1, 0, 0}; uint32_t key = 0;
+        C3WorldMapEntry entry;
+        CHECK(c3_world_map_entry(4, &entry) && entry.floor == 0x66u);
+        CHECK(c3_world_map_picture_key(4, read_flag, &f, &key) && key == C3_WORLD_MAP_PICTURE_KEY + 4u);
+        CHECK(c3_world_map_picture_key(0, read_flag, &f, &key) && key == C3_WORLD_MAP_PICTURE_KEY);
+        f.set[f.count++] = 0x45D;
+        CHECK(c3_world_map_picture_key(4, read_flag, &f, &key) && key == C3_WORLD_MAP_TOWER_PICTURE_KEY);
+        CHECK(c3_world_map_picture_key(5, read_flag, &f, &key) && key == C3_WORLD_MAP_PICTURE_KEY + 5u);
+        CHECK(!c3_world_map_picture_key(9, read_flag, &f, &key));
+        f.fail = 1;
+        CHECK(!c3_world_map_picture_key(4, read_flag, &f, &key));
+        CHECK(!c3_world_map_picture_key(4, NULL, NULL, &key)); }
+
     /* Journey rows (fn_80025F84 over lbl_3_data_270). */
     {   C3WorldMapJourney journey = {0}; uint32_t anim = 99, camera = 0;
         CHECK(c3_world_map_journey_west(0, 100, 40) == 1 && c3_world_map_journey_west(1, 100, 160) == 0);
