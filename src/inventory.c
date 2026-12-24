@@ -39,12 +39,17 @@ static C3InventoryCode learn(uint8_t *p,const C3PdaAssets *a,unsigned move,const
  uint8_t *m=p+0x78+slot*4;size_t hn;const uint8_t *known=c3_pda_entry(a,10,r16(m),&hn);if(r16(m)&&(!known||hn!=56||known[0x12]))return C3_INVENTORY_FORBIDDEN;size_t n;const uint8_t *d=c3_pda_entry(a,10,move,&n);if(!d||n!=56||!d[1])return C3_INVENTORY_FORBIDDEN;
  r->forgotten_move=r16(m);w16(m,move);m[2]=d[1];m[3]=0;r->learn_status=C3_LEARN_LEARNED;return C3_INVENTORY_OK;
 }
-static void friendship(uint8_t *p,const C3PdaAssets *a,const uint8_t *param,const uint8_t *body){
+int c3_inventory_friendship(uint8_t *p,int bell,const uint8_t param[3],const uint8_t *body){
  int shadow=is_shadow(p);unsigned base=r16(p+0xb0),old=base;
- if(shadow){unsigned id=r16(p+0xd8);if(id>96)return;unsigned initial=r16(body+0x1b014+id*24+0x4a6);if(!initial)initial=1;if(c3_pda_be32(p+0xdc)>=60*initial)return;old=r16(p+0xe4);}
+ if(shadow){unsigned id=r16(p+0xd8);if(id>96)return 0;unsigned initial=r16(body+0x1b014+id*24+0x4a6);if(!initial)initial=1;if(c3_pda_be32(p+0xdc)>=60*initial)return 0;old=r16(p+0xe4);}
  unsigned effective=base+(shadow?old:0),which=effective<100?0:effective<200?1:2;int delta=(int8_t)param[which];
- if(delta>0){size_t n;const uint8_t *held=c3_pda_entry(a,7,r16(p+0x88),&n);if(held&&n==40&&r16(held+10)==0x1b)delta=delta*150/100;if(p[15]==11)++delta;}
+ if(delta>0){if(bell)delta=delta*150/100;if(p[15]==11)++delta;}
  int next=(int)old+delta;if(next<0)next=0;if(next>255)next=255;w16(p+(shadow?0xe4:0xb0),(unsigned)next);
+ return next!=(int)old;
+}
+static void friendship(uint8_t *p,const C3PdaAssets *a,const uint8_t *param,const uint8_t *body){
+ size_t n;const uint8_t *held=c3_pda_entry(a,7,r16(p+0x88),&n);
+ (void)c3_inventory_friendship(p,held&&n==40&&r16(held+10)==0x1b,param,body);
 }
 static C3InventoryCode learn_level(uint8_t *p,const C3PdaAssets *a,const C3InventoryRequest *q,C3InventoryResult *r,unsigned *pending){
  size_t n;const uint8_t *d=c3_pda_entry(a,15,r16(p),&n);if(!d||n!=284)return C3_INVENTORY_FORBIDDEN;

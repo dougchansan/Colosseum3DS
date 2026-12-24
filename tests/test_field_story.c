@@ -983,6 +983,40 @@ static void synthetic_regressions(void)
     CHECK(!c3_field_story_battle_whiteout(&s->story,error)&&strstr(error,"0e05"));
     CHECK(c3_field_story_battle_pending(&s->story,NULL));
     close_scene(s);
+    /* cbPoison: a line for each fainted member; the hero stands still until
+     * the last is read. With nobody left the party whites out: half the
+     * money, the party service, no Hyper Mode, the whiteout point. */
+    for(unsigned out=0;out<2;++out){
+        static const char lines[2][C3_STORY_POISON_LINE]={"ONE fainted!","TWO fainted!"};
+        memset(code,0,sizeof code);args[0]=2;args[1]=3;args[2]=1;native(code+3,0xa1,3,args,1);native(code+3,0x1f,0,args,1);
+        C3GameState walk={0};synthetic_game(&walk);C3GameSummary sum;
+        CHECK(c3_game_state_summary(&walk,&sum)&&c3_game_state_add_money(&walk,1001-(int64_t)sum.money));
+        uint8_t r[0x138];CHECK(c3_game_state_pokemon(&walk,0,r));memset(r+0xe8,0x11,16);r[0xe8]=0;r[0xe9]=0x3e;
+        CHECK(c3_game_state_set_pokemon(&walk,0,r));
+        synthetic_load(s,&walk,file,code,0,0,0x1000003);c3_field_story_set_party_service(&s->story,heal_restore,NULL);
+        CHECK(!c3_field_story_poison(&s->story,lines,1,NULL,error)); /* not walking yet */
+        CHECK(c3_field_story_enter(&s->story,error));
+        for(unsigned i=0;i<20&&!c3_field_story_view(&s->story)->control;++i)CHECK(c3_field_story_tick(&s->story,.1f,0,error));
+        v=c3_field_story_view(&s->story);CHECK(v->control);heal_restores=0;s->hero.motion=1;
+        CHECK(!c3_field_story_poison(&s->story,lines,0,NULL,error)&&!c3_field_story_poison(&s->story,lines,7,NULL,error));
+        CHECK(c3_field_story_poison(&s->story,lines,2,out?"WES whited out!":NULL,error));
+        CHECK(!v->control&&v->dialogue&&v->message_id==0x444e&&!strcmp(v->message,"ONE fainted!")&&!s->hero.motion);
+        for(unsigned i=0;i<5;++i)CHECK(c3_field_story_tick(&s->story,.1f,0,error)&&!v->control);
+        CHECK(!strcmp(v->message,"ONE fainted!"));
+        CHECK(c3_field_story_tick(&s->story,.2f,0x100,error)&&v->dialogue&&!strcmp(v->message,"TWO fainted!"));
+        CHECK(c3_field_story_tick(&s->story,.2f,0x100,error));
+        if(out){
+            CHECK(v->dialogue&&v->message_id==0x444f&&!strcmp(v->message,"WES whited out!"));
+            CHECK(c3_game_state_summary(&walk,&sum)&&sum.money==1001&&!heal_restores);
+            CHECK(c3_field_story_tick(&s->story,.2f,0x100,error));
+        }
+        CHECK(!v->dialogue&&heal_restores==(int)out&&c3_game_state_summary(&walk,&sum)&&sum.money==(out?501u:1001u));
+        CHECK(c3_game_state_pokemon(&walk,0,r)&&r[0xe9]==(out?0:0x3e)&&r[0xef]==0x11&&r[0xf0]==(out?0:0x11)&&r[0xf6]==0x11);
+        for(unsigned i=0;i<30&&!v->next_floor;++i)CHECK(c3_field_story_tick(&s->story,.1f,0,error));
+        CHECK(v->next_floor==(out?2u:0u)&&v->control==!out);
+        if(out)CHECK(v->next_spawn==1);
+        close_scene(s);c3_game_state_free(&walk);
+    }
     {uint32_t floor=0,previous=9;uint8_t spawn=9;
      CHECK(c3_game_state_save_point(&game,&floor,&previous,&spawn)&&floor==1&&previous==0&&spawn==0);
      CHECK(c3_game_state_set_floor(&game,5,1,2));

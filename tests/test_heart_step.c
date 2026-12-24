@@ -40,6 +40,103 @@ static void step(C3GameState *s, const C3HeartTables *t, C3HeartStepReport *r)
     C3HeartStepReport local;CHECK(c3_heart_step(s, t, r ? r : &local));
 }
 
+static void put_member(C3GameState *s, unsigned slot, uint8_t *r, unsigned condition, unsigned hp, unsigned friendship)
+{
+    w16(r + 0x64, condition); w16(r + 0x8a, hp); w16(r + 0xb0, friendship); w16(r + 0x8c, 20);
+    memcpy((uint8_t *)c3_game_state_body(s, NULL) + PARTY + slot * 0x138, r, 0x138);   /* any species */
+}
+static unsigned member(const C3GameState *s, unsigned slot, unsigned at)
+{
+    uint8_t r[0x138];CHECK(c3_game_state_pokemon(s, slot, r));return r16(r + at);
+}
+/* How often friendship rises by `by` in `rolls` rolls over of the counter. */
+static unsigned gains(C3GameState *s, const C3HeartTables *t, uint8_t *r, unsigned start, unsigned by, unsigned rolls)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < rolls; ++i) {
+        C3WalkCounters w = {0, 0xff};
+        put_member(s, 0, r, 0, 10, start);CHECK(c3_walk_friendship(s, t, &w) && !w.friendship);
+        unsigned now = member(s, 0, 0xb0);CHECK(now == start || now == start + by);n += now != start;
+    }
+    return n;
+}
+/* cbPoison and cbTsureFriend (hero_move.c). */
+static void check_walk(C3GameState *s, C3HeartTables *t, const uint8_t starter[0x138])
+{
+    static const uint8_t fifth[3] = {1, 2, 3}, seventh[3] = {(uint8_t)-5, (uint8_t)-6, (uint8_t)-10};
+    memcpy(t->friend_row[5], fifth, 3); memcpy(t->friend_row[7], seventh, 3); t->soothe_bell = 184;
+    uint8_t a[0x138], b[0x138]; memcpy(a, starter, sizeof a); memcpy(b, starter, sizeof b);
+    a[0x0f] = b[0x0f] = 4; w16(a + 0x88, 0); w16(b + 0x88, 0); w16(a + 0xd8, 0); w16(b + 0xd8, 0);
+    C3WalkCounters w = {0, 0}; C3WalkPoison p;
+    /* Three steps do nothing, the fourth takes 1 HP from both kinds of poison. */
+    put_member(s, 0, a, 3, 5, 70); put_member(s, 1, b, 4, 2, 70);
+    for (unsigned i = 0; i < 3; ++i) CHECK(c3_walk_poison(s, t, &w, &p) && !p.hurt && !p.living && member(s, 0, 0x8a) == 5);
+    CHECK(c3_walk_poison(s, t, &w, &p) && p.hurt == 3 && !p.fainted && p.living == 2 && !w.poison);
+    CHECK(member(s, 0, 0x8a) == 4 && member(s, 1, 0x8a) == 1 && member(s, 1, 0xb0) == 70);
+    /* The last HP: it faints, keeps its condition and loses friendship. */
+    w.poison = 3; CHECK(c3_walk_poison(s, t, &w, &p) && p.hurt == 3 && p.fainted == 2 && p.living == 1);
+    CHECK(member(s, 1, 0x8a) == 0 && member(s, 1, 0x64) == 4 && member(s, 1, 0xb0) == 65 && member(s, 0, 0xb0) == 70);
+    /* One that has fainted loses no more; with the last one nobody is left. */
+    put_member(s, 0, a, 3, 1, 250);
+    w.poison = 3; CHECK(c3_walk_poison(s, t, &w, &p) && p.hurt == 1 && p.fainted == 1 && !p.living);
+    CHECK(member(s, 0, 0xb0) == 240 && member(s, 1, 0xb0) == 65);
+    /* No other condition hurts; whoever has HP counts as left. */
+    for (unsigned id = 0; id < 10; ++id) {
+        put_member(s, 0, a, id, 9, 70); w.poison = 3; CHECK(c3_walk_poison(s, t, &w, &p));
+        int hurts = id == 3 || id == 4;
+        CHECK(p.hurt == hurts && p.living == 1 && member(s, 0, 0x8a) == 9u - (unsigned)hurts);
+    }
+    /* Marked as an illegal one: no member at all. */
+    a[0xcd] = 1; put_member(s, 0, a, 3, 9, 70); w.poison = 3;
+    CHECK(c3_walk_poison(s, t, &w, &p) && !p.hurt && !p.living && member(s, 0, 0x8a) == 9); a[0xcd] = 0;
+
+    /* An Egg that loses its last HP keeps its friendship. */
+    a[0xcb] = 1; put_member(s, 0, a, 3, 1, 70); w.poison = 3;
+    CHECK(c3_walk_poison(s, t, &w, &p) && p.fainted == 1 && member(s, 0, 0xb0) == 70); a[0xcb] = 0;
+
+    /* Friendship: every 0x100th step, one time in two. */
+    put_member(s, 1, b, 0, 0, 70); put_member(s, 0, a, 0, 10, 70); w.friendship = 0;
+    for (unsigned i = 0; i < 0xff; ++i) CHECK(c3_walk_friendship(s, t, &w) && member(s, 0, 0xb0) == 70);
+    CHECK(w.friendship == 0xff);
+    unsigned half = gains(s, t, a, 70, 1, 400); CHECK(half > 150 && half < 250);
+    CHECK(member(s, 1, 0xb0) == 70); /* fainted: never */
+    CHECK(gains(s, t, a, 100, 2, 40) && gains(s, t, a, 200, 3, 40) && gains(s, t, a, 99, 1, 40) && gains(s, t, a, 199, 2, 40));
+    t->soothe_bell = 0; CHECK(gains(s, t, a, 150, 2, 40)); t->soothe_bell = 184; /* no item is no bell */
+    w16(a + 0x88, 184); CHECK(gains(s, t, a, 150, 3, 40)); /* Soothe Bell x1.5 */
+    a[0x0f] = 11; CHECK(gains(s, t, a, 150, 4, 40));       /* and a Luxury Ball */
+    w16(a + 0x88, 0); CHECK(gains(s, t, a, 254, 1, 40)); a[0x0f] = 4;
+    a[0xcb] = 1; CHECK(!gains(s, t, a, 70, 1, 40)); a[0xcb] = 0;
+    a[0xcd] = 1; CHECK(!gains(s, t, a, 70, 1, 40)); a[0xcd] = 0;
+    unsigned species = r16(a); w16(a, 0x19c); CHECK(!gains(s, t, a, 70, 1, 40)); w16(a, species);
+
+    /* A Shadow Pokemon: its own friendship at +0xE4, only below 60% of the
+     * gauge it began with; both count for the row. */
+    uint8_t *initial = (uint8_t *)c3_game_state_body(s, NULL) + 0x1b014 + 5 * 24 + 0x4a6;
+    unsigned was = r16(initial); w16(initial, 100); w16(a + 0xd8, 5); w16(a + 0xe4, 40);
+    for (unsigned i = 0; i < 40; ++i) {
+        set_dp(a, 6000); put_member(s, 0, a, 0, 10, 70); w.friendship = 0xff;
+        CHECK(c3_walk_friendship(s, t, &w) && member(s, 0, 0xe4) == 40 && member(s, 0, 0xb0) == 70);
+    }
+    unsigned rose = 0; set_dp(a, 5999);
+    for (unsigned i = 0; i < 40; ++i) {
+        put_member(s, 0, a, 0, 10, 70); w.friendship = 0xff;CHECK(c3_walk_friendship(s, t, &w));
+        unsigned pool = member(s, 0, 0xe4);CHECK((pool == 40 || pool == 42) && member(s, 0, 0xb0) == 70); rose += pool == 42;
+    }
+    CHECK(rose);
+    put_member(s, 0, a, 3, 1, 70); w.poison = 3;
+    CHECK(c3_walk_poison(s, t, &w, &p) && p.fainted == 1 && member(s, 0, 0xe4) == 34 && member(s, 0, 0xb0) == 70);
+    set_dp(a, 6000); put_member(s, 0, a, 3, 1, 70); w.poison = 3;
+    CHECK(c3_walk_poison(s, t, &w, &p) && p.fainted == 1 && member(s, 0, 0xe4) == 40 && member(s, 0, 0xb0) == 70);
+    set_dp(a, -100); CHECK(gains(s, t, a, 70, 1, 40) && member(s, 0, 0xe4) == 40); /* purified: an ordinary one */
+    w16(initial, was); w16(a + 0xd8, 0); w16(a + 0xe4, 0);
+
+    /* The glow: up in an eighth of a second, held to a quarter, gone at half. */
+    CHECK(c3_walk_poison_glow(-1.0f) == 0.0f && c3_walk_poison_glow(0.0f) == 0.0f && c3_walk_poison_glow(0.0625f) == 0.5f);
+    CHECK(c3_walk_poison_glow(0.125f) == 1.0f && c3_walk_poison_glow(0.25f) == 1.0f && c3_walk_poison_glow(0.375f) == 0.5f);
+    CHECK(c3_walk_poison_glow(0.5f) == 0.0f && c3_walk_poison_glow(9.0f) == 0.0f);
+    CHECK(!c3_walk_poison(NULL, t, &w, &p) && !c3_walk_friendship(s, NULL, &w) && !c3_walk_poison(s, t, NULL, NULL));
+}
+
 int main(void)
 {
     /* ---- the formula, single precision as the original ---------------- */
@@ -201,6 +298,7 @@ int main(void)
     /* The party is untouched by the Day Care half. */
     CHECK(c3_game_state_pokemon(&s, 1, r) && dp_of(r) == 0);
 
+    check_walk(&s, &t, starter);
     c3_game_state_free(&s);
     printf("heart step checks: %u\n", checks);
     return 0;

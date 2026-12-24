@@ -269,34 +269,72 @@ static int gift_pokemon(void *context,uint32_t kind,uint16_t *species,unsigned *
 static C3HeartTables heart_tables;static C3HeartWalk heart_walk;
 static int heart_loaded; /* 0 not yet, 1 loaded, -1 the P*DA pack lacks the tables */
 static uint16_t heart_daycare_tried;
+static C3WalkCounters walk_counters;
+static float poison_seconds=-1; /* since a poisoned member lost HP, while its glow shows */
+/* Another scene takes the screen and the sound pack: no glow, no sound. */
+static void poison_glow_end(void)
+{
+    poison_seconds=-1;c3_stage_renderer_set_glow(NULL,0);c3_pda_sound_close();
+}
 static void heart_tables_load(const C3GameState *state,FILE *trace)
 {
     C3PdaAssets pda={0};uint8_t *data=open_pda(&pda);
     heart_loaded=data&&c3_heart_tables_from_pda(&heart_tables,&pda,state)?1:-1;free(data);
     if(trace){fprintf(trace,"heart_step_tables status=%d daycare_species=%u\n",heart_loaded,(unsigned)heart_tables.daycare_species);fflush(trace);}
 }
-static void heart_steps(C3GameState *state,const C3FieldMap *map,const float before[3],const float after[3],FILE *trace)
+/* cbPoison's messages: 0x444E names each fainted member, 0x444F the hero once
+ * nobody is left. The P*DA pack has both; the story packs do not. */
+static int poison_event(C3GameState *state,C3FieldStory *story,uint8_t fainted,int whiteout,char *error)
 {
-    uint32_t blocked=0;
-    if(c3_game_state_get_flag(state,0x8AE,&blocked)&&blocked)return; /* heroMoveMain skips proc1Step */
+    char lines[7][C3_STORY_POISON_LINE];unsigned n=0;C3GameSummary s;C3PdaAssets pda={0};
+    if(!c3_game_state_summary(state,&s))return 0;
+    uint8_t *data=open_pda(&pda);
+    for(unsigned i=0;i<6;++i)if(fainted&(1u<<i)){uint8_t r[C3_GB_POKEMON_SIZE];char name[32]="";
+        if(c3_game_state_pokemon(state,i,r))record_nickname(r,name,sizeof name);
+        if(!data||!c3_pda_text_pokemon(&pda,0x444e,s.name,s.partner,name,"",lines[n],sizeof lines[n]))
+            snprintf(lines[n],sizeof lines[n],"%s fainted!",name);
+        ++n;
+    }
+    if(whiteout&&(!data||!c3_pda_text(&pda,0x444f,s.name,s.partner,lines[6],sizeof lines[6])))
+        snprintf(lines[6],sizeof lines[6],"%s whited out!",s.name);
+    free(data);
+    return c3_field_story_poison(story,(const char (*)[C3_STORY_POISON_LINE])lines,n,whiteout?lines[6]:NULL,error);
+}
+/* proc1Step for the hero's walk this frame. 0 with error when the poison
+ * event could not start. */
+static int walk_steps(C3GameState *state,C3FieldStory *story,const C3FieldMap *map,const float before[3],const float after[3],FILE *trace,char *error)
+{
+    uint32_t blocked=0;uint8_t fainted=0;int whiteout=0;
+    if(c3_game_state_get_flag(state,0x8AE,&blocked)&&blocked)return 1; /* heroMoveMain skips proc1Step */
     float dx=after[0]-before[0],dy=after[1]-before[1],dz=after[2]-before[2];
     unsigned steps=c3_heart_walk(&heart_walk,sqrtf(dx*dx+dy*dy+dz*dz)/map->scale);
-    if(!steps)return;
+    if(!steps)return 1;
     if(!heart_loaded)heart_tables_load(state,trace);
     if(heart_loaded>0&&c3_game_state_daycare_occupied(state)){uint8_t r[C3_GB_POKEMON_SIZE];
         if(c3_game_state_daycare_pokemon(state,r)){uint16_t species=c3_pda_be16(r);
             if(species&&species!=heart_tables.daycare_species&&species!=heart_daycare_tried){heart_daycare_tried=species;heart_tables_load(state,trace);}}}
-    if(heart_loaded<0)return;
-    for(unsigned i=0;i<steps;++i){C3HeartStepReport report;
+    for(unsigned i=0;i<steps;++i){C3HeartStepReport report;C3WalkPoison poison;
+        if(!c3_walk_poison(state,&heart_tables,&walk_counters,&poison)||!c3_walk_friendship(state,&heart_tables,&walk_counters)){
+            if(trace){fprintf(trace,"walk_step status=failed\n");fflush(trace);}
+            break;
+        }
+        if(poison.hurt){
+            /* fadeEffectDokuStart: the glow and its sound, unless it still shows. */
+            if(poison_seconds<0){poison_seconds=0;c3_pda_sound_play(C3_WALK_POISON_SOUND);}
+            fainted|=poison.fainted;whiteout=poison.fainted&&!poison.living;
+            if(trace){fprintf(trace,"walk_poison hurt=%02x fainted=%02x living=%u\n",poison.hurt,poison.fainted,poison.living);fflush(trace);}
+        }
+        if(heart_loaded<0)continue;
         if(!c3_heart_step(state,&heart_tables,&report)){
             if(trace){fprintf(trace,"heart_step status=failed\n");fflush(trace);}
-            return;
+            break;
         }
         for(unsigned slot=0;trace&&slot<6;++slot)if(report.dropped&(1u<<slot)){uint8_t r[C3_GB_POKEMON_SIZE];
             if(c3_game_state_pokemon(state,slot,r)){fprintf(trace,"heart_step drop slot=%u species=%u shadow=%u dp=%ld\n",slot,
                 (unsigned)c3_pda_be16(r),(unsigned)c3_pda_be16(r+0xd8),(long)(int32_t)c3_pda_be32(r+0xdc));fflush(trace);}}
         if(trace&&(report.daycare&~1u)){fprintf(trace,"heart_step daycare=%u move=%u\n",(unsigned)report.daycare,(unsigned)report.daycare_move);fflush(trace);}
     }
+    return !fainted||poison_event(state,story,fainted,whiteout,error);
 }
 /* Native C2 (preReliveMain -> reliveCeremonyAll): purify party `slot` with
  * the original rules (src/relive_purify.c) in the game state; the next save
@@ -1727,6 +1765,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
          * models make room as for a 3D battle, the original screen runs on
          * the top display, and its retail result resumes CC. */
         if(view->menu_floor==0x387&&page==PAUSE_CLOSED){
+            poison_glow_end(); /* the puzzle opens the sound pack itself */
             FieldBattleHost host={storage,models,actor_models,model_paths,&story,&npc,ingame,
                                   count,tv_index,skin_actors,view->tv_enabled,frames,elapsed};
             uint16_t species[3];memcpy(species,view->dna_species,sizeof species);
@@ -1943,6 +1982,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                      * play is never reported as a result: native 98 keeps
                      * waiting and the reason is shown (START quits). */
                     uint32_t encounter=view->battle_id;
+                    poison_glow_end(); /* the battle opens the sound pack itself */
                     FieldBattleHost host={storage,models,actor_models,model_paths,&story,&npc,ingame,
                                           count,tv_index,skin_actors,view?view->tv_enabled:1,frames,elapsed};
                     int played=play_story_battle(&story,state,encounter,0,&host,trace,story_error,sizeof story_error);
@@ -2041,7 +2081,7 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
                             snprintf(error,capacity,"Field movement failed.");result=-1;break;
                         }
                         c3_field_story_collide(&story,before);
-                        heart_steps(state,&map,before,player.position,trace);
+                        if(!walk_steps(state,&story,&map,before,player.position,trace,story_error))goto story_failed;
                         float from[3]={before[0],before[1]+8.5f*map.scale,before[2]};
                         float to[3]={player.position[0],player.position[1]+8.5f*map.scale,player.position[2]};
                         /* Touched surfaces (kind 2) run before crossed ones
@@ -2357,6 +2397,10 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             else snprintf(l2,sizeof l2,"orbit zoom %.2f yaw %.2f pitch %.2f",(double)orbit.zoom,(double)orbit.yaw,(double)orbit.pitch);
             c3_debug_overlay_frame("field",&camera,0,&stats,l1,l2,NULL);
         }
+        {static const uint8_t poison_rgb[3]={31,8,8};
+         float glow=poison_seconds>=0?c3_walk_poison_glow(poison_seconds+=delta):0;
+         if(poison_seconds>=C3_WALK_POISON_GLOW)poison_seconds=-1;
+         c3_stage_renderer_set_glow(poison_rgb,pda_preview||move_stage?0:glow);}
         int draw_result=move_stage?c3_battle_general_stage_draw(move_stage,&stats,error,capacity):
             pda_preview?c3_pda_preview_draw(pda_preview,pda_seconds,&stats,error,capacity):
             c3_stage_renderer_draw(models,npc.attached?count:npc.first,&camera,fade,&stats,error,capacity);
@@ -2549,7 +2593,7 @@ done:
     if(storage)opened=count;
     c3_area_prefetch_release(); /* anything a failed load did not take */
     free(npc.jobs);npc.jobs=NULL;
-    c3_pda_audio_close();c3_pda_sound_close();
+    c3_pda_audio_close();poison_glow_end();
     c3_ingame_close(ingame);
     free(ingame);
     free(shop_pda);free(shop_pack);

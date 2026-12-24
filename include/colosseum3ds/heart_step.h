@@ -46,6 +46,8 @@ typedef struct C3HeartTables {
     uint8_t species_row[284];
     uint8_t growth[6 * 404];
     uint8_t learn_pp[20];
+    uint8_t friend_row[9][3]; /* pokemonFriendFilterData (P*DA 18/2), signed */
+    uint16_t soothe_bell;     /* the item whose held effect is 0x1B */
 } C3HeartTables;
 
 /* The tables from the P*DA pack, with the Day Care rows for the Pokemon
@@ -71,5 +73,27 @@ typedef struct C3HeartStepReport {
 
 /* One fn_801ED3B8 step on the game state (memory only). */
 int c3_heart_step(C3GameState *state, const C3HeartTables *tables, C3HeartStepReport *report);
+
+/* hero_move.c's own two step callbacks, which run before fn_801ED3B8. The
+ * counters start at 0 when the game starts (fn_8013024C) and a change of
+ * floor does not reset them. */
+typedef struct C3WalkCounters { unsigned poison, friendship; } C3WalkCounters;
+typedef struct C3WalkPoison {
+    uint8_t hurt;    /* party slots that lost 1 HP */
+    uint8_t fainted; /* those left with none */
+    uint8_t living;  /* members with HP left, poisoned or not */
+} C3WalkPoison;
+/* cbPoison: every fourth step each member that is poisoned (conditions 3 and
+ * 4) loses 1 HP; one that faints also loses friendship (filter 7). With
+ * nobody left the party whites out (c3_field_story_poison). */
+int c3_walk_poison(C3GameState *state, const C3HeartTables *tables, C3WalkCounters *walk, C3WalkPoison *out);
+/* cbTsureFriend: every 0x100th step each member that has not fainted and is
+ * no Egg gains friendship (filter 5), one time in two. */
+int c3_walk_friendship(C3GameState *state, const C3HeartTables *tables, C3WalkCounters *walk);
+/* fadeEffectHookFunction_Doku: how much of the glow (31, 8, 8), added to the
+ * whole picture, shows `seconds` after the HP was lost; 0 once it is over. */
+#define C3_WALK_POISON_GLOW 0.5f
+#define C3_WALK_POISON_SOUND 0x54u
+float c3_walk_poison_glow(float seconds);
 
 #endif

@@ -49,6 +49,12 @@ int c3_inventory_restore_party(C3GameState *state,const C3PdaAssets *assets);
  * healthy."); no listed effect gives 0x4261. *x receives the chosen
  * effect's value (control 0x2F, the HP restored for 0x420D). */
 uint32_t c3_inventory_use_message(const C3InventoryResult *result,int *x);
+/* pokemonGetFriendFormPokemonFriendFilterId's sum on a 0x138-byte record: the
+ * change (signed bytes, by friendship below 100 / 200 / above), x1.5 with a
+ * Soothe Bell, one more from a Luxury Ball, 0..255. A Shadow Pokemon keeps
+ * its own at +0xE4, and only once its gauge is below 60%. `body` is the save
+ * body (its gauge table). Returns 1 when the value changed. */
+int c3_inventory_friendship(uint8_t *record,int soothe_bell,const uint8_t change[3],const uint8_t *body);
 /* pokemonSetLevelBasisStatus on a 0x138-byte record: stats from the
  * species row (P*DA 15, 284 bytes), the nature row (17, 40 bytes) and the
  * nature rates (18/0, 16 bytes) at `level`, which is stored at +0x60; the

@@ -158,7 +158,8 @@ typedef struct {
     int8_t treasure_display[32];    /* floorEventSetTresureDisp: -1 none, else shown */
     unsigned treasure_count;
     RunTask treasure_task;          /* floorEventCtrlTresure mode 2, run as a program */
-    int treasure_active;
+    int treasure_active;            /* also a poison event (c3_field_story_poison) */
+    char poison_line[7][C3_STORY_POISON_LINE];unsigned poison_count;int poison_out;
     unsigned treasure_row;
     int treasure_result;
     C3Title *treasure_models[32];   /* bound by the scene (c3_field_story_bind_treasure); may be NULL */
@@ -474,6 +475,14 @@ void c3_field_story_set_namer(C3FieldStory *story,C3StoryNamer namer,void *conte
 {
     Impl *s=story?story->impl:NULL;if(s){s->namer=namer;s->namer_context=context;}
 }
+/* Open the window on what full_message holds. */
+static int show_message(Impl *s,RunTask *t,uint32_t id)
+{
+    s->dialog_owner=t->key;s->page_start=0;s->view.message_id=id;s->view.dialogue=1;s->view.choice=0;
+    page(s);t->wait=W_MESSAGE;t->remaining=.12f;
+    log_line(s,"story_message script=%08lx pc=%08lx id=%05lx",(unsigned long)t->call.script_id,
+             (unsigned long)t->call.pc,(unsigned long)id);return 1;
+}
 static int message(Impl *s,RunTask *t,uint32_t id,const char *speaker,char *error)
 {
     if(s->dialog_owner&&s->dialog_owner!=t->key)return fail(error,"Concurrent original field messages are unsupported");
@@ -483,10 +492,7 @@ static int message(Impl *s,RunTask *t,uint32_t id,const char *speaker,char *erro
     if(!c3_game_state_summary(s->game,&names))return fail(error,"Game state names are unavailable");
     snprintf(s->partner_name,sizeof s->partner_name,"%s",names.partner);s->message_speaker=speaker;
     if(!c3_story_render(&s->vm,id,message_source,s,C3_STORY_TEXT_MARKUP,s->full_message,sizeof s->full_message,error))return 0;
-    s->dialog_owner=t->key;s->page_start=0;s->view.message_id=id;s->view.dialogue=1;s->view.choice=0;
-    page(s);t->wait=W_MESSAGE;t->remaining=.12f;
-    log_line(s,"story_message script=%08lx pc=%08lx id=%05lx",(unsigned long)t->call.script_id,
-             (unsigned long)t->call.pc,(unsigned long)id);return 1;
+    return show_message(s,t,id);
 }
 /* The original message window is one shared window: a script that opens a
  * message while another script's message is showing waits for the window
@@ -1981,6 +1987,36 @@ static int near_surface(const Impl *s,uint32_t source_id,float reach)
     }
     return 0;
 }
+/* fn_80113FE8: the hero leaves for the point native A1 left, else for the
+ * last card save's floor/previous floor/entrance (gamedatasaveGetStatus
+ * 5/7/8). 0 when neither is known. */
+static uint32_t whiteout_point(Impl *s,uint32_t *previous,uint8_t *spawn,const char **source)
+{
+    uint32_t floor=0;*previous=0;*spawn=0;*source="temporary";
+    if(s->whiteout_valid){floor=s->whiteout_floor;*previous=s->whiteout_previous;*spawn=(uint8_t)s->whiteout_spawn;}
+    else if(c3_game_state_save_point(s->game,&floor,previous,spawn))*source="save";
+    s->whiteout_valid=0;
+    return floor;
+}
+/* The end of cbPoison: money halved, fn_801D0AFC(1), Hyper Mode cleared,
+ * fn_80113FE8. Without flag 0E05 or the fade script of a lost battle. */
+static int poison_whiteout(Impl *s,char *error)
+{
+    C3GameSummary summary;uint32_t previous;uint8_t spawn;const char *source;int restored=-1;
+    if(!c3_game_state_summary(s->game,&summary)||!c3_game_state_add_money(s->game,-(int64_t)(summary.money/2u)))
+        return fail(error,"The money lost to the whiteout was rejected");
+    if(s->restore&&(restored=s->restore(s->restore_context))<0)return fail(error,"The party could not be restored after the whiteout");
+    for(unsigned i=0;i<6;++i){uint8_t r[0x138];
+        if(!c3_game_state_pokemon(s->game,i,r)||r[0xe8]||r[0xe9]!=0x3e)continue;
+        memset(r+0xe8,0,7);memset(r+0xf0,0,6);
+        if(!c3_game_state_set_pokemon(s->game,i,r))return fail(error,"Hyper Mode could not be cleared");
+    }
+    uint32_t floor=whiteout_point(s,&previous,&spawn,&source);
+    if(floor){s->pending_floor=floor;s->pending_spawn=spawn;}
+    log_line(s,"story_poison_whiteout money=%lu->%lu members=%d floor=%lu previous=%lu spawn=%lu source=%s",(unsigned long)summary.money,
+             (unsigned long)(summary.money-summary.money/2u),restored,(unsigned long)floor,(unsigned long)previous,(unsigned long)spawn,source);
+    return 1;
+}
 static int program_step(Impl *s,RunTask *t,uint32_t answer,char *error)
 {
     if(t->prog_asking==1){ /* message shown: open the yes/no menu */
@@ -1992,7 +2028,7 @@ static int program_step(Impl *s,RunTask *t,uint32_t answer,char *error)
         int st=t->prog_state;
         if(st==END&&t==&s->treasure_task){
             t->program=0;s->view.dialogue=0;s->dialog_owner=0;t->wait=W_NONE;s->view.message_id=0;s->view.message[0]=0;
-            s->treasure_active=0;t->key=0;log_line(s,"story_treasure_end");return 1;
+            s->treasure_active=0;t->key=0;log_line(s,"story_%s_end",s->poison_count?"poison":"treasure");s->poison_count=0;return 1;
         }
         if(st==END){
             /* fn_801C9F5C ends with heroMoveTermEvent and returns 1. */
@@ -2045,6 +2081,14 @@ static int program_step(Impl *s,RunTask *t,uint32_t answer,char *error)
                 continue;}
             if(fall&&!set_motion(s,fall,1,0,1,error))return 0;
             t->prog_state=END;continue;}
+        case 0x7ffe: /* cbPoison: the lines, then the whiteout */
+            if(st<=(int)s->poison_count-(s->poison_out?0:1)){
+                snprintf(s->full_message,sizeof s->full_message,"%s",s->poison_line[st]);
+                t->prog_state=st+1;t->prog_asking=0;
+                return show_message(s,t,st<(int)s->poison_count?0x444e:0x444f);
+            }
+            if(s->poison_out&&!poison_whiteout(s,error))return 0;
+            t->prog_state=END;continue;
         case 0x7fff:{ /* floorEventCtrlTresure(mode 2) -> floorEventGetTresure */
             C3StoryTreasure *r=s->treasure+s->treasure_row;
             switch(st){
@@ -2792,7 +2836,7 @@ int c3_field_story_stay_on_floor(C3FieldStory *story,char *error)
 int c3_field_story_battle_whiteout(C3FieldStory *story,char *error)
 {
     Impl *s=story?story->impl:NULL;
-    uint32_t floor=0,previous=0;uint8_t spawn=0;const char *source="temporary";
+    uint32_t floor,previous;uint8_t spawn;const char *source;
     if(!s||!c3_field_story_battle_pending(story,NULL))return fail(error,"No original battle request is waiting for a result");
     /* fn_8020DAD0 after the money: flag 0E05, fn_801D0AFC(1) (every valid
      * member pokemonAllKaihuku), fn_80113FE8, fade script 05960008. */
@@ -2802,11 +2846,7 @@ int c3_field_story_battle_whiteout(C3FieldStory *story,char *error)
         if(restored<0)return fail(error,"The party could not be restored after the loss");
         log_line(s,"story_party_restore mode=whiteout members=%d",restored);
     }
-    /* fn_80113FE8: the point native A1 left, else the last card save's
-     * floor/previous floor/entrance (gamedatasaveGetStatus 5/7/8). */
-    if(s->whiteout_valid){floor=s->whiteout_floor;previous=s->whiteout_previous;spawn=(uint8_t)s->whiteout_spawn;}
-    else if(c3_game_state_save_point(s->game,&floor,&previous,&spawn))source="save";
-    s->whiteout_valid=0;
+    floor=whiteout_point(s,&previous,&spawn,&source);
     if(!floor){
         log_line(s,"story_battle_whiteout return_point=missing resumed_with=3");
         return c3_field_story_battle_result(story,3,error);
@@ -3376,6 +3416,20 @@ int c3_field_story_interact(C3FieldStory *story,char *error)
         if(link){s->view.control=0;return start(s,link->script,link->args,4,&s->event_key,error);}
     }
     return 1;
+}
+int c3_field_story_poison(C3FieldStory *story,const char (*fainted)[C3_STORY_POISON_LINE],unsigned count,
+                          const char *whited_out,char *error)
+{
+    Impl *s=story?story->impl:NULL;
+    if(!s||!fainted||!count||count>6||!s->view.control)return fail(error,"The field cannot show the poison lines now");
+    memset(&s->treasure_task,0,sizeof s->treasure_task);
+    for(unsigned i=0;i<count;++i)snprintf(s->poison_line[i],sizeof s->poison_line[i],"%s",fainted[i]);
+    snprintf(s->poison_line[count],sizeof s->poison_line[count],"%s",whited_out?whited_out:"");
+    s->poison_count=count;s->poison_out=whited_out!=NULL;
+    s->treasure_task.key=0xffff;s->treasure_task.program=0x7ffe;s->treasure_active=1;
+    s->hero->motion=0;s->hero->animation_seconds=0;s->view.control=0;
+    log_line(s,"story_poison fainted=%u whiteout=%d",count,s->poison_out);
+    return program_step(s,&s->treasure_task,0,error);
 }
 int c3_field_story_transition(C3FieldStory *story,uint32_t source_id,char *error)
 {

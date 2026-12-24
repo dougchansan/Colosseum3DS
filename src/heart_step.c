@@ -11,7 +11,7 @@ static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8); p[1] = (ui
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 
 /* PokemonBios offsets of the save record. */
-enum { SPECIES = 0x00, PERSONALITY = 0x04, EXPERIENCE = 0x5C, LEVEL = 0x60, MOVES = 0x78,
+enum { SPECIES = 0x00, PERSONALITY = 0x04, CONDITION = 0x64, ITEM = 0x88, HP = 0x8A, EGG = 0xCB, EXPERIENCE = 0x5C, LEVEL = 0x60, MOVES = 0x78,
        SHADOW_ID = 0xD8, DP = 0xDC };
 enum { LEARN_ROWS = 20, LEARN_AT = 0xBA, GROWTH_ROW = 404, GROWTH_GROUPS = 6 };
 
@@ -51,6 +51,12 @@ int c3_heart_tables_from_pda(C3HeartTables *t, const C3PdaAssets *a, const C3Gam
     if (!filter || n < sizeof t->filter) return 0;
     memcpy(t->filter, filter, sizeof t->filter);
     t->nature_count = 25; t->rate_count = C3_HEART_RATE_ROWS; t->filter_count = 6;
+    const uint8_t *friends = c3_pda_entry(a, 18, 2, &n);
+    if (friends && n >= sizeof t->friend_row) memcpy(t->friend_row, friends, sizeof t->friend_row);
+    for (unsigned id = 1; id < 548 && !t->soothe_bell; ++id) {
+        const uint8_t *item = c3_pda_entry(a, 7, id, &n);
+        if (item && n == 40 && be16(item + 10) == 0x1B) t->soothe_bell = (uint16_t)id;
+    }
     daycare_rows(t, a, state);
     return 1;
 }
@@ -202,4 +208,62 @@ int c3_heart_step(C3GameState *state, const C3HeartTables *t, C3HeartStepReport 
     }
     if (report) *report = out;
     return 1;
+}
+
+/* pokemonCheckValid: a species, and not marked as an illegal one. */
+static int valid_member(const C3GameState *state, unsigned slot, uint8_t *r)
+{
+    return c3_game_state_pokemon(state, slot, r) && be16(r + SPECIES) && r[0xCD] != 1;
+}
+static int change_friendship(C3GameState *state, const C3HeartTables *t, uint8_t *r, unsigned filter)
+{
+    const uint8_t *body = c3_game_state_body(state, NULL);
+    if (!body || be16(r) == 0x19C || r[EGG] == 1) return 0; /* an Egg */
+    return c3_inventory_friendship(r, t->soothe_bell && be16(r + ITEM) == t->soothe_bell, t->friend_row[filter], body);
+}
+
+int c3_walk_poison(C3GameState *state, const C3HeartTables *t, C3WalkCounters *walk, C3WalkPoison *out)
+{
+    C3WalkPoison p = {0, 0, 0};
+    if (out) *out = p;
+    if (!state || !t || !walk) return 0;
+    if (++walk->poison < 4) return 1;
+    walk->poison = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        uint8_t r[0x138];
+        if (!valid_member(state, i, r)) continue;
+        unsigned hp = be16(r + HP), id = be16(r + CONDITION);
+        if (!hp) continue;
+        if (id == 3 || id == 4) {
+            put16(r + HP, --hp);
+            p.hurt |= (uint8_t)(1u << i);
+            if (!hp) { p.fainted |= (uint8_t)(1u << i); (void)change_friendship(state, t, r, 7); }
+            if (!c3_game_state_set_pokemon(state, i, r)) return 0;
+        }
+        if (hp) ++p.living;
+    }
+    if (out) *out = p;
+    return 1;
+}
+
+int c3_walk_friendship(C3GameState *state, const C3HeartTables *t, C3WalkCounters *walk)
+{
+    if (!state || !t || !walk) return 0;
+    if (++walk->friendship < 0x100) return 1;
+    walk->friendship = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        uint8_t r[0x138];
+        if (!valid_member(state, i, r) || be16(r) == 0x19C || r[EGG] == 1 || !be16(r + HP)) continue;
+        if (c3_game_state_random16(state) & 1) continue;
+        if (change_friendship(state, t, r, 5) && !c3_game_state_set_pokemon(state, i, r)) return 0;
+    }
+    return 1;
+}
+
+float c3_walk_poison_glow(float seconds)
+{
+    float t = seconds / C3_WALK_POISON_GLOW;
+    if (!(t >= 0.0f) || t >= 1.0f) return 0.0f;
+    if (t < 0.5f) return t < 0.25f ? 4.0f * t : 1.0f;
+    return 1.0f - 2.0f * (t - 0.5f);
 }

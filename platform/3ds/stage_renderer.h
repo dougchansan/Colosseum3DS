@@ -60,6 +60,9 @@ int c3_stage_renderer_set_overlay_image(const uint8_t *rgba, unsigned width, uns
                                         unsigned used_width, unsigned used_height, char *error, size_t capacity);
 /* Per frame: alpha 0 hides it. */
 void c3_stage_renderer_set_overlay(float alpha, float scale);
+/* Per frame: `rgb` times alpha is added to the whole picture under the fade
+ * and the UI layer; alpha 0 (as after init) adds nothing. */
+void c3_stage_renderer_set_glow(const uint8_t rgb[3], float alpha);
 /* A CPU-drawn UI layer over everything else on the top screen, the fade
  * included: width x height premultiplied RGBA8 pixels (rows top-down,
  * `stride` bytes apart) drawn 1:1 at screen (x,y). The pixels are borrowed

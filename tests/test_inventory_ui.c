@@ -86,7 +86,7 @@ static void original_choices(const char *pda,const char *game)
      * (fn_80022B3C), one line after the other; an ordinary Pokemon is delighted, no more. */
     for(unsigned c=0;c<6;++c){static const struct{unsigned pocket,item,shadow,dp,hyper;const char *said;}k[6]={
         {0,13,1,5000,1,"BULBASAUR is in HYPER MODE.\nIt won't take an item."},
-        {5,543,1,5000,1,"WES massaged BULBASAUR\nusing a JOY SCENT.\n\nBULBASAUR was delighted.\n\nBULBASAUR came to its senses!\n\nThe door to BULBASAUR's heart\nopened a tiny bit!"},
+        {5,543,1,5000,1,"WES massaged BULBASAUR\nusing a JOY SCENT.\n\nBULBASAUR was delighted.\nBULBASAUR came to its senses!\n\nThe door to BULBASAUR's heart\nopened a tiny bit!"},
         {5,544,1,5000,0,"WES massaged BULBASAUR\nusing an EXCITE SCENT.\n\nBULBASAUR was delighted.\n\nThe door to BULBASAUR's heart\nopened up a little!"},
         {5,545,1,0,1,"WES massaged BULBASAUR\nusing a VIVID SCENT.\n\nBULBASAUR was delighted.\n\nBULBASAUR came to its senses!"},
         {5,543,0,0,0,"WES massaged BULBASAUR\nusing a JOY SCENT.\n\nBULBASAUR was delighted."},

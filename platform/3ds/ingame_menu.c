@@ -138,7 +138,7 @@ static int inventory_shadow_message(C3IngameMenu *m,C3GameState *state,C3Invento
     decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
     for(unsigned i=0;i<n;++i){
         if(!c3_pda_text_pokemon(&m->assets,ids[i],s.name,s.partner,name,"",line,sizeof line))return 0;
-        int w=snprintf(all+used,sizeof all-used,"%s%s",i?"\n\n":"",line);
+        int w=snprintf(all+used,sizeof all-used,"%s%s",!i?"":i==1u||i+1u==n?"\n\n":"\n",line);   /* four lines still fit one page */
         if(w<0||(size_t)w>=sizeof all-used)return 0;
         used+=(size_t)w;
     }

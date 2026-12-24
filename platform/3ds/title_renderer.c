@@ -48,6 +48,7 @@ static TitleGPUVertex *hud_vertices;
 /* Full-screen overlay image (c3_stage_renderer_set_overlay_image). */
 static uint32_t overlay_texture = UINT32_MAX;
 static TitleGPUVertex *overlay_vertices;
+static float glow[4]; /* c3_stage_renderer_set_glow */
 static float overlay_alpha, overlay_scale = 1.0f, overlay_u = 1.0f, overlay_v = 1.0f;
 /* Screen-space UI layer (c3_stage_renderer_set_ui_layer): its own texture,
  * outside the scene's texture table, rewritten after FrameBegin. */
@@ -307,7 +308,7 @@ int c3_stage_renderer_init(const C3Title *const *models, size_t count,
     depth_split = 0;
     effect_pass_reset();
     hud_texture = UINT32_MAX;
-    overlay_texture = UINT32_MAX; overlay_alpha = 0.0f; overlay_scale = 1.0f;
+    overlay_texture = UINT32_MAX; overlay_alpha = 0.0f; overlay_scale = 1.0f; glow[3] = 0.0f;
     scene_drawn=false;
     if (!models || !count || count > C3_STAGE_MAX_MODELS)
         return fail(error, capacity, "Invalid bounded stage model count.");
@@ -1022,6 +1023,43 @@ void c3_stage_renderer_set_overlay(float alpha, float scale)
     overlay_scale = scale > 0.01f && scale < 16.0f ? scale : 1.0f;
 }
 
+void c3_stage_renderer_set_glow(const uint8_t rgb[3], float alpha)
+{
+    for (unsigned i = 0; i < 3; ++i) glow[i] = rgb ? (float)rgb[i] / 255.0f : 0.0f;
+    glow[3] = rgb ? clamp01(alpha) : 0.0f;
+}
+
+/* One colour over the whole screen: blended by its alpha, or added. */
+static void draw_screen_colour(const float rgba[4], bool add, C3TitleRenderStats *stats)
+{
+    C3D_Mtx identity;
+    Mtx_Identity(&identity);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, mvp_location, &identity);
+    for (int stage = 0; stage < 6; ++stage) C3D_TexEnvInit(C3D_GetTexEnv(stage));
+    C3D_TexEnv *overlay = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(overlay, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(overlay, C3D_Both, GPU_REPLACE);
+    /* The overlay samples only primary color. Retain valid texture
+     * bindings: Citro3D cannot accept NULL on texture unit one. */
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, add ? GPU_ONE : GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+    /* Immediate attributes live in the command buffer, so this fullscreen
+     * triangle does not overwrite any submitted model vertex storage. */
+    static const float clip[3][2] = {{-1,-1},{3,-1},{-1,3}};
+    C3D_ImmDrawBegin(GPU_TRIANGLES);
+    for (unsigned i = 0; i < 3; ++i) {
+        C3D_ImmSendAttrib(clip[i][0], clip[i][1], 0, 1);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+        C3D_ImmSendAttrib(rgba[0], rgba[1], rgba[2], rgba[3]);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+        C3D_ImmSendAttrib(0, 0, 0, 1);
+    }
+    C3D_ImmDrawEnd();
+    if (stats) { stats->draw_calls++; stats->vertices += 3; }
+}
+
 /* After the scene and its effects, before the HUD: the image scaled about
  * the screen centre, blended by overlay_alpha. */
 static void draw_overlay(C3TitleRenderStats *stats)
@@ -1535,33 +1573,10 @@ int c3_stage_renderer_draw(const C3Title *const *models, size_t count,
     draw_overlay(stats);
     draw_battle_hud(stats);
     fade = clamp01(fade);
+    if (glow[3] > 0.0f) draw_screen_colour(glow, true, stats);
     if (fade < 1.0f) {
-        C3D_Mtx identity;
-        Mtx_Identity(&identity);
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, mvp_location, &identity);
-        for (int stage = 0; stage < 6; ++stage) C3D_TexEnvInit(C3D_GetTexEnv(stage));
-        C3D_TexEnv *overlay = C3D_GetTexEnv(0);
-        C3D_TexEnvSrc(overlay, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
-        C3D_TexEnvFunc(overlay, C3D_Both, GPU_REPLACE);
-        /* The overlay samples only primary color. Retain valid texture
-         * bindings: Citro3D cannot accept NULL on texture unit one. */
-        C3D_CullFace(GPU_CULL_NONE);
-        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-        C3D_AlphaTest(false, GPU_ALWAYS, 0);
-        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
-        /* Immediate attributes live in the command buffer, so this fullscreen
-         * triangle does not overwrite any submitted model vertex storage. */
-        static const float clip[3][2] = {{-1,-1},{3,-1},{-1,3}};
-        C3D_ImmDrawBegin(GPU_TRIANGLES);
-        for (unsigned i = 0; i < 3; ++i) {
-            C3D_ImmSendAttrib(clip[i][0], clip[i][1], 0, 1);
-            C3D_ImmSendAttrib(0, 0, 0, 1);
-            C3D_ImmSendAttrib(0, 0, 0, 1-fade);
-            C3D_ImmSendAttrib(0, 0, 0, 1);
-            C3D_ImmSendAttrib(0, 0, 0, 1);
-        }
-        C3D_ImmDrawEnd();
-        if (stats) { stats->draw_calls++; stats->vertices += 3; }
+        const float black[4] = {0, 0, 0, 1 - fade};
+        draw_screen_colour(black, false, stats);
     }
     draw_ui_layer(stats);
     if (stats) {

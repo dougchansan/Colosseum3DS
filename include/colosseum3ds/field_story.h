@@ -87,6 +87,14 @@ int c3_field_story_stay_on_floor(C3FieldStory *story,char *error);
  * recorded by native A1, else the last save point
  * (c3_game_state_save_point); resume with result 3 if neither is known. */
 int c3_field_story_battle_whiteout(C3FieldStory *story,char *error);
+/* What cbPoison (hero_move.c) does once a member fainted from poison: the
+ * hero stops, `fainted` (0x444E for each) is shown line by line, then, with
+ * `whited_out` (0x444F; NULL while anyone can still fight), half the money
+ * goes, the party is restored, Hyper Mode ends and the hero goes to the
+ * whiteout point. The caller renders the lines: they are no story pack's. */
+#define C3_STORY_POISON_LINE 96
+int c3_field_story_poison(C3FieldStory *story,const char (*fainted)[C3_STORY_POISON_LINE],unsigned count,
+                          const char *whited_out,char *error);
 /* Native 16 mode 1 names the partner. When the scene enables it the script
  * waits with view.name_entry set until the scene reports 1..10 printable
  * ASCII characters; otherwise the saved default name is kept. */
