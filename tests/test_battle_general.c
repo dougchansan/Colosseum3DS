@@ -1270,6 +1270,15 @@ static void friendship_rules(void)
         }
         CHECK(base == 50 ? total == 2 : total > 8);
     }
+    {   /* The foes' never change, though one falls beside a higher level. */
+        friend_row()[KIND_FRIEND] = friend_row()[KIND_ENTRY] = 1; friend_row()[192 + 80 + 4] = 9;
+        friends(2, 50, 90);
+        CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error));
+        b.party[1][0].friendship = b.party[1][1].friendship = 77;
+        CHECK(play(&b, &friend_pack, &turns) == C3_GB_WON);
+        for (unsigned i = 0; i < 2; ++i) CHECK(b.party[1][i].friendship == 77 && b.party[0][i].friendship == 93);
+        friend_row()[KIND_ENTRY] = 0; friend_row()[192 + 80 + 4] = 5;
+    }
     {   /* The hundredth level is the last. */
         friends(2, 99, 90);
         CHECK(c3_general_battle_begin(&b, &friend_pack, 0, friend_party, 7, error));
