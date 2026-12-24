@@ -125,6 +125,7 @@ int c3_move_forget_scene_step(const C3N3dsInput *input)
         }
         if (c3_music_jingle_busy()) return 1;
         q.jingle = 2;
+        if (trace) { fprintf(trace, "move_forget_jingle_end ms=%lu\n", (unsigned long)((c3_n3ds_time_us() - q.page_start) / 1000u)); fflush(trace); }
     }
     uint16_t m; uint32_t id = c3_move_forget_message(&q.f, &m);
     if (q.f.step != q.shown) {

@@ -168,6 +168,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
     C3BattleGeneralStage *stage = calloc(1, sizeof *stage);
     int result = -1, audio = 0, ended = 0;
     unsigned frames = 0, asking = 0, jingled = 0; /* asking: the learn[] entry + 1 whose question is up; jingled: the event + 1 whose jingle was started */
+    uint64_t jingle_start = 0;
     memset(&view, 0, sizeof view); memset(&ui, 0, sizeof ui);
     ui.page = C3_GUI_EVENTS; ui.timed_log = 1;
     if (hooks) { ui.control_mask = hooks->control_mask; ui.defer = 1; }
@@ -340,10 +341,11 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                 /* A jingle takes no press: it plays to its end. */
                 if (jingled != at + 1u) {
                     const int plays = c3_music_jingle(b->events[at].sound);
-                    jingled = at + 1u;
+                    jingled = at + 1u; jingle_start = c3_n3ds_time_us();
                     if (trace) { fprintf(trace, "general_battle_jingle event=%lu sound=%x played=%d\n", (unsigned long)at, b->events[at].sound, plays); fflush(trace); }
                 }
                 next = !c3_music_jingle_busy();
+                if (next && trace) { fprintf(trace, "general_battle_jingle_end event=%lu ms=%lu\n", (unsigned long)at, (unsigned long)((c3_n3ds_time_us() - jingle_start) / 1000u)); fflush(trace); }
             }
             if (next) {
                 jingled = 0;
