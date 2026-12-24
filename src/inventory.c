@@ -104,11 +104,11 @@ static C3InventoryCode use_item(uint8_t *b,const C3PdaAssets *a,const C3Inventor
   /* The field wrapper consumes cologne for every valid target. The script
    * clears Hyper Mode even when there is no heart gauge left to reduce. */
   int32_t dp=(int32_t)c3_pda_be32(p+0xdc);
-  if(is_shadow(p)&&dp>0){size_t nn,rn,fnn,in;const uint8_t *nature=c3_pda_entry(a,17,c3_pda_be32(p+4)%25,&nn),*rates=c3_pda_entry(a,18,0,&rn),*filter=c3_pda_entry(a,18,1,&fnn),*info=c3_pda_entry(a,7,item->id,&in);
+  if(is_shadow(p)&&dp>0){r->opened=1;size_t nn,rn,fnn,in;const uint8_t *nature=c3_pda_entry(a,17,c3_pda_be32(p+4)%25,&nn),*rates=c3_pda_entry(a,18,0,&rn),*filter=c3_pda_entry(a,18,1,&fnn),*info=c3_pda_entry(a,7,item->id,&in);
    if(!nature||nn!=40||!rates||rn!=16||!filter||fnn!=8||!info||in!=40||nature[4]>=8||!rates[nature[4]*2+1])return C3_INVENTORY_FORBIDDEN;
    float delta=(float)(int8_t)filter[4]*(float)c3_pda_be32(info+24);delta*=rates[nature[4]*2];delta/=rates[nature[4]*2+1];float next=(float)dp/100.0f+delta;if(next<0)next=0;w32(p+0xdc,(uint32_t)(int32_t)(next*100.0f));
   }
-  if(r16(p+0xe8)==0x3e){memset(p+0xe8,0,7);memset(p+0xf0,0,6);}return C3_INVENTORY_OK;
+  if(r16(p+0xe8)==0x3e){r->calmed=1;memset(p+0xe8,0,7);memset(p+0xf0,0,6);}return C3_INVENTORY_OK;
  }
  if(fn==0x80022834u||fn==0x80022ee4u||fn==0x800232f0u)return special_use(p,a,q,r,item,b);
  if(r16(p+0xe8)==0x3e)return C3_INVENTORY_FORBIDDEN;

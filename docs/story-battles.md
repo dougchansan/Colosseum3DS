@@ -271,7 +271,7 @@ maximum (`pokemonToMenuWazaStatus`); the 3DS battle menu and summary show
 "--" instead. Choosing "????" says "That move cannot be used." where the
 original menu does nothing. Purification itself (`reliveCeremonyAll`) is
 the relive lane's (`src/relive_purify.c`). The battle HUD does not draw the
-heart gauge. Hyper Mode is still not written back to the record.
+heart gauge. Hyper Mode is written back to the record.
 
 ## Colosseum and Mt. Battle runs
 
@@ -336,5 +336,5 @@ models load.
 | Bag in battle, escape | not offered |
 | Replacement timing | the hero picks the replacement (forced party menu), but only at the end of the turn; the original's faint check (script 0x80378798) also runs after each action's script, replacing mid-turn |
 | Move forget prompt | asked (original messages) when a battle scene has bound it; post-battle evolution is still reported, not run |
-| Hyper Mode, heart gauge drops in battle | modelled for the hero's Shadow Pokemon; the nature rate for the drops is taken as 1/1 |
+| Hyper Mode, heart gauge drops in battle | modelled for the hero's Shadow Pokemon; the drops use the nature's rate, and it is kept in the record |
 | Snag presentation | the snagged Pokemon leaves with its faint sequence; the original throw and shake effects (`fightTrainerHokakuThrowEffect`) are not drawn |

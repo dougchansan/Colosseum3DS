@@ -281,6 +281,18 @@ static unsigned status_to_record(unsigned status)
     static const uint8_t id[]={0,8,3,6,7,5,4}; /* C3_GB_NONE..C3_GB_TOXIC */
     return status<sizeof id?id[status]:0;
 }
+/* Such an entry (0x10 bytes: id +0, sub id +2, turns it lasts +4, turns gone
+ * +5, count +6, value +8, +0xC) as fn_8011B2C0 enters it: kaisuu row 0, -1,
+ * for one without an end; bad poison counts from 1, which is also where
+ * fightTrainerBackFightPokemonToTemotiPokemon puts it back. An entry that is
+ * there already keeps its other fields. */
+static void write_condition(uint8_t *e,unsigned id,unsigned turns)
+{
+    if(id!=be16(e)){memset(e,0,7);memset(e+8,0,6);put16(e,id);if(id)e[4]=0xFF;}
+    if(id==8){e[4]=(uint8_t)turns;e[5]=0;}
+    if(id==4)e[6]=1;
+}
+enum{REC_CONDITION=0x64,REC_HYPER=0xE8,JOUTAI_HYPER=0x3E};
 static int mon_from_party(const C3BattlePack *p,C3GeneralMon *m,const uint8_t *r,unsigned slot)
 {
     memset(m,0,sizeof *m);
@@ -299,8 +311,11 @@ static int mon_from_party(const C3BattlePack *p,C3GeneralMon *m,const uint8_t *r
     if(!m->max_hp||m->hp>m->max_hp)return 0;
     m->status=status_from_record(be16(r+0x64));
     if(m->shadow){C3ShadowInfo sh;m->dp=(int32_t)be32(r+0xdc);
-        m->dp_max=c3_battle_pack_shadow(p,be16(r+0xd8),&sh)?(int32_t)sh.gauge*100:0;}
-    if(m->status==C3_GB_SLEEP)m->status_turns=2; /* the record's sleep counter is not identified */
+        m->dp_max=c3_battle_pack_shadow(p,be16(r+0xd8),&sh)?(int32_t)sh.gauge*100:0;
+        m->hyper=be16(r+REC_HYPER)==JOUTAI_HYPER;}
+    /* What is left of its sleep; it wakes at its next action at the latest
+     * when the record has no turns left (canceller case 1). */
+    if(m->status==C3_GB_SLEEP){int left=(int8_t)r[REC_CONDITION+4]-(int8_t)r[REC_CONDITION+5];m->status_turns=(uint8_t)(left<1?1:left);}
     for(unsigned j=0;j<4;++j){uint16_t id=be16(r+0x78+4*j);
         if(id&&id<p->moves){m->moves[j]=id;m->pp[j]=r[0x7a+4*j];m->pp_max[j]=(uint8_t)move_pp(p,id,r[0x7b+4*j]);
             if(m->pp[j]>m->pp_max[j])m->pp[j]=m->pp_max[j];}}
@@ -1290,7 +1305,7 @@ static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int announce)
     if(b->event_count>logged)b->events[logged].damage=(uint16_t)(amount>0xFFFFu?0xFFFFu:amount);
     if(!m->hp){
         if(announce&&!faint_message(b,pos))return 0;
-        m->status=0;leave_field(b,pos);
+        m->status=0;m->hyper=0;leave_field(b,pos);   /* fn_80223F1C: 0x3E goes too */
     }
     return 1;
 }
@@ -1573,7 +1588,7 @@ static int knock_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsigne
     if(bound&&x->hp){C3GeneralMon was=*x;
         if(!hurt_as(b,a,x->hp,0)||!say(b,C3_GB_EVENT_MESSAGE,d,a,0,"%s took\n%s with it!",who(b,d),who(b,a))||
            !faint_message(b,a)||!faint_message(b,d))return 0;
-        *x=was;x->hp=0;return 2;}
+        *x=was;x->hp=0;x->hyper=0;return 2;}
     return faint_message(b,d);
 }
 /* moveend case 0 (fight_range_8021FAD4.c:141): a foe's hit that took HP from
@@ -2105,8 +2120,10 @@ static int targets_of(C3GeneralBattle *b,unsigned a,unsigned range,unsigned chos
  * successful Call, each the filter's DP (pack) times the nature's
  * reliveFightout / reliveCall rate row (PokemonSeikakuRateData, common REL
  * 0x13E430, supplied with c3_battle_pack_set_nature_rates; 1/1 when the
- * caller gave none), x100 into +0xDC, never below 0. Hyper Mode itself is
- * not written back to the record. */
+ * caller gave none), x100 into +0xDC, never below 0.
+ * Hyper Mode is a condition of the Pokemon (PokemonBios +0xE8), so it outlasts
+ * the battle: the next one starts in it. Healing leaves it (pokemonAllKaihuku
+ * clears 3..8 only); fainting, a Call, cologne and purification end it. */
 static const uint8_t *nature_row(const C3BattlePack *p,const C3GeneralMon *m)
 {return p->nature_count&&m->nature<p->nature_count?p->bytes+p->nature_at+m->nature*NATURE_ROW:NULL;}
 unsigned c3_general_dark_level(const C3GeneralMon *m)
@@ -5811,7 +5828,7 @@ static int end_of_turn(C3GeneralBattle *b,const C3BattlePack *p,unsigned came_in
         if(m->yawn&&!--m->yawn&&!m->status&&!status_guard(m,C3_GB_SLEEP)&&!kept_awake(b,m)){
             m->charge=0;m->vanish=0;
             if(!inflict(b,pos,C3_GB_SLEEP))return 0;}
-        if(m->hyper)special_line(b,pos,0x57,0,"%s is in HYPER MODE!",m->name);
+        if(m->hyper&&hyper_capable(b,p,pos,m))special_line(b,pos,0x57,0,"%s is in HYPER MODE!",m->name);
     }
     return 1;
 }
@@ -6243,10 +6260,10 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         put16(r+0x88,m->held_item);
         for(unsigned j=0;j<4;++j)if(m->own_moves[j])r[0x7a+4*j]=own_pp(m,j);
         /* Persistent condition: a fainted Pokemon keeps none. */
-        {unsigned id=m->hp?status_to_record(m->status):0;
-         if(id!=be16(r+0x64)){memset(r+0x64,0,7);memset(r+0x6c,0,6);put16(r+0x64,id);}}
+        write_condition(r+REC_CONDITION,m->hp?status_to_record(m->status):0,m->status_turns);
         for(unsigned j=0;j<6;++j)if(m->ev_gain[j])put16(r+0x98+2*j,be16(r+0x98+2*j)+m->ev_gain[j]);
         if(m->shadow&&m->dp_max>0)put32(r+0xdc,(uint32_t)m->dp);
+        if(m->shadow)write_condition(r+REC_HYPER,m->hyper?JOUTAI_HYPER:0,0);
         out.exp[slot]=gain;
         if(!gain)continue;
         if(m->shadow){put32(r+0xe0,be32(r+0xe0)+gain);continue;}
@@ -6303,7 +6320,7 @@ int c3_general_snag_record(const C3BattlePack *p,const C3GeneralBattle *b,unsign
     put32(r+0x14,o->trainer_id);memcpy(r+0x18,o->name,0x16);
     for(unsigned i=0;i<10&&m->name[i]&&m->name[i]!='?';++i){put16(r + 0x2e + (2*i),(uint8_t)m->name[i]);put16(r + 0x44 + (2*i),(uint8_t)m->name[i]);}
     put32(r+0x5c,exp_for(p,m->growth,m->level));r[0x60]=m->level;
-    {unsigned id=status_to_record(m->status);if(id)put16(r+0x64,id);}
+    write_condition(r+REC_CONDITION,status_to_record(m->status),m->status_turns);
     /* The record keeps the Pokemon's own moves (the snag only clears
      * fightTrainerPokemonDataId); Shadow Rush and "????" are what it shows. */
     for(unsigned j=0;j<4;++j)if(m->own_moves[j]){put16(r+0x78+4*j,m->own_moves[j]);r[0x7a+4*j]=own_pp(m,j);}

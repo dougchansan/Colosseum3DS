@@ -151,6 +151,9 @@ The chances come from the nature row for the dark level
   whereupon the player picks who comes out. That one takes no turn.
 - **Shadow Rush:** a critical hit 90% of the time in Hyper Mode.
 - **End of turn:** a reminder line.
+- **After the battle:** it stays (the record's condition entry at +0xE8), and
+  the next battle starts in it. Healing leaves it. Fainting, a Call, cologne
+  and purification end it.
 - **Call:** CALL on the action menu (`fn_80212D6C`). It snaps one out of Hyper
   Mode by chance, and wakes a sleeper.
 
@@ -158,11 +161,10 @@ The heart gauge drops once per battle when the Pokémon is sent out (filter 0)
 and again on a successful Call (filter 2). The gauge is written back to
 +0xDC. Experience is banked only when the gauge is under 60% (`fn_802232F4`).
 
-**Not ported:**
+The gauge drops use the nature's rate (kake/waru, `PokemonSeikakuRateData`).
 
-- The nature rate (kake/waru) for the gauge drops; the table isn't located,
-  so drops use 1/1.
-- Writing Hyper Mode back to the record.
+The other conditions go back to the record as well (+0x64), a sleeper with the
+turns it has left.
 
 ## Checks
 

@@ -282,6 +282,71 @@ static void check_rates(void)
 }
 /* CALL: the trainer's call, the name (special 0x57 on the trainer), then one
  * line with what became of it. */
+/* Hyper Mode and the other conditions are the Pokemon's: they come from its
+ * record and go back to it. */
+static const uint8_t *kept(C3GeneralBattle *b)
+{
+    static uint8_t copy[6][0x138]; C3GeneralRewards rw; memcpy(copy, party, sizeof copy);
+    b->outcome = C3_GB_WON; CHECK(c3_general_battle_writeback(b, &pack, copy, &rw) && rw.written);
+    return copy[0];
+}
+static void lasts_begin(int32_t dp, const uint8_t *entry, unsigned at)
+{
+    hero(5, dp); if (entry) memcpy(party[0] + at, entry, 16);
+    CHECK(c3_general_battle_begin(&hb, &pack, 0, party, 3, error));
+    for (unsigned i = 0; i < hb.party_count[1]; ++i) { hb.party[1][i].hp = hb.party[1][i].max_hp = 999; hb.party[1][i].stats[1] = 1; }
+    hb.party[0][0].stats[5] = 999;
+}
+static void check_lasts(void)
+{
+    static const uint8_t hyper[16] = {0, 0x3e, 0, 5, 0xff, 0, 0, 0x91}, fresh[16] = {0, 0x3e, 0, 0, 0xff}, none[16] = {0}, gone[16] = {[7] = 0x91};
+    C3GeneralMon *x = &hb.party[0][0];
+    /* It begins the battle in it, is reminded of it and leaves in it, its entry as it was. */
+    lasts_begin(OPEN, hyper, 0xe8); CHECK(x->hyper); turn(&hb, 3, 0);
+    CHECK(x->hyper && has(&hb, "It's ignoring orders!") && has(&hb, "HERO is in HYPER MODE!") && !memcmp(kept(&hb) + 0xe8, hyper, 16));
+    /* Once out of it the entry is empty; a new one lasts without an end. */
+    x->hyper = 0; CHECK(!memcmp(kept(&hb) + 0xe8, gone, 16));
+    lasts_begin(OPEN, NULL, 0); CHECK(!x->hyper && !memcmp(kept(&hb) + 0xe8, none, 16));
+    x->hyper = 1; CHECK(!memcmp(kept(&hb) + 0xe8, fresh, 16));
+    /* Only a Shadow Pokemon's is read or written. */
+    lasts_begin(-100, hyper, 0xe8); CHECK(!x->hyper && !x->shadow && !memcmp(kept(&hb) + 0xe8, hyper, 16));
+    /* A fight kind without Hyper Mode leaves it alone, without a word. */
+    lasts_begin(OPEN, hyper, 0xe8); hb.info.hyper_mode = 0; turn(&hb, 0, 0);
+    CHECK(x->hyper && moves_by(&hb, 0) == 1 && !has(&hb, "HYPER MODE") && !memcmp(kept(&hb) + 0xe8, hyper, 16));
+    /* Fainting ends it, whatever felled it; one that came fainted keeps it. */
+    for (unsigned bond = 0; bond < 2; ++bond) {
+        for (unsigned seed = 0;; ++seed) {
+            CHECK(seed < 64);
+            lasts_begin(OPEN, hyper, 0xe8); hb.info.hyper_mode = 0; hb.rng.seed = 77 + seed;
+            if (bond) { C3GeneralMon *f = &hb.party[1][hb.active[1][0]]; f->hp = 1; f->bond = 1; }
+            else { x->hp = 1; hb.party[1][hb.active[1][0]].stats[1] = 999; }
+            turn(&hb, 0, 0); if (!x->hp) break;
+        }
+        CHECK(!x->hyper && (!bond || has(&hb, "with it!")) && !memcmp(kept(&hb) + 0xe8, gone, 16));
+    }
+    lasts_begin(OPEN, hyper, 0xe8); x->hp = 0; CHECK(!memcmp(kept(&hb) + 0xe8, hyper, 16));
+    /* Sleep: the turns that are left, at least one. The others keep their
+     * entry; a new one has no end, and bad poison counts from 1 again. */
+    static const struct { uint8_t in[8], turns, status, left, out[8]; } c[] = {
+        {{0, 8, 0, 0, 5, 2, 0, 0x91}, 3, C3_GB_SLEEP, 2, {0, 8, 0, 0, 2, 0, 0, 0x91}},
+        {{0, 8, 0, 0, 0, 0, 0, 0x91}, 1, C3_GB_SLEEP, 1, {0, 8, 0, 0, 1, 0, 0, 0x91}},
+        {{0, 8, 0, 0, 2, 4, 0, 0x91}, 1, C3_GB_NONE, 0, {0, 0, 0, 0, 0, 0, 0, 0x91}},
+        {{0, 0, 0, 0, 0, 0, 0, 0x91}, 0, C3_GB_SLEEP, 5, {0, 8, 0, 0, 5, 0, 0, 0x91}},
+        {{0, 6, 0, 3, 0xff, 0, 0, 0x91}, 0, C3_GB_BURN, 0, {0, 6, 0, 3, 0xff, 0, 0, 0x91}},
+        {{0, 6, 0, 3, 0xff, 0, 0, 0x91}, 0, C3_GB_POISON, 0, {0, 3, 0, 0, 0xff, 0, 0, 0x91}},
+        {{0, 4, 0, 3, 0xff, 0, 7, 0x91}, 0, C3_GB_TOXIC, 0, {0, 4, 0, 3, 0xff, 0, 1, 0x91}},
+        {{0, 0, 0, 0, 0, 0, 0, 0x91}, 0, C3_GB_TOXIC, 0, {0, 4, 0, 0, 0xff, 0, 1, 0x91}},
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof *c; ++i) {
+        uint8_t e[16], v[8]; memcpy(e, c[i].in, 8); memset(e + 8, 0x77, 8); lasts_begin(OPEN, e, 0x64);
+        memset(v, 0x77, 8); if (c[i].in[1] != c[i].out[1]) memset(v, 0, 6);   /* a new entry's value starts empty */
+        CHECK(x->status_turns == c[i].turns); x->status = c[i].status; x->status_turns = c[i].left;
+        const uint8_t *r = kept(&hb); CHECK(!memcmp(r + 0x64, c[i].out, 8) && !memcmp(r + 0x6c, v, 8));
+        x->hp = 0; r = kept(&hb); CHECK(!memcmp(r + 0x64, none, 7) && r[0x6b] == 0x91);
+        memset(v, 0x77, 8); if (c[i].in[1]) memset(v, 0, 6);
+        CHECK(!memcmp(r + 0x6c, v, 8));
+    }
+}
 static void check_calls(void)
 {
     static const struct { uint8_t hyper, shadow, asleep, nature; const char *line; uint8_t special, wakes; } c[] = {
@@ -416,6 +481,7 @@ int main(void)
     turn(&b, 3, 0);
     CHECK(b.party[0][0].status == C3_GB_NONE && has(&b, "HERO eagerly responded to\nthe call!") && !has(&b, "woke up"));
     check_calls();
+    check_lasts();
     /* Experience: a full gauge (level 0) banks none; under 60% (level 3) banks it; the gauge is written back. */
     for (int half = 0; half < 2; ++half) {
         hero(4, half ? 1400 : 3000);

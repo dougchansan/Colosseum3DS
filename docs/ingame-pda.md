@@ -248,3 +248,7 @@ and prompts. `field_scene.c` coordinates the existing renderer and audio
 owners with `pda_preview.c` and `pda_audio.c`. Preparation lives in
 `prepare_pda.py`, `prepare_pda_models.py` and `prepare_ringtones.py`. Existing
 stat calculation, card saving, GPU ownership and NDSP playback are reused.
+
+A medicine used on a Pokemon in Hyper Mode says 0x424D. A cologne tells what it
+did (`fn_80022B3C`): how it was used, 0x3AF7, 0x4277 when Hyper Mode ended, and how
+far the door to its heart opened. An ordinary Pokemon gets the first two only.

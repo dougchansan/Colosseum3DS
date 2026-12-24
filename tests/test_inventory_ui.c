@@ -82,6 +82,24 @@ static void original_choices(const char *pda,const char *game)
     tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_X);tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
     CHECK(m.page==C3_GAME_ITEM_RESULT&&m.inventory_result.code==C3_INVENTORY_NO_EFFECT);
     CHECK(!strcmp(m.error,"It's meaningless to use that item."));
+    /* Hyper Mode takes no medicine (0x424D), and a cologne tells what it did
+     * (fn_80022B3C), one line after the other; an ordinary Pokemon is delighted, no more. */
+    for(unsigned c=0;c<6;++c){static const struct{unsigned pocket,item,shadow,dp,hyper;const char *said;}k[6]={
+        {0,13,1,5000,1,"BULBASAUR is in HYPER MODE.\nIt won't take an item."},
+        {5,543,1,5000,1,"WES massaged BULBASAUR\nusing a JOY SCENT.\n\nBULBASAUR was delighted.\n\nBULBASAUR came to its senses!\n\nThe door to BULBASAUR's heart\nopened a tiny bit!"},
+        {5,544,1,5000,0,"WES massaged BULBASAUR\nusing an EXCITE SCENT.\n\nBULBASAUR was delighted.\n\nThe door to BULBASAUR's heart\nopened up a little!"},
+        {5,545,1,0,1,"WES massaged BULBASAUR\nusing a VIVID SCENT.\n\nBULBASAUR was delighted.\n\nBULBASAUR came to its senses!"},
+        {5,543,0,0,0,"WES massaged BULBASAUR\nusing a JOY SCENT.\n\nBULBASAUR was delighted."},
+        {0,13,1,5000,0,"BULBASAUR regained health\nby 20!"}};
+        uint8_t *slot=body+(k[c].pocket?0xae4:0x7f0);w16(slot,k[c].item);w16(slot+2,1);w16(p+0x8a,1);
+        w16(p+0xd8,k[c].shadow);p[0xdc]=p[0xdd]=0;w16(p+0xde,k[c].dp);w16(p+0xe8,k[c].hyper?0x3e:0);
+        m.page=C3_GAME_ITEMS;m.pocket=k[c].pocket;m.count=1;m.order[0]=0;m.selection=0;
+        tap_inventory(&m,&state,C3_PAD_X);m.selection=0;tap_inventory(&m,&state,C3_PAD_A);tap_inventory(&m,&state,C3_PAD_A);
+        if(m.page!=C3_GAME_ITEM_RESULT||strcmp(m.error,k[c].said))fprintf(stderr,"case %u page %d [%s]\n",c,(int)m.page,m.error);
+        CHECK(m.page==C3_GAME_ITEM_RESULT&&!strcmp(m.error,k[c].said));
+        CHECK(r16(p+0xe8)==(k[c].pocket||!k[c].hyper?0:0x3e)&&r16(slot+2)==(c?0:1));
+    }
+    w16(p+0xd8,0);
     free(before);c3_ingame_close(&m);c3_game_state_free(&state);free(data);
 }
 int main(int argc,char **argv)

@@ -117,6 +117,33 @@ static int inventory_use_message(C3IngameMenu *m,C3GameState *state,C3InventoryC
     snprintf(number,sizeof number,"%d",code==C3_INVENTORY_OK?x:0);
     return c3_pda_text_pokemon(&m->assets,id,s.name,s.partner,name,number,m->error,sizeof m->error);
 }
+/* fn_80022B3C: a cologne's lines one after the other (lbl_80266C30: how it was
+ * used, 0x3AF7 "was delighted", 0x4277 "came to its senses!" from Hyper Mode,
+ * the door to its heart unless the gauge is empty, as an ordinary Pokemon's
+ * is); and 0x424D, what one in Hyper Mode says to a medicine. */
+static int inventory_shadow_message(C3IngameMenu *m,C3GameState *state,C3InventoryCode code)
+{
+    const C3InventoryResult *r=&m->inventory_result;C3InventoryItem item;C3GameSummary s;uint8_t p[312];
+    static const uint16_t rub[3][2]={{0x3af6,0x3af8},{0x4275,0x3af9},{0x4276,0x3afa}};   /* items 543..545 */
+    uint32_t ids[4];unsigned n=0;char name[32],line[128],all[sizeof m->error];size_t used=0;
+    if(m->inventory.action!=C3_INVENTORY_USE||!c3_inventory_item(&m->assets,r->item,&item)||
+       !c3_game_state_summary(state,&s)||!c3_game_state_pokemon(state,m->inventory.party,p))return 0;
+    if(item.field_function==0x80022e54u){
+        if(code!=C3_INVENTORY_OK||r->item<543||r->item>545)return 0;
+        ids[n++]=rub[r->item-543][0];ids[n++]=0x3af7;
+        if(r->calmed)ids[n++]=0x4277;
+        if(r->opened)ids[n++]=rub[r->item-543][1];
+    }else if(code==C3_INVENTORY_FORBIDDEN&&item.field_function!=0x80022834u&&c3_pda_be16(p+0xe8)==0x3e)ids[n++]=0x424d;
+    else return 0;
+    decoded_name(p+0x2e,name,sizeof name);if(!name[0])species_name(m,&s,c3_pda_be16(p),name,sizeof name);
+    for(unsigned i=0;i<n;++i){
+        if(!c3_pda_text_pokemon(&m->assets,ids[i],s.name,s.partner,name,"",line,sizeof line))return 0;
+        int w=snprintf(all+used,sizeof all-used,"%s%s",i?"\n\n":"",line);
+        if(w<0||(size_t)w>=sizeof all-used)return 0;
+        used+=(size_t)w;
+    }
+    memcpy(m->error,all,used+1u);return 1;
+}
 /* #119: TAKE ITEM speaks the original's held-item lines (0x2B69 "Received
  * the {item} from {Pokemon}.", 0x2B6A "{Pokemon} isn't holding anything.",
  * 0x2B6B "You have no room for it.") instead of the generic results. */
@@ -172,7 +199,7 @@ static void inventory_done(C3IngameMenu *m,C3GameState *state)
     if(code==C3_INVENTORY_NEED_MOVE||code==C3_INVENTORY_NEED_REPLACEMENT||code==C3_INVENTORY_NEED_EVOLUTION){
         m->inventory_choice=(unsigned)code;page(m,C3_GAME_ITEM_CHOICE,0);return;
     }
-    if(inventory_use_message(m,state,code)||inventory_take_message(m,state,code)||inventory_learn_message(m,state)){page(m,C3_GAME_ITEM_RESULT,0);return;}
+    if(inventory_use_message(m,state,code)||inventory_shadow_message(m,state,code)||inventory_take_message(m,state,code)||inventory_learn_message(m,state)){page(m,C3_GAME_ITEM_RESULT,0);return;}
     /* #92: a switch says nothing; the list comes back with the cursor on the
      * moved entry (it used to end on "Done." under an ITEMS header). */
     if(code==C3_INVENTORY_OK&&m->inventory.action==C3_INVENTORY_REORDER){

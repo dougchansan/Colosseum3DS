@@ -328,7 +328,7 @@ static void synthetic(void)
         CHECK(play(&nb, &pack, &t) == C3_GB_WON);
         memcpy(copy, burned, sizeof copy);
         CHECK(c3_general_battle_writeback(&nb, &pack, copy, &rw));
-        CHECK(g16(copy[0] + 0x64) == (nb.party[0][0].hp ? 6u : 0u));
+        CHECK(g16(copy[0] + 0x64) == (nb.party[0][0].hp ? 6u : 0u) && copy[0][0x68] == 0);   /* its entry as it was */
     }
 
     {   /* Snagging: no Snag Machine or no ball, no throw; a Master Ball snags
