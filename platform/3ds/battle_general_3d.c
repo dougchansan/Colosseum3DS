@@ -232,7 +232,10 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                     uint64_t swap_start = c3_n3ds_time_us();
                     /* The send-out's message ("<trainer> sent out X!") stays
                      * on the battle panel while the stage takes the newcomer. */
-                    if (first < b->event_count) { c3_general_ui_draw(pack, b, &ui, &b->events[first]); shown = first; drawn_page = ui.page; drawn_cutin = 0; }
+                    if (first < b->event_count) {
+                        if (trace && first != shown && b->events[first].text[0]) {
+                            fprintf(trace, "general_battle_text turn=%lu event=%lu text=\"%s\"\n", (unsigned long)b->turn, (unsigned long)first, b->events[first].text); fflush(trace); }
+                        c3_general_ui_draw(pack, b, &ui, &b->events[first]); shown = first; drawn_page = ui.page; drawn_cutin = 0; }
                     if (c3_render_recover(trace, "general_battle_swap", frames, C3_RECOVER_DRAIN) == C3_RECOVERY_EXIT) { result = 1; goto done; }
                     if (c3_battle_general_stage_swap(stage, &index, pos, species, C3_BATTLE3D_ROOT, error, sizeof error)) {
                         if (form) stage->presentation.visible[pos] = seen;

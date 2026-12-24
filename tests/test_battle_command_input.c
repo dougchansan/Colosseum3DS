@@ -20,6 +20,10 @@
  * only open FIGHT's move list, never commit a move. */
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
+/* The hero's four ways to send one out, whatever the foes' HP. */
+static int goes(const char *s)
+{ return !strncmp(s, "Go! ", 4) || !strncmp(s, "Do it! ", 7) || !strncmp(s, "Go for it, ", 11) || !strncmp(s, "Your foe's weak!\n", 17); }
+
 static char error[256];
 #include "battle_pack_fixture.h"
 
@@ -627,7 +631,7 @@ int main(void)
         press(&l, C3_PAD_DOWN, 1);
         CHECK(l.ui.cursor == 3 && press_result(&l, C3_PAD_A) == 1);
         CHECK(!b.replace_pending && !b.passing && b.active[0][0] == 3 && b.turn == turn && l.ui.page == C3_GUI_EVENTS && b.event_count > 2);
-        CHECK(!c3_general_ui_event_text(&b, &b.events[0])[0] && strstr(b.events[1].text, "Go, "));
+        CHECK(!c3_general_ui_event_text(&b, &b.events[0])[0] && goes(b.events[1].text));
         idle(&l, 400, 1);
         CHECK(l.ui.page == C3_GUI_ACTION && l.ui.position == 0);
         memcpy(row, saved, 56);

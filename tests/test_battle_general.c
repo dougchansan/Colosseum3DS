@@ -346,7 +346,7 @@ static void synthetic(void)
         CHECK(c3_general_battle_turn(&nb, &pack, c, error));
         CHECK(nb.caught[0] == 1 && nb.party[1][0].hp == 0 && nb.balls[1] == 0 && nb.balls_used[1] == 1);
         int gotcha = 0; for (unsigned e = 0; e < nb.event_count; ++e) gotcha |= strstr(nb.events[e].text, "Gotcha!") != NULL;
-        CHECK(gotcha);
+        CHECK(gotcha && !nb.faced[0][0].met && !nb.faced[1][0].met);   /* the snagged one is no foe any more */
         unsigned t = 0; CHECK(play(&nb, &pack, &t) == C3_GB_WON);
         memcpy(copy, party, sizeof copy);
         CHECK(c3_general_battle_writeback(&nb, &pack, copy, &rw) && rw.caught_count == 1 && rw.caught[0] == 0 && rw.balls_used[1] == 1);
@@ -669,7 +669,11 @@ static void side0_cpu(void)
     static C3GeneralBattle b, again;
     CHECK(c3_general_battle_begin(&b, &pack, 0, party, 9, error));
     CHECK(b.party_count[0] == 1 && b.party[0][0].species == 1 && b.party[0][0].level == 60);
-    CHECK(strstr(b.events[0].text, "EAGUN") && strstr(b.events[0].text, "are battling"));
+    {   char line[96]; snprintf(line, sizeof line, "%s %s\nwould like to battle!", b.info.title, b.info.trainer); CHECK(!strcmp(b.events[0].text, line));
+        /* The other trainer names himself too: no "Go!". */
+        int sent = 0; snprintf(line, sizeof line, "ELDER EAGUN\nsent out %s!", b.party[0][0].name);
+        for (uint32_t i = 1; i < b.event_count; ++i) sent |= !strcmp(b.events[i].text, line);
+        CHECK(sent); }
     /* Each trainer's own items, the same two in one entry. */
     CHECK(b.trainer_bag[0][0].item == 75 && b.trainer_bag[0][0].count == 1 && b.trainer_bag[0][1].item == 21 && b.trainer_bag[0][1].count == 2 && !b.trainer_bag[0][2].item);
     CHECK(b.trainer_bag[1][0].item == 14 && b.trainer_bag[1][0].count == 1 && !b.trainer_bag[1][1].item);
@@ -784,7 +788,7 @@ static void encounter17(const C3BattlePack *pack, uint8_t party[6][0x138])
             CHECK(c3_general_battle_turn(&b, pack, c, error));
             for (uint32_t i = 0; i < b.event_count; ++i)
                 if (b.events[i].kind == C3_GB_EVENT_SWITCH && b.events[i].actor >= 2 && b.events[i].actor < 4 && b.events[i].mon[b.events[i].actor] == 2) {
-                    CHECK(strstr(b.events[i].text, "TRUDLY sent out MAKUHITA!")); out = 1;
+                    CHECK(strstr(b.events[i].text, "TRUDLY\nsent out MAKUHITA")); out = 1;
                     /* fn_8022E6F0 for encounter 0x11: Rui's snag tutorial with the aura (0xD9). */
                     if (info.partner_aura) {
                         CHECK(i + 1 < b.event_count && b.events[i + 1].special == 0xD9 && b.events[i + 1].cutin);

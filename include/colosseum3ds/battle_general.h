@@ -430,6 +430,11 @@ typedef struct C3GeneralBattle {
      * 0x2C = 2 from sub 0x80378902): damage x2. Always 0 otherwise; not
      * part of the hash. */
     uint8_t pursuing;
+    /* What the Pokemon at each position has done to the foe at each place
+     * (status 0x122, FightOutPokemonEnemy): the foe's HP when they met and
+     * the HP it took from it since. The trainer's words when it is called
+     * back go by it; no rule does, so it is not part of the hash. */
+    struct { uint16_t hp, damage; uint8_t met; } faced[4][2];
     C3GeneralMon party[2][C3_GB_PARTY];
     uint8_t player_order[C3_GB_PARTY];
     /* Link battles (src/link_battle.c, docs/link-play.md): both sides are

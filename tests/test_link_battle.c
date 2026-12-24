@@ -147,7 +147,9 @@ static void colosseum_synthetic(C3BattlePack *pack, C3LinkBattleType type, unsig
     }
     /* The mirrored copy swaps the sides and the outcome back. */
     static C3GeneralBattle m, mm;
+    w->lb[2].battle.faced[0][1].damage = 51; w->lb[2].battle.faced[1][0].damage = 52; w->lb[2].battle.faced[2][1].damage = 53; w->lb[2].battle.faced[3][0].damage = 54;
     c3_general_battle_mirror(&w->lb[2].battle, &m);
+    CHECK(m.faced[2][1].damage == 51 && m.faced[3][0].damage == 52 && m.faced[0][1].damage == 53 && m.faced[1][0].damage == 54);
     c3_general_battle_mirror(&m, &mm);
     CHECK(c3_general_battle_hash(&mm) == c3_general_battle_hash(&w->lb[2].battle));
     CHECK(m.party[0][0].species == w->lb[2].battle.party[1][0].species);

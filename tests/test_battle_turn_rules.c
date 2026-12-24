@@ -17,6 +17,12 @@
  *   Pokemon in speed order. */
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
+/* The hero's four ways to send one out, whatever the foes' HP. */
+static int goes(const char *s)
+{ return !strncmp(s, "Go! ", 4) || !strncmp(s, "Do it! ", 7) || !strncmp(s, "Go for it, ", 11) || !strncmp(s, "Your foe's weak!\n", 17); }
+static int goes_at(const C3GeneralBattle *b)
+{ for (uint32_t i = 0; i < b->event_count; ++i) if (goes(b->events[i].text)) return (int)i; return -1; }
+
 static char error[256];
 #define C3_FIXTURE_MOVES 357 /* Weather Ball (311), Shadow Rush (356) */
 #include "battle_pack_fixture.h"
@@ -100,7 +106,7 @@ static unsigned order_of(const C3GeneralBattle *b, uint8_t out[4])
     unsigned n = 0, seen = 0;
     for (uint32_t i = 0; i < b->event_count; ++i) {
         const C3GeneralEvent *e = &b->events[i];
-        int begins = e->kind == C3_GB_EVENT_MOVE || strstr(e->text, "can't move") || strstr(e->text, "come back");
+        int begins = e->kind == C3_GB_EVENT_MOVE || strstr(e->text, "can't move") || strstr(e->text, "ome back");
         if (begins && e->actor < 4 && !(seen >> e->actor & 1u)) { seen |= 1u << e->actor; out[n++] = e->actor; }
     }
     return n;
@@ -131,7 +137,7 @@ static unsigned hero_sends(const C3GeneralBattle *b, uint8_t pos[4], uint8_t mon
     unsigned n = 0;
     for (uint32_t i = 0; i < b->event_count && n < 4; ++i) {
         const C3GeneralEvent *e = &b->events[i];
-        if (e->kind == C3_GB_EVENT_SWITCH && e->actor < 2 && strstr(e->text, "Go, ")) { pos[n] = e->actor; mon[n] = e->mon[e->actor]; ++n; }
+        if (e->kind == C3_GB_EVENT_SWITCH && e->actor < 2 && goes(e->text)) { pos[n] = e->actor; mon[n] = e->mon[e->actor]; ++n; }
     }
     return n;
 }
@@ -331,7 +337,7 @@ static void check_two_turn(C3GeneralBattle *b)
         CHECK(c3_general_battle_command_valid(b, &pack, 0, bogus));
         C3GeneralCommand c2[2] = {bogus, {0, 1, 0}};
         CHECK(c3_general_battle_turn(b, &pack, c2, error));
-        CHECK(count_text(b, "took in sunlight", -1) == 0 && count_text(b, "come back", -1) == 0);
+        CHECK(count_text(b, "took in sunlight", -1) == 0 && count_text(b, "ome back", -1) == 0);
         CHECK(hp_lost(b, 2) > 0 && h->charge == 0 && h->pp[0] == 29 && b->active[0][0] == 0);
     }
     {   /* Fly: the foes' ordinary moves miss the Pokemon in the air; next turn it lands its hit. */
@@ -1899,7 +1905,7 @@ static void check_rampage(C3GeneralBattle *b)
         /* A switch command on a locked turn: it still thrashes. */
         C3GeneralCommand c[2] = {{1, 1, 0}, {0, 1, 0}};
         CHECK(c3_general_battle_turn(b, &pack, c, error));
-        CHECK(uses_of(b, 0, 250) == 1 && count_text(b, "come back", -1) == 0);
+        CHECK(uses_of(b, 0, 250) == 1 && count_text(b, "ome back", -1) == 0);
     }
     {   /* Dragged out by Roar: the lock ends with the Pokemon's time out. */
         const unsigned sp[4] = {90, 1, 2, 3};
@@ -2673,7 +2679,7 @@ static void check_pursuit(C3GeneralBattle *b)
 {
     typed_row(228, 128, 40, 17, 0, 100);
     pack.bytes[128 + 228 * 56 + 6] = 1; pack.bytes[128 + 228 * 56 + 7] = 1;   /* Pursuit: Dark, contact, Protect */
-    {   /* The switcher is hit before it goes: "come back" as a message, the
+    {   /* The switcher is hit before it goes: "ome back" as a message, the
          * hit at x2 (19 x 2 = 38, 32..38), a silent recall, then "Go". One
          * PP; the pursuer does not move again. Its ordinary use: 16..19. */
         unsigned lo = 999, hi = 0, nlo = 999, nhi = 0;
@@ -2681,14 +2687,14 @@ static void check_pursuit(C3GeneralBattle *b)
             chase_setup(b, spread(k) + 2001);
             chase_turn(b, go2, stay, chase0, rest_foe);
             int back = -1, used, hp, recall;
-            for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "come back!")) { back = (int)i; break; }
+            for (uint32_t i = 0; i < b->event_count; ++i) if (strstr(b->events[i].text, "ome back!")) { back = (int)i; break; }
             CHECK(back >= 0 && b->events[back].kind == C3_GB_EVENT_MESSAGE && b->events[back].actor == 0);
             used = event_at(b, C3_GB_EVENT_MOVE, 2, (unsigned)back);
             hp = event_at(b, C3_GB_EVENT_HP, 0, (unsigned)back);
             recall = event_at(b, C3_GB_EVENT_SWITCH, 0, (unsigned)back);
             CHECK(used == back + 1 && b->events[used].move == 228 && b->events[used].target == 0 && hp == used + 1);
             CHECK(recall > hp && !b->events[recall].text[0] && b->events[recall + 1].kind == C3_GB_EVENT_SWITCH &&
-                  b->events[recall + 1].actor == 0 && strstr(b->events[recall + 1].text, "Go, "));
+                  b->events[recall + 1].actor == 0 && goes(b->events[recall + 1].text));
             CHECK(!c3_general_view_send_out(b, (uint32_t)recall, NULL, NULL) && c3_general_view_send_out(b, (uint32_t)recall + 1, NULL, NULL));
             unsigned d = 999u - hero_at(b, 0)->hp;
             if (d < lo) lo = d;
@@ -2699,7 +2705,7 @@ static void check_pursuit(C3GeneralBattle *b)
             d = 999u - hero_at(b, 0)->hp;
             if (d < nlo) nlo = d;
             if (d > nhi) nhi = d;
-            CHECK(count_text(b, "come back", -1) == 0);
+            CHECK(count_text(b, "ome back", -1) == 0);
         }
         CHECK(in(lo, hi, 32, 38) && hi > lo && in(nlo, nhi, 16, 19));
     }
@@ -2723,7 +2729,7 @@ static void check_pursuit(C3GeneralBattle *b)
         b->party[1][b->active[1][0]].status = C3_GB_SLEEP; b->party[1][b->active[1][0]].status_turns = 5;
         chase_turn(b, go2, stay, chase0, rest_foe);
         CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0);
-        CHECK(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0] && strstr(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text, "come back!"));
+        CHECK(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0] && strstr(b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text, "ome back!"));
         chase_setup(b, 2202);
         b->party[1][b->active[1][0]].status = C3_GB_FREEZE;
         chase_turn(b, go2, stay, chase0, rest_foe);
@@ -2744,15 +2750,15 @@ static void check_pursuit(C3GeneralBattle *b)
         hero_at(b, 1)->moves[0] = 228;
         chase_turn(b, go2, chase0, rest_foe, rest_foe);
         CHECK(uses_of(b, 1, 228) == 0 || event_at(b, C3_GB_EVENT_MOVE, 1, 0) > event_at(b, C3_GB_EVENT_SWITCH, 0, 1));
-        CHECK(b->active[0][0] == 2 && count_text(b, "come back!", -1) == 1 && b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0]);
+        CHECK(b->active[0][0] == 2 && count_text(b, "ome back!", -1) == 1 && b->events[event_at(b, C3_GB_EVENT_SWITCH, 0, 0)].text[0]);
         chase_setup(b, 2208);
         b->party[1][b->active[1][0]].moves[2] = 228;
         {   const C3GeneralCommand foe_go = {1, 2, 0};
             chase_turn(b, go2, stay, foe_go, rest_foe); }
-        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0 && count_text(b, "come back!", -1) == 2);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 0 && count_text(b, "ome back!", -1) == 1 && count_text(b, " withdrew\nFOE!", -1) == 1);
         chase_setup(b, 2203);
         chase_turn(b, go2, stay, chase1, rest_foe);
-        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 1 && lost_by(b, 1, 2) > 0 && count_text(b, "come back!", -1) == 1);
+        CHECK(hero_at(b, 0)->hp == 999 && uses_of(b, 2, 228) == 1 && lost_by(b, 1, 2) > 0 && count_text(b, "ome back!", -1) == 1);
     }
     {   /* Two pursuers hit in field order (2, then 3). When the first knocks
          * the switcher out, the second does not: the chosen Pokemon still
@@ -2766,7 +2772,7 @@ static void check_pursuit(C3GeneralBattle *b)
         hero_at(b, 0)->hp = 20;
         chase_turn(b, go2, stay, chase0, chase0);
         int faint = event_at(b, C3_GB_EVENT_FAINT, 0, 0);
-        CHECK(!hero_at(b, 0)->hp && faint >= 0 && b->events[faint + 1].kind == C3_GB_EVENT_SWITCH && strstr(b->events[faint + 1].text, "Go, "));
+        CHECK(!hero_at(b, 0)->hp && faint >= 0 && b->events[faint + 1].kind == C3_GB_EVENT_SWITCH && goes(b->events[faint + 1].text));
         CHECK(b->active[0][0] == 2 && hero_at(b, 2)->hp < 999 && uses_of(b, 2, 228) == 1 && uses_of(b, 3, 228) == 1);
         CHECK(event_at(b, C3_GB_EVENT_MOVE, 3, 0) > faint && b->outcome == C3_GB_RUNNING);
     }
@@ -3657,9 +3663,9 @@ static void check_baton_pass(C3GeneralBattle *b)
         /* Its first end of turn: Ingrain 62 more, Leech Seed 124 less. */
         CHECK(count_text(b, "nutrients", 0) == 1 && n->hp == 500 + 62 - 124 && n->fresh == 1);
         CHECK(c3_general_battle_trapped(b, 0));
-        /* No "come back": a silent recall, then "Go". */
-        int go = text_at(b, "Go, HERO!");
-        CHECK(count_text(b, "come back", -1) == 0 && go > 1 && b->events[go - 1].kind == C3_GB_EVENT_SWITCH && !b->events[go - 1].text[0]);
+        /* No "ome back": a silent recall, then "Go". */
+        int go = goes_at(b);
+        CHECK(count_text(b, "ome back", -1) == 0 && go > 1 && b->events[go - 1].kind == C3_GB_EVENT_SWITCH && !b->events[go - 1].text[0]);
         CHECK(b->events[go - 1].mon[0] == 0 && b->events[go].mon[0] == 2 && b->events[go - 2].kind == C3_GB_EVENT_MOVE && b->events[go - 2].move == 226);
         CHECK(!c3_general_view_send_out(b, (uint32_t)go - 1, NULL, NULL) && c3_general_view_send_out(b, (uint32_t)go, NULL, NULL));
         bp_setup(b, 6001, 4, 150, 0); lead(b)->confusion = 4;
@@ -3687,7 +3693,7 @@ static void check_baton_pass(C3GeneralBattle *b)
         CHECK(!c3_general_battle_replace(b, &pack, self, error) && b->passing && b->replace_pending == 1);
         CHECK(c3_general_battle_replace(b, &pack, pick, error));
         CHECK(!b->passing && !b->replace_pending && b->active[0][0] == 3 && b->turn == turn && !memcmp(&b->run, &none, sizeof none));
-        CHECK(b->events[0].kind == C3_GB_EVENT_SWITCH && !b->events[0].text[0] && !strcmp(b->events[1].text, "Go, HERO!") && b->log_start_mon[0] == 0);
+        CHECK(b->events[0].kind == C3_GB_EVENT_SWITCH && !b->events[0].text[0] && goes(b->events[1].text) && b->log_start_mon[0] == 0);
         CHECK(moved_by(b, 2) == 1 && moved_by(b, 1) == 1 && moved_by(b, 0) == 0);
         CHECK(lost_by(b, 0, 2) > 0 && b->party[0][0].hp == 999 && b->party[0][3].hp == 500 - lost_by(b, 0, 2) + 62);
         CHECK(!c3_general_battle_replace(b, &pack, pick, error));
@@ -3740,7 +3746,7 @@ static void check_baton_pass(C3GeneralBattle *b)
         for (uint32_t k = 0; k < 12; ++k) {
             bp_setup(b, spread(k) + 6060, 4, 228, 0); partner(b)->hp = 0; bp_turn(b);
             CHECK(b->party[0][0].hp == 999 && b->party[0][2].hp >= 999 - 19 && b->party[0][2].hp <= 999 - 16);
-            CHECK(event_at(b, C3_GB_EVENT_MOVE, 2, 0) > text_at(b, "Go, HERO!"));
+            CHECK(event_at(b, C3_GB_EVENT_MOVE, 2, 0) > goes_at(b));
         }
     }
     {   /* The newcomer: its entry ability, its share of the experience, no
@@ -4387,7 +4393,7 @@ static void check_spikes(C3GeneralBattle *b)
         CHECK(c3_general_battle_turn(b, &pack, in, error) && b->active[0][0] == 2);
         CHECK(m->hp == 999 - hits[i].lost && spiked(b) == (hits[i].lost != 0) && lead(b) == m && count_text(b, "THIRD is hurt by SPIKES!", 0) == spiked(b));
         if (hits[i].lost) {
-            int told = text_at(b, "is hurt by SPIKES!"), sent = text_at(b, "Go, ");
+            int told = text_at(b, "is hurt by SPIKES!"), sent = goes_at(b);
             CHECK(sent >= 0 && told == sent + 2 && b->events[told - 1].kind == C3_GB_EVENT_HP && b->events[told - 1].damage == hits[i].lost && b->events[told].target == 0);
             CHECK(i != 7 || text_at(b, "Intimidate") > told);
         }
@@ -4459,7 +4465,7 @@ static void check_spikes(C3GeneralBattle *b)
         turn_all(b, 0, 2);
         CHECK(b->outcome == C3_GB_WON && spiked(b) == 3 && !b->replace_pending && count_text(b, "You defeated", -1) == 1);
         int first = text_at(b, "is hurt by SPIKES!"), exp = -1, second = -1;
-        for (uint32_t i = 0; i < b->event_count; ++i) { if ((int)i > first && exp < 0 && strstr(b->events[i].text, "EXP. Points")) exp = (int)i; if ((int)i > first && second < 0 && strstr(b->events[i].text, " sent out ")) second = (int)i; }
+        for (uint32_t i = 0; i < b->event_count; ++i) { if ((int)i > first && exp < 0 && strstr(b->events[i].text, "EXP. Points")) exp = (int)i; if ((int)i > first && second < 0 && strstr(b->events[i].text, "sent out ")) second = (int)i; }
         CHECK(exp > first && second > exp);
     }
     {   /* Rapid Spin: every layer on its own side, last of the three; a
@@ -5704,7 +5710,7 @@ static void check_teeter_and_focus(C3GeneralBattle *b)
             setup(b, 7860, sp, 4); lead(b)->moves[0] = partner(b)->moves[0] = partner(b)->moves[2] = 264; foes_use(b, 150);
             C3GeneralCommand c[2] = {{0, 0, 2}, {1, 2, 0}}; if (i) c[0].slot = 1;
             CHECK(c3_general_battle_turn(b, &pack, c, error));
-            CHECK(count_text(b, "tightening", -1) == !i && text_at(b, "come back!") == !i);
+            CHECK(count_text(b, "tightening", -1) == !i && text_at(b, "ome back!") == !i);
         }
     }
     z_more = NULL;
@@ -7297,7 +7303,7 @@ static void check_faint_now(C3GeneralBattle *b)
             do { CHECK(seed < 11900); tr_set(g, seed, 150); foes_use(g, 33); g->choose_replace = (uint8_t)ask; lead(g)->hp = 1; partner(g)->moves[1] = 33;
                 CHECK(c3_general_battle_turn(g, &pack, c, error)); check_log(g, &pack);   /* a seed that sends both foes at the lead's place */
             } while (!ask && (g->party[0][0].hp || partner(g)->hp < 999 || lead(g)->hp == 999) && ++seed); }
-        CHECK(b->replace_pending == 1 && b->passing == 2 && b->active[0][0] == 0 && !tr_used(b, 1) && b->run.next < 4 && count_text(b, "Go, ", -1) == 0);
+        CHECK(b->replace_pending == 1 && b->passing == 2 && b->active[0][0] == 0 && !tr_used(b, 1) && b->run.next < 4 && goes_at(b) < 0);
         CHECK(tr_used(b, 3) + tr_used(b, 2) == 1);
         const uint32_t turn = b->turn; CHECK(c3_general_battle_replace(b, &pack, pick, error)); check_log(b, &pack);
         CHECK(!b->passing && !b->replace_pending && b->active[0][0] == 2 && b->turn == turn && tr_used(b, 1) && !tr_used(b, 0) && tr_used(b, 2) && event_at(b, C3_GB_EVENT_SWITCH, 0, 0) == 0);
@@ -7338,7 +7344,7 @@ static void check_faint_now(C3GeneralBattle *b)
         tr_set(b, 11608, 150); b->party[0][3] = b->party[0][2]; b->party_count[0] = 4; b->choose_replace = 1; lead(b)->perish = partner(b)->perish = mark(b)->perish = 1; for (unsigned q = 0; q < 4; ++q) b->future[q] = 3, b->future_move[q] = 248, b->future_by[q] = (uint8_t)(3 - q); tr_go(b);
         CHECK(b->replace_pending == 1 && b->run.stage == 2 && count_text(b, "PERISH count fell\nto 0", -1) == 1 && mark(b)->hp && partner(b)->hp);
         CHECK(c3_general_battle_replace(b, &pack, pick, error) && b->replace_pending == 2 && b->passing == 2 && b->active[0][0] == 2 && b->active[1][0] == 2 && count_text(b, "PERISH count fell\nto 0", -1) == 2);
-        CHECK(fn_before(b, text_at(b, "Go, "), text_at(b, "PERISH")) && fn_before(b, text_at(b, "PERISH"), text_at(b, "sent out")));
+        CHECK(fn_before(b, goes_at(b), text_at(b, "PERISH")) && fn_before(b, text_at(b, "PERISH"), text_at(b, "sent out")));
         const uint8_t last[2] = {3, 3}; CHECK(c3_general_battle_replace(b, &pack, last, error) && !b->replace_pending && !b->passing && b->active[0][1] == 3 && lead(b)->fresh == 1);
         for (unsigned q = 0; q < 4; ++q) CHECK(b->future[q] == 2);   /* counted once, however often the end stopped */
     }
@@ -7429,19 +7435,19 @@ static void check_forecast(C3GeneralBattle *b)
             const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}}, out[2] = {{1, 0, 0}, {0, 1, 0}};
             tr_set(b, 11714, 150); fc_make(partner(b)); b->weather = 2; b->weather_turns = 5; tr_go(b); CHECK(partner(b)->types[0] == 11);
             b->party[0][2].ability = k ? 0x4D : 0x0D; CHECK(c3_general_battle_turn(b, &pack, in, error)); check_log(b, &pack);
-            int at = fc_at(b, 1, 385, 0x83, 0); CHECK(fc_count(b) == 1 && at == text_at(b, "Go, ") + 1 && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
+            int at = fc_at(b, 1, 385, 0x83, 0); CHECK(fc_count(b) == 1 && at == goes_at(b) + 1 && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
             CHECK(c3_general_battle_turn(b, &pack, out, error)); check_log(b, &pack);
-            at = fc_at(b, 1, 414, 0x85, 0); CHECK(fc_count(b) == 1 && at > text_at(b, "Go, ") && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
+            at = fc_at(b, 1, 414, 0x85, 0); CHECK(fc_count(b) == 1 && at > goes_at(b) && at < event_at(b, C3_GB_EVENT_MOVE, 3, 0));
         }
     }
     {   /* Castform comes out in the rain, and has its own type again on the bench. */
         const C3GeneralCommand in[2] = {{1, 2, 0}, {0, 1, 0}}, out[2] = {{1, 0, 0}, {0, 1, 0}};
         tr_set(b, 11715, 150); fc_make(&b->party[0][2]); b->weather = 2; b->weather_turns = 5; CHECK(c3_general_battle_turn(b, &pack, in, error)); check_log(b, &pack);
-        CHECK(fc_at(b, 0, 414, 0x85, 0) == text_at(b, "Go, ") + 1 && fc_count(b) == 1);
+        CHECK(fc_at(b, 0, 414, 0x85, 0) == goes_at(b) + 1 && fc_count(b) == 1);
         CHECK(c3_general_battle_turn(b, &pack, out, error)); CHECK(!fc_count(b) && !b->party[0][2].types[0] && !b->party[0][2].types[1] && !b->party[0][2].retyped);
         /* and for a fainted one, once */
         tr_set(b, 11716, 150); foes_use(b, 33); fc_make(&b->party[0][2]); b->weather = 2; b->weather_turns = 5; lead(b)->hp = partner(b)->hp = 1; tr_go(b);
-        CHECK((b->active[0][0] == 2 || b->active[0][1] == 2) && fc_count(b) == 1 && fc_at(b, b->active[0][0] == 2 ? 0 : 1, 414, 0x85, 0) == text_at(b, "Go, ") + 1);
+        CHECK((b->active[0][0] == 2 || b->active[0][1] == 2) && fc_count(b) == 1 && fc_at(b, b->active[0][0] == 2 ? 0 : 1, 414, 0x85, 0) == goes_at(b) + 1);
     }
     {   /* Drizzle, Drought, Sand Stream: everyone's Forecast right after the line, in slot order 0, 2, 1, 3. */
         static const uint8_t ab[3] = {0x02, 0x46, 0x2D}; static const uint16_t form[3] = {414, 415, 385}, fx[3] = {0x85, 0x84, 0x83};
@@ -8297,6 +8303,118 @@ static void check_berries(C3GeneralBattle *b)
         lead(b)->status = 0; lead(b)->choice_move = 77; CHECK(!c3_general_battle_legal_moves(b, &pack, 0)); c[0].slot = 4; CHECK(c3_general_battle_turn(b, &pack, c, error)); CHECK(!lead(b)->choice_move);
     }
 }
+/* The words of a send-out or a call back (round 134: fn_8021DB78,
+ * fn_8021D9C0) and the records they go by. */
+static void words_set(C3GeneralBattle *b, uint32_t seed, uint16_t move)
+{
+    tr_set(b, seed, move); memset(b->faced, 0, sizeof b->faced);
+    for (unsigned p = 0; p < 4; ++p) for (unsigned f = 0; f < 2; ++f) { b->faced[p][f].met = 1; b->faced[p][f].hp = 999; }
+}
+static void words_turn(C3GeneralBattle *b, C3GeneralCommand first)
+{ const C3GeneralCommand c[2] = {first, {0, 1, 0}}; CHECK(c3_general_battle_turn(b, &pack, c, error)); check_log(b, &pack); }
+static void check_words(C3GeneralBattle *b)
+{
+    const C3GeneralCommand hit = {0, 0, 2}; char line[128];
+    typed_row(33, 0, 40, 0, 0, 0); typed_row(150, 85, 0, 0, 5, 0); typed_row(153, 7, 200, 0, 6, 0); typed_row(24, 44, 30, 0, 0, 0); typed_row(89, 147, 40, 4, 6, 0); typed_row(220, 91, 0, 0, 0, 0); typed_row(251, 154, 10, 17, 0, 0); typed_row(248, 148, 80, 0, 0, 0);
+    {   /* Called back: the most it took from a foe it still faces, in
+         * hundredths of what that one had. */
+        static const char *const w[4] = {"%s, that's enough!\nCome back!", "%s, come back!", "%s, OK!\nCome back!", "%s, good!\nCome back!"};
+        static const struct { int one, two; uint16_t hp; uint8_t word; } T[] = {{0, 0, 200, 0}, {1, 0, 200, 0}, {2, 0, 200, 1}, {59, 0, 200, 1}, {60, 0, 200, 2}, {139, 0, 200, 2}, {140, 0, 200, 3}, {500, 0, 200, 3},
+            {0, 60, 200, 2}, {140, 2, 200, 3}, {2, 140, 200, 3}, {-1, 60, 200, 2}, {60, -1, 200, 2}, {-1, 0, 200, 0}, {-1, -1, 200, 1}, {60, 0, 100, 2}, {70, 0, 100, 3}, {65535, 0, 1, 3}};
+        for (unsigned i = 0; i < sizeof T / sizeof T[0]; ++i) {
+            words_set(b, 11700 + i, 150);
+            for (unsigned f = 0; f < 2; ++f) { const int d = f ? T[i].two : T[i].one; b->faced[0][f].met = d >= 0; b->faced[0][f].hp = T[i].hp; b->faced[0][f].damage = (uint16_t)(d < 0 ? 999 : d); }
+            words_turn(b, go2); snprintf(line, sizeof line, w[T[i].word], "HERO");
+            if (strcmp(b->events[0].text, line)) fprintf(stderr, "case back %u: %s\n", i, b->events[0].text);
+            CHECK(b->events[0].kind == C3_GB_EVENT_SWITCH && !strcmp(b->events[0].text, line) && goes_at(b) == 1);
+        }
+    }
+    {   /* Sent out: the foe with the least left, of those standing. */
+        static const char *const w[4] = {"Go! HERO!", "Do it! HERO!", "Go for it, HERO!", "Your foe's weak!\nGet 'em, HERO!"};
+        static const struct { uint16_t one, two, max; uint8_t word; } T[] = {{200, 200, 200, 0}, {140, 200, 200, 0}, {139, 200, 200, 1}, {80, 200, 200, 1}, {79, 200, 200, 2}, {20, 200, 200, 2}, {19, 200, 200, 3}, {1, 200, 200, 3},
+            {200, 139, 200, 1}, {200, 19, 200, 3}, {79, 139, 200, 2}, {139, 79, 200, 2}, {0, 139, 200, 1}, {139, 0, 200, 1}, {70, 999, 100, 0}};
+        for (unsigned i = 0; i < sizeof T / sizeof T[0]; ++i) {
+            words_set(b, 11740 + i, 150); for (unsigned k = 2; k < 4; ++k) b->party[1][k].hp = 0;
+            mark(b)->hp = T[i].one; mark(b)->max_hp = other_foe(b)->max_hp = T[i].max; other_foe(b)->hp = T[i].two > T[i].max ? T[i].max : T[i].two;
+            words_turn(b, go2);
+            if (strcmp(b->events[1].text, w[T[i].word])) fprintf(stderr, "case send %u: %s\n", i, b->events[1].text);
+            CHECK(!strcmp(b->events[1].text, w[T[i].word]));
+        }
+        words_set(b, 11760, 150); CHECK(b->party_count[1] > 2);
+    }
+    {   /* Everyone met at the start, at the HP they have then. */
+        make_party(party, 1, 50, 3, 0); CHECK(c3_general_battle_begin(b, &pack, 0, party, 11761, error));
+        for (unsigned p = 0; p < 4; ++p) for (unsigned f = 0; f < 2; ++f) CHECK(b->faced[p][f].met && !b->faced[p][f].damage && b->faced[p][f].hp == b->party[1 - p / 2][b->active[1 - p / 2][f]].hp);
+        /* One line for the two a trainer sends; the second's event has none. */
+        snprintf(line, sizeof line, "%s %s\nwould like to battle!", b->info.title, b->info.trainer); CHECK(!strcmp(b->events[0].text, line));
+        snprintf(line, sizeof line, "%s %s\nsent out %s and\n%s!", b->info.title, b->info.trainer, mark(b)->name, other_foe(b)->name);
+        CHECK(!strcmp(b->events[1].text, line) && b->events[1].actor == 2 && b->events[2].actor == 3 && !b->events[2].text[0] && b->events[2].kind == C3_GB_EVENT_SWITCH);
+        CHECK(!strcmp(b->events[3].text, "Go! HERO and\nHERO!") && b->events[3].actor == 0 && b->events[4].actor == 1 && !b->events[4].text[0] && b->events[4].kind == C3_GB_EVENT_SWITCH);
+        make_party(party, 1, 50, 1, 0); CHECK(c3_general_battle_begin(b, &pack, 0, party, 11762, error) && !strcmp(b->events[3].text, "Go! HERO!"));
+        CHECK(b->faced[2][0].met && !b->faced[2][1].met && !b->faced[1][0].met && b->faced[0][1].met);
+    }
+    {   /* Its own hits on a foe, every strike, cut to the HP left. */
+        static const uint16_t by[3] = {33, 24, 251};
+        for (unsigned i = 0; i < 3; ++i) {
+            words_set(b, 11763 + i, by[i]); mark(b)->stats[2] = other_foe(b)->stats[2] = 400; words_turn(b, hit);
+            CHECK(b->faced[0][0].damage == 999 - mark(b)->hp && mark(b)->hp < 999 && !b->faced[1][0].damage && !b->faced[1][1].damage);
+            CHECK(!b->faced[0][1].damage);
+        }
+        words_set(b, 11770, 89); mark(b)->stats[2] = 60; words_turn(b, hit);   /* the partner it also hits is no foe */
+        CHECK(b->faced[0][0].damage == 999 - mark(b)->hp && b->faced[0][1].damage == 999 - other_foe(b)->hp && b->faced[0][0].damage != b->faced[0][1].damage && partner(b)->hp < 999);
+        words_set(b, 11771, 220); lead(b)->hp = 100; words_turn(b, hit); CHECK(mark(b)->hp == 549 && b->faced[0][0].damage == 450);
+        words_set(b, 11772, 220); mark(b)->hp = 100; words_turn(b, hit); CHECK(lead(b)->hp == 549 && !b->faced[0][0].damage);
+        words_set(b, 11773, 150); b->future[2] = 1; b->future_by[2] = 0; b->future_move[2] = 248; b->future_damage[2] = 50; words_turn(b, hit);
+        CHECK(mark(b)->hp < 999 && !b->faced[0][0].damage && !b->faced[1][0].damage);
+        words_set(b, 11774, 150); foes_use(b, 33); words_turn(b, hit); CHECK(b->faced[2][0].damage + b->faced[2][1].damage + b->faced[3][0].damage + b->faced[3][1].damage == 999 * 2 - lead(b)->hp - partner(b)->hp);
+        words_set(b, 11775, 33); b->faced[0][0].met = 0; words_turn(b, hit); CHECK(!b->faced[0][0].damage);
+        words_set(b, 11776, 33); b->faced[0][0].damage = 65530; words_turn(b, hit); CHECK(b->faced[0][0].damage == 65535 && mark(b)->hp < 990);
+    }
+    {   /* A foe that falls is forgotten and its successor met; one that
+         * enters starts afresh and is met by the foes. */
+        words_set(b, 11780, 33); mark(b)->hp = 5; b->party[1][2].hp = 700; b->faced[1][0].damage = 80; b->faced[0][1].damage = 9; words_turn(b, hit);
+        CHECK(b->active[1][0] == 2 && b->faced[0][0].met && b->faced[0][0].hp == 700 && !b->faced[0][0].damage && b->faced[1][0].hp == 700 && !b->faced[1][0].damage && b->faced[0][1].damage == 9 && b->faced[0][1].hp == 999);
+        CHECK(b->faced[2][0].met && b->faced[2][1].met && !b->faced[2][0].damage);
+        words_set(b, 11781, 33); mark(b)->hp = 5; for (unsigned k = 2; k < 4; ++k) b->party[1][k].hp = 0; words_turn(b, hit); CHECK(!b->faced[0][0].met && !b->faced[1][0].met && b->faced[0][1].met);
+        words_turn(b, go2); CHECK(!strcmp(b->events[0].text, "HERO, that's enough!\nCome back!"));
+        words_set(b, 11782, 150); mark(b)->hp = 400; for (unsigned p = 0; p < 4; ++p) for (unsigned f = 0; f < 2; ++f) b->faced[p][f].damage = 7;
+        b->party[0][2].hp = 600; words_turn(b, go2);
+        CHECK(b->faced[0][0].hp == 400 && !b->faced[0][0].damage && b->faced[0][1].hp == 999 && !b->faced[0][1].damage && b->faced[2][0].hp == 600 && !b->faced[2][0].damage && b->faced[3][0].hp == 600 && b->faced[2][1].damage == 7 && b->faced[1][0].damage == 7);
+    }
+    {   /* Whoever fell at once is replaced position by position (0, 2, 1, 3),
+         * all chosen beforehand: the hero's first sees no foe, its second the
+         * foe's first newcomer. */
+        words_set(b, 11790, 153); b->party[0][3] = b->party[0][2]; b->party_count[0] = 4; b->party[1][2].hp = 300; for (unsigned p = 0; p < 2; ++p) { partner(b)->hp = 1; b->party[1][b->active[1][p]].hp = 1; }
+        words_turn(b, hit); unsigned n = 0; int at[4] = {-1, -1, -1, -1};
+        for (uint32_t i = 0; i < b->event_count; ++i) if (b->events[i].kind == C3_GB_EVENT_SWITCH) { CHECK(n < 4 && b->events[i].actor == (n == 1 ? 2 : n == 2 ? 1 : n)); at[n++] = (int)i; }
+        CHECK(n == 4 && b->active[0][0] == 2 && b->active[0][1] == 3 && b->active[1][0] == 2 && b->active[1][1] == 3);
+        CHECK(!strcmp(b->events[at[0]].text, "Go! HERO!") && !strcmp(b->events[at[2]].text, "Go for it, HERO!"));
+        snprintf(line, sizeof line, "%s %s\nsent out %s!", b->info.title, b->info.trainer, mark(b)->name); CHECK(!strcmp(b->events[at[1]].text, line));
+        /* The hero's answer is for the hero's place only. */
+        words_set(b, 11792, 153); b->choose_replace = 1; b->party[0][3] = b->party[0][2]; b->party_count[0] = 4; lead(b)->hp = mark(b)->hp = 1; words_turn(b, hit);
+        const uint8_t third[2] = {3, 3}; CHECK(b->replace_pending == 1 && b->active[1][0] == 0 && c3_general_battle_replace(b, &pack, third, error));
+        CHECK(b->active[0][0] == 3 && b->active[1][0] == 2);
+        /* One that Spikes fell leaves the other place's choice alone. */
+        words_set(b, 11791, 153); lead(b)->hp = 1; mark(b)->hp = other_foe(b)->hp = 1; partner(b)->hp = partner(b)->max_hp = 60000; b->party[1][2].hp = 1; b->party[1][4] = b->party[1][3]; b->party_count[1] = 5; b->spikes[1] = 1; words_turn(b, hit);
+        CHECK(b->active[1][0] == 4 && b->active[1][1] == 3 && !b->party[1][2].hp && count_text(b, "sent out", -1) == 3);
+    }
+    {   /* Players have a name and no class. */
+        const C3GeneralCommand foe_go = {1, 2, 0}; chase_setup(b, 11793); strcpy(b->side_name[1], "AMY"); chase_turn(b, stay, stay, rest_foe, foe_go);
+        const int back = text_at(b, "AMY withdrew\nFOE!"), out = text_at(b, "AMY sent out\nFOE!"); CHECK(back >= 0 && out == back + 1 && b->events[back].actor == 3 && b->events[out].actor == 3);
+        static C3GeneralBattle l; static C3GeneralMon mons[2][C3_GB_PARTY]; uint8_t counts[2]; const char names[2][C3_GB_NAME] = {"WES", "AMY"};
+        for (unsigned per = 1; per <= 2; ++per) for (unsigned viewer = 0; viewer < 2; ++viewer) {
+            memcpy(mons, b->party, sizeof mons); counts[0] = 2; counts[1] = 3;
+            C3BattleEncounterInfo stage = b->info; CHECK(c3_general_battle_begin_link(&l, &stage, per, (const C3GeneralMon (*)[C3_GB_PARTY])mons, counts, NULL, names, 5, viewer, error));
+            const unsigned foe = 1 - viewer; const char *mine = viewer ? "FOE" : "HERO", *its = viewer ? "HERO" : "FOE", *who = names[foe];
+            CHECK(l.events[1].kind == C3_GB_EVENT_SWITCH && l.events[1].actor == foe * 2 && l.events[per + 1].actor == viewer * 2);
+            snprintf(line, sizeof line, "%s\nwould like to battle!", who); CHECK(!strcmp(l.events[0].text, line));
+            if (per == 2) snprintf(line, sizeof line, "%s sent out\n%s and %s!", who, its, its); else snprintf(line, sizeof line, "%s sent out\n%s!", who, its);
+            CHECK(!strcmp(l.events[1].text, line));
+            if (per == 2) snprintf(line, sizeof line, "Go! %s and\n%s!", mine, mine); else snprintf(line, sizeof line, "Go! %s!", mine);
+            CHECK(!strcmp(l.events[per + 1].text, line) && (per == 1 || (l.events[2].actor == foe * 2 + 1 && !l.events[2].text[0])));
+        }
+    }
+}
 int main(void)
 {    size_t n; uint8_t *bytes = make_pack(2, 50, &n);
     CHECK(c3_battle_pack_decode(&pack, bytes, n, error));
@@ -8473,7 +8591,7 @@ int main(void)
     check_parts(&b);
     check_kept_in(&b);
     check_truant(&b);
-    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b); check_kept_items(&b); check_berries(&b);
+    check_lightning_rod(&b); check_wonder_guard(&b); check_trace(&b); check_shield(&b); check_faint_now(&b); check_forecast(&b); check_held_items(&b); check_kept_items(&b); check_berries(&b); check_words(&b);
     c3_battle_pack_free(&pack); free(bytes);
     puts("battle-turn-rules: order, priority, speed items, ties, targeting, damage, end of turn, replacement, abilities, two-turn moves, weather, damage and status abilities, status moves, volatile moves, damage rules, side effects, rampage, lock moves, uproar, terrain moves, pursuit, thief, sports, bide, destiny bond, rage, ingrain, mirror move, baton pass, curse, knock off, assist, spite, role play, pressure, perish song, spikes, snatch, hidden power, pain split, memento, cures, vital throw, flame wheel, thaw, snore, imprison, skill swap, magic coat, dream eater, revenge, smellingsalt, jump kicks, triple kick, misses, teeter dance, focus punch, wish, future sight, grudge, camouflage, animations ok");
     return 0;

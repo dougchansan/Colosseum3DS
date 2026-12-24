@@ -395,10 +395,72 @@ static const char *who(C3GeneralBattle *b,unsigned pos)
 }
 static const char *side_label(const C3GeneralBattle *b,unsigned s)
 {return b->link?b->side_name[s]:b->info.cpu_side0&&!s?b->info.side0_trainer:b->info.trainer;}
-static void announce_send(C3GeneralBattle *b,unsigned s,unsigned a,const C3GeneralMon *m)
+/* What a trainer says as a Pokemon goes in or comes back. Only the hero (the
+ * one this console plays) has words of his own; everyone else's line names
+ * their class and themselves, or in a link battle, where nobody has a class,
+ * just the name (0x7673, 0x7684). */
+static int speaks(const C3GeneralBattle *b,unsigned s){return s==b->viewer&&!b->info.cpu_side0;}
+static const char *side_title(const C3GeneralBattle *b,unsigned s)
+{return b->link?"":s?b->info.title:b->info.side0_title;}
+/* The faced records (fn_80202C1C, fn_80203198). A Pokemon that comes in has
+ * none and nobody has one of it; one that faints or is snagged is struck off
+ * by its foes; each entrance ends with everyone on the field noting whom
+ * they had not met, at the HP it has then. */
+static void unmet(C3GeneralBattle *b,unsigned pos)
+{for(unsigned q=0;q<2;++q)memset(&b->faced[(1u-pos/2u)*2u+q][pos%2u],0,sizeof b->faced[0][0]);}
+static void meets(C3GeneralBattle *b)
 {
-    if(s==b->viewer&&!b->info.cpu_side0)say(b,C3_GB_EVENT_SWITCH,s*2+a,255,0,"Go, %s!",m->name);
-    else say(b,C3_GB_EVENT_SWITCH,s*2+a,255,0,"%s sent out %s!",side_label(b,s),m->name);
+    for(unsigned pos=0;pos<4;++pos)for(unsigned f=0;alive(b,pos)&&f<2;++f){
+        const C3GeneralMon *y=at(b,(1u-pos/2u)*2u+f);
+        if(!y||!y->hp||b->faced[pos][f].met)continue;
+        b->faced[pos][f].met=1;b->faced[pos][f].hp=y->hp;b->faced[pos][f].damage=0;}
+}
+/* fn_80226914 (op 0B): the HP a's own hit took from the foe at d. */
+static void faced_hit(C3GeneralBattle *b,unsigned a,unsigned d,unsigned lost)
+{
+    if(a/2u==d/2u||!b->faced[a][d%2u].met)return;
+    lost+=b->faced[a][d%2u].damage;b->faced[a][d%2u].damage=(uint16_t)(lost>0xFFFFu?0xFFFFu:lost);
+}
+/* fn_8021D9C0 and table 0x80279EB8: the hero goes by the most it took from
+ * any foe it still faces, in hundredths of the HP that foe had then. */
+static int calls_back(C3GeneralBattle *b,C3GeneralEventKind kind,unsigned pos)
+{
+    static const char *const words[4]={"%s, that's enough!\nCome back!","%s, come back!","%s, OK!\nCome back!","%s, good!\nCome back!"};
+    const unsigned s=pos/2u;const char *n=at(b,pos)->name,*t=side_title(b,s);int most=-1;
+    if(!speaks(b,s))return t[0]?say(b,kind,pos,255,0,"%s %s\nwithdrew %s!",t,side_label(b,s),n):
+                                say(b,kind,pos,255,0,"%s withdrew\n%s!",side_label(b,s),n);
+    for(unsigned f=0;f<2;++f)if(b->faced[pos][f].met){
+        int rate=(int)(b->faced[pos][f].damage*100u/(b->faced[pos][f].hp?b->faced[pos][f].hp:1u));if(rate>most)most=rate;}
+    return say(b,kind,pos,255,0,words[most<0?1:!most?0:most<30?1:most<70?2:3],n);
+}
+/* fn_8021DB78 and table 0x80279EA0: the hero goes by the foe with the least
+ * of its HP left, of those still standing. */
+static int announce_send(C3GeneralBattle *b,unsigned s,unsigned a,const C3GeneralMon *m)
+{
+    static const char *const words[4]={"Go! %s!","Do it! %s!","Go for it, %s!","Your foe's weak!\nGet 'em, %s!"};
+    const char *t=side_title(b,s);unsigned least=100;
+    if(!speaks(b,s))return t[0]?say(b,C3_GB_EVENT_SWITCH,s*2+a,255,0,"%s %s\nsent out %s!",t,side_label(b,s),m->name):
+                                say(b,C3_GB_EVENT_SWITCH,s*2+a,255,0,"%s sent out\n%s!",side_label(b,s),m->name);
+    for(unsigned f=0;f<2;++f){const C3GeneralMon *y=at(b,(1u-s)*2u+f);
+        if(y&&y->hp){unsigned rate=y->hp*100u/(y->max_hp?y->max_hp:1u);if(rate<least)least=rate;}}
+    return say(b,C3_GB_EVENT_SWITCH,s*2+a,255,0,words[least>=70?0:least>=40?1:least>=10?2:3],m->name);
+}
+/* The battle's start (fight_action.c:1322): one line for all a trainer sends
+ * out, 0x7678 to 0x7674. The second Pokemon's event has no words: the line
+ * stays up. */
+static void opening_send(C3GeneralBattle *b,unsigned s)
+{
+    const C3GeneralMon *x=at(b,s*2u),*y=at(b,s*2u+1u);const char *t=side_title(b,s),*w=side_label(b,s);
+    if(!x&&!y)return;
+    if(!x||!y){const char *n=(x?x:y)->name;const unsigned pos=s*2u+(x?0u:1u);
+        if(speaks(b,s))say(b,C3_GB_EVENT_SWITCH,pos,255,0,"Go! %s!",n);
+        else if(t[0])say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s %s\nsent out %s!",t,w,n);
+        else say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s sent out\n%s!",w,n);
+        return;}
+    if(speaks(b,s))say(b,C3_GB_EVENT_SWITCH,s*2u,255,0,"Go! %s and\n%s!",x->name,y->name);
+    else if(t[0])say(b,C3_GB_EVENT_SWITCH,s*2u,255,0,"%s %s\nsent out %s and\n%s!",t,w,x->name,y->name);
+    else say(b,C3_GB_EVENT_SWITCH,s*2u,255,0,"%s sent out\n%s and %s!",w,x->name,y->name);
+    say(b,C3_GB_EVENT_SWITCH,s*2u+1u,255,0,"%s","");
 }
 static int roll(C3GeneralBattle *b,unsigned n,unsigned *out)
 {uint16_t v;if(!n||!c3_battle_rng_next16(&b->rng,&v))return 0;*out=v%n;return 1;}
@@ -412,15 +474,17 @@ static void mark_faced(C3GeneralBattle *b)
         for(unsigned h=0;h<b->active_count;++h){uint8_t hero=b->active[0][h];
             if(hero!=NO_MON&&b->party[0][hero].hp)b->party[1][foe].participated|=(uint8_t)(1u<<hero);}}
 }
-static int next_healthy(const C3GeneralBattle *b,unsigned side,unsigned slot)
+/* taken: those already picked for another place, or NULL. */
+static int next_free(const C3GeneralBattle *b,unsigned side,unsigned slot,const uint8_t taken[C3_GB_PARTY])
 {
     for(unsigned i=0;i<b->party_count[side];++i){
         if(b->owner_split&&b->owner[side][i]!=slot)continue;
-        int used=0;for(unsigned a=0;a<b->active_count;++a)used|=b->active[side][a]==i;
+        int used=taken&&taken[i];for(unsigned a=0;a<b->active_count;++a)used|=b->active[side][a]==i;
         if(!used&&b->party[side][i].hp)return (int)i;
     }
     return -1;
 }
+static int next_healthy(const C3GeneralBattle *b,unsigned side,unsigned slot){return next_free(b,side,slot,NULL);}
 static void sent_out(C3GeneralBattle *b,const C3BattlePack *p,unsigned side,unsigned index);
 static unsigned move_type(C3GeneralBattle *b,uint16_t id,const uint8_t *mv);
 /* The positions as the original goes through them. */
@@ -466,11 +530,9 @@ int c3_general_battle_begin(C3GeneralBattle *out,const C3BattlePack *p,uint32_t 
     if(b->active[1][0]==NO_MON){free(b);return fail(e,"The opponent has no Pokemon.");}
     mark_faced(b);b->okane_bai=1;
     for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]!=NO_MON){sent_out(b,p,0,b->active[0][a]);amulet_coin(b,a);}
-    if(info.cpu_side0)say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s and %s %s are battling!",
-        info.side0_title,info.side0_trainer,info.title,info.trainer);
-    else say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s would like to battle!",info.title,info.trainer);
-    for(unsigned a=0;a<b->active_count;++a)if(b->active[1][a]!=NO_MON)announce_send(b,1,a,&b->party[1][b->active[1][a]]);
-    for(unsigned a=0;a<b->active_count;++a)if(b->active[0][a]!=NO_MON)announce_send(b,0,a,&b->party[0][b->active[0][a]]);
+    /* 0x766D, whoever fights them: EAGUN's battle too. */
+    say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s %s\nwould like to battle!",info.title,info.trainer);
+    opening_send(b,1);opening_send(b,0);
     if(!start_abilities(b)){free(b);return fail(e,"Battle random-number failure.");}
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
@@ -508,10 +570,8 @@ int c3_general_battle_begin_link(C3GeneralBattle *out,const C3BattleEncounterInf
     memset(b->active,NO_MON,sizeof b->active);begin_log(b);
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){int n=next_healthy(b,s,a);if(n>=0)b->active[s][a]=(uint8_t)n;}
     if(b->active[0][0]==NO_MON||b->active[1][0]==NO_MON){free(b);return fail(e,"A side has no Pokemon able to battle.");}
-    say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s would like to battle!",b->side_name[1-viewer]);
-    unsigned foe=1-viewer;
-    for(unsigned a=0;a<b->active_count;++a)if(b->active[foe][a]!=NO_MON)announce_send(b,foe,a,&b->party[foe][b->active[foe][a]]);
-    for(unsigned a=0;a<b->active_count;++a)if(b->active[viewer][a]!=NO_MON)announce_send(b,viewer,a,&b->party[viewer][b->active[viewer][a]]);
+    say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s\nwould like to battle!",b->side_name[1-viewer]);
+    opening_send(b,1-viewer);opening_send(b,viewer);
     if(!start_abilities(b)){free(b);return fail(e,"Battle random-number failure.");}
     *out=*b;free(b);if(e)e[0]=0;return 1;
 }
@@ -987,7 +1047,8 @@ static int start_abilities(C3GeneralBattle *b)
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a)if(b->active[s][a]!=NO_MON)b->party[s][b->active[s][a]].fresh=1;
     if(!order_actors(b,NULL,NULL,0,ary))return 0;
     for(unsigned i=0;i<4;++i)if(ary[i]!=NO_MON)on_entry(b,ary[i]);
-    return entrance_pass(b)&&cures_pass(b,1)&&c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
+    if(!entrance_pass(b)||!cures_pass(b,1))return 0;
+    meets(b);return c3_battle_rng_next16(&b->rng,&b->quick_claw_roll);
 }
 static const char *const stat_names[7]={"ATTACK","DEFENSE","SP. ATK","SP. DEF","SPEED","accuracy","evasiveness"};
 /* fn_8021B910: the sum is clamped at 6 and -6 (a +2 at +5 lands on +6, still
@@ -1317,7 +1378,7 @@ static void faint_friendship(C3GeneralBattle *b,unsigned pos)
     if(top>level)befriend(m,top-level>=30u?C3_FRIEND_FAINT_FAR:C3_FRIEND_FAINT);
 }
 static int faint_message(C3GeneralBattle *b,unsigned pos)
-{faint_friendship(b,pos);return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
+{faint_friendship(b,pos);unmet(b,pos);return say(b,C3_GB_EVENT_FAINT,pos,pos,0,"%s fainted!",who(b,pos));}
 /* announce 0: a move's hit, whose faint is told after the hit's own lines
  * (critical, hit count, effectiveness, drain) as in the original (#93). */
 static int hurt_as(C3GeneralBattle *b,unsigned pos,unsigned amount,int announce)
@@ -2475,10 +2536,11 @@ static void switch_out(C3GeneralBattle *b,unsigned pos)
  * take max HP / 8, 6 or 4 for 1, 2 or 3 layers, not from a Flying type or
  * Levitate (0x75C5). One they fell goes no further: no Shadow scene, no
  * entrance ability, no Amulet Coin. Truant starts on its off turn (0xF9),
- * which the end of this turn turns over. */
+ * which the end of this turn turns over. Last, those out meet it. */
 static int enter_field(C3GeneralBattle *b,unsigned pos)
 {
     C3GeneralMon *m=at(b,pos);unsigned layers=b->spikes[pos/2&1u];
+    memset(b->faced[pos],0,sizeof b->faced[pos]);unmet(b,pos);
     if(layers&&m&&m->hp&&m->types[0]!=2&&m->types[1]!=2&&m->ability!=AB_LEVITATE){
         if(!hurt_as(b,pos,m->max_hp/((5u-layers)*2u),0)||
            !say(b,C3_GB_EVENT_MESSAGE,pos,pos,0,"%s is hurt by SPIKES!",who(b,pos)))return 0;
@@ -2486,7 +2548,7 @@ static int enter_field(C3GeneralBattle *b,unsigned pos)
     }
     if(m)m->loafing=m->ability==AB_TRUANT;
     dark_check_appear(b,pos);on_entry(b,pos);
-    amulet_coin(b,pos);return 1;
+    amulet_coin(b,pos);meets(b);return 1;
 }
 /* Baton Pass (script 0x803775BE) once the replacement is chosen: the user
  * returns without a line, Pursuit never catches it, and fn_8021F664 copies
@@ -3342,7 +3404,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(y->vanish&&!sure){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
             plays(b,told,a,d,id);
             unsigned half=((unsigned)x->hp+y->hp)/2u;
-            if(y->hp>half)bide_store(y,y->hp-half,a);
+            if(y->hp>half){bide_store(y,y->hp-half,a);faced_hit(b,a,d,y->hp-half);}
             if(!set_hp(b,a,half))return 0;
             uint32_t first=b->event_count;   /* its second op 09: after the user's bar */
             if(!set_hp(b,d,half))return 0;
@@ -3432,7 +3494,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
                 ++strikes;plays(b,told,a,d,id);bide_store(y,v,a);
                 uint32_t first=b->event_count;
                 if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's attack!",m->name)||!strike(b,d,v))return 0;
-                part(b,first,a,d,id);
+                faced_hit(b,a,d,before-y->hp);part(b,first,a,d,id);
                 if((critical&&!tells(b,a,d,"A critical hit!"))||!stands(b,a,d,how))return 0;
                 y->hit_special=(uint16_t)(before-y->hp);y->hit_special_by=(uint8_t)(a+1u);
                 if(!(down=knock_out(b,p,a,d,chosen,c.slot,bound,grudged)))return 0;
@@ -3717,6 +3779,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
              * 0B 12, then 0D). */
             uint32_t first=b->event_count;
             if(!strike(b,d,hv))return 0;
+            faced_hit(b,a,d,before-y->hp);
             if(!parted)part(b,first,a,d,id);
             parted=0;
             if(critical&&!tells(b,a,d,"A critical hit!"))return 0;
@@ -5329,7 +5392,7 @@ static int throw_ball(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Gene
     if(shakes<4)return say(b,C3_GB_EVENT_MESSAGE,a,t,0,"%s",broke[shakes]);
     unsigned index=b->active[t/2][t%2];
     b->caught_hp[index]=y->hp;
-    y->ball=(uint8_t)ball;y->hp=0;y->participated=0;b->caught[index]=(uint8_t)ball;
+    y->ball=(uint8_t)ball;y->hp=0;y->participated=0;b->caught[index]=(uint8_t)ball;unmet(b,t);
     return say(b,C3_GB_EVENT_FAINT,t,t,0,"Gotcha! %s was snagged!",y->name);
 }
 
@@ -5608,7 +5671,7 @@ static int pursue(C3GeneralBattle *b,const C3BattlePack *p,unsigned pos,const C3
         last_stand(y,&v,band,&how);
         uint32_t first=b->event_count;
         if(!strike(b,pos,v))return 0;
-        part(b,first,q,pos,MOVE_PURSUIT);
+        part(b,first,q,pos,MOVE_PURSUIT);   /* q's record of it goes as it leaves */
         if((critical&&!tells(b,q,pos,"A critical hit!"))||!stands(b,q,pos,how))return 0;
         if(num>den&&!tells(b,q,pos,"It's super effective!"))return 0;
         if(num<den&&!tells(b,q,pos,"It's not very effective..."))return 0;
@@ -5636,27 +5699,35 @@ static void award_fainted(const C3BattlePack *p,C3GeneralBattle *b)
  * DasuFightPokemon) and fn_801F8F24 takes it. Then every replacement is sent
  * out (fn_80222EF0, script 0x8037879E). choice: the hero's pick per
  * position, NULL for the first healthy reserve (the original's timeout pick,
- * fightTrainerTimeOutSelectIrekaeFightPokemon). */
+ * fightTrainerTimeOutSelectIrekaeFightPokemon). So nobody picks with a
+ * newcomer in sight, not even their own; the send-outs go position by
+ * position (0, 2, 1, 3), each with its entrance, and that order is the same
+ * on both consoles of a link battle (sides are absolute there), whose last
+ * weather ability in wins. */
 static uint8_t replace_wanted(const C3GeneralBattle *b);
 static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_t choice[2])
 {
     award_fainted(p,b);
-    /* Side order is the same on both consoles of a link battle (sides are
-     * absolute there; c3_general_battle_mirror only flips the view), so the
-     * last weather ability sent in wins identically on both. */
+    int pick[4]={-1,-1,-1,-1};uint8_t taken[2][C3_GB_PARTY]={{0}},empty=0;
     for(unsigned s=0;s<2;++s)for(unsigned a=0;a<b->active_count;++a){
-        uint8_t i=b->active[s][a];
-        if(i!=NO_MON&&b->party[s][i].hp)continue;
+        if(alive(b,s*2u+a))continue;
         const uint8_t *ai=ai_row(b,p,s);
+        int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s*2u+a,taken[s],0):next_free(b,s,a,taken[s]);
+        if(n==-2)return 0;
+        empty|=(uint8_t)(1u<<(s*2u+a));pick[s*2u+a]=n;
+        if(n>=0)taken[s][n]=1;
+    }
+    for(unsigned k=0;k<4;++k){
+        const unsigned pos=field_order[k],s=pos/2u,a=pos%2u;int n=pick[pos];
+        if(!(empty>>pos&1u))continue;
         /* One that Spikes fell on the way in is replaced at once (its script
          * goes back to the faint check, 0x80378798): experience, whether the
          * battle is decided, the next one. The hero is asked again, once
          * everyone else is out. */
         for(;;){
-            int n=!s&&choice&&(b->replace_pending>>a&1u)?choice[a]:ai?ai_select_dasu(b,p,ai,s*2u+a,NULL,0):next_healthy(b,s,a);
-            if(n==-2)return 0;
             b->active[s][a]=n<0?NO_MON:(uint8_t)n;
             if(n<0)break;
+            taken[s][n]=0;
             /* No command of its own this turn, whoever stood there; the
              * turn's end counts its first turn down. */
             b->party[s][n].fresh=2;b->dragged|=(uint8_t)(1u<<(s*2+a));
@@ -5666,6 +5737,9 @@ static int replace_fainted(const C3BattlePack *p,C3GeneralBattle *b,const uint8_
             award_fainted(p,b);check_outcome(b);
             if(b->outcome!=C3_GB_RUNNING){b->replace_pending=0;return 1;}
             if(!s&&b->choose_replace&&!b->link&&!b->info.cpu_side0)break;
+            const uint8_t *ai=ai_row(b,p,s);
+            n=ai?ai_select_dasu(b,p,ai,pos,taken[s],0):next_free(b,s,a,taken[s]);
+            if(n==-2)return 0;
         }
     }
     mark_faced(b);b->replace_pending=b->turn<C3_GB_MAX_TURNS?replace_wanted(b):0;
@@ -6071,7 +6145,7 @@ static int turn_rest(C3GeneralBattle *b,const C3BattlePack *p,C3GeneralTurnRun *
              * return to the ball (returnatktoball) follows the hits, a
              * silent recall, and is skipped once the switcher has fainted. */
             int chased=pursued(b,cmd,pos);
-            say(b,chased?C3_GB_EVENT_MESSAGE:C3_GB_EVENT_SWITCH,pos,255,0,"%s, come back!",who(b,pos));
+            calls_back(b,chased?C3_GB_EVENT_MESSAGE:C3_GB_EVENT_SWITCH,pos);
             if(chased){if(!pursue(b,p,pos,cmd,acted))return 0;
                 if(alive(b,pos))say(b,C3_GB_EVENT_SWITCH,pos,255,0,"%s","");}
             switch_out(b,pos);
@@ -6274,6 +6348,8 @@ void c3_general_battle_mirror(const C3GeneralBattle *in,C3GeneralBattle *out)
     for(unsigned q=0;q<2;++q){SWAP(wish,uint8_t);SWAP(wish_by,uint8_t);SWAP(future,uint8_t);SWAP(future_by,uint8_t);SWAP(future_move,uint16_t);SWAP(future_damage,uint32_t);}
 #undef SWAP
     for(unsigned q=0;q<4;++q)if(out->future_move[q])out->future_by[q]=flip(out->future_by[q]);
+    for(unsigned q=0;q<2;++q){unsigned char f[sizeof out->faced[0]];
+        memcpy(f,out->faced[q],sizeof f);memcpy(out->faced[q],out->faced[q+2],sizeof f);memcpy(out->faced[q+2],f,sizeof f);}
     uint8_t t;
     t=out->party_count[0];out->party_count[0]=out->party_count[1];out->party_count[1]=t;
     for(unsigned k=0;k<2;++k){t=out->active[0][k];out->active[0][k]=out->active[1][k];out->active[1][k]=t;

@@ -207,9 +207,38 @@ reserves taking the second, both fainting, one reserve for two slots, no
 reserve, experience before the menu) and `test_battle_command_input` (the
 menu's presses).
 
-The port replaces only at the end of the turn; the original's faint check
-also runs right after each action, so a Pokemon that faints mid-turn is
-replaced before the rest of the turn's actions (see Remaining gaps).
+The check runs after each action and at each step of the turn's end, so a
+Pokemon that faints in the middle of a turn is replaced before the rest of
+it. Everyone chooses before anyone comes out: a trainer's pick does not see
+the hero's next Pokemon. The send-outs then go position by position (0, 2,
+1, 3: the hero's side first at each place), each with its line, its entrance
+and its Spikes.
+
+## Send-out and call-back lines
+
+`opening_send`, `announce_send` and `calls_back` (`src/battle_general.c`):
+
+- **Start:** "{class} {name} would like to battle!" (0x766D) names the foe
+  trainer only, also in encounter 525. Then one line for all a trainer sends
+  out ("{class} {name} sent out X and Y!", "Go! X and Y!"); the second
+  Pokemon's event has no text and the line stays up.
+- **Later send-outs** (table 0x80279EA0, `fn_8021DB78`): the hero goes by the
+  standing foe with the least HP left, now * 100 / maximum. 70 or more, or
+  nobody there: "Go! X!"; 40 or more: "Do it! X!"; 10 or more: "Go for it,
+  X!"; less: "Your foe's weak! Get 'em, X!". Anyone else: "{class} {name}
+  sent out X!". Roar has only "was dragged out!".
+- **Call back** (table 0x80279EB8, `fn_8021D9C0`): the hero goes by the most
+  the Pokemon took from one foe with its own hits, in hundredths of the HP
+  that foe had when they met. 0: "X, that's enough! Come back!"; under 30, or
+  no foe left: "X, come back!"; under 70: "X, OK! Come back!"; else "X, good!
+  Come back!". Anyone else: "{class} {name} withdrew X!". Baton Pass has no
+  call-back line.
+- **Records:** `C3GeneralBattle.faced` (status 0x122). They start at the end
+  of every entrance and are dropped when either Pokemon leaves, faints or is
+  snagged. A partner's hits, recoil, Future Sight and the turn's end do not
+  count, and healing takes nothing off.
+- In a link battle nobody has a class: "{name} sent out X!" and "{name}
+  withdrew X!".
 
 ## Snagging
 
@@ -356,7 +385,6 @@ models load.
 | Encounters 0, 1, 8, 9, 521, 524 | refused (test rows, link rows, empty rosters); no story script requests them |
 | Turn rules | original order, speed, targets, damage order and end of turn for the modelled effects; the trainer AI from the original AI rows (per-move AI functions not ported); see [battle-rules-lane.md](battle-rules-lane.md) |
 | Bag in battle, escape | not offered |
-| Replacement timing | the hero picks the replacement (forced party menu), but only at the end of the turn; the original's faint check (script 0x80378798) also runs after each action's script, replacing mid-turn |
 | Move forget prompt | asked (original messages) when a battle scene has bound it; post-battle evolution is still reported, not run |
 | Hyper Mode, heart gauge drops in battle | modelled for the hero's Shadow Pokemon; the drops use the nature's rate, and it is kept in the record |
 | Snag presentation | the snagged Pokemon leaves with its faint sequence; the original throw and shake effects (`fightTrainerHokakuThrowEffect`) are not drawn |

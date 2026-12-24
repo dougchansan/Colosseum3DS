@@ -13,6 +13,10 @@
  * force each outcome. */
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #x, error); exit(1); } } while (0)
+/* The hero's four ways to send one out, whatever the foes' HP. */
+static int goes(const char *s)
+{ return !strncmp(s, "Go! ", 4) || !strncmp(s, "Do it! ", 7) || !strncmp(s, "Go for it, ", 11) || !strncmp(s, "Your foe's weak!\n", 17); }
+
 static char error[256];
 #include "battle_pack_fixture.h"
 
@@ -196,9 +200,9 @@ static void check_acts(void)
             CHECK(!c3_general_battle_can_replace(&hb, 0, 0, 255) && c3_general_battle_can_replace(&hb, 0, 2, 255));
             { unsigned pos; uint16_t species; CHECK(!c3_general_view_send_out(&hb, 1, &pos, &species)); }
             const uint8_t pick[2] = {2, 255}; CHECK(c3_general_battle_replace(&hb, &pack, pick, error));
-            CHECK(!strcmp(hb.events[0].text, "Go, HERO!") && hb.active[0][0] == 2);
+            CHECK(goes(hb.events[0].text) && hb.active[0][0] == 2);
             { unsigned pos = 9; uint16_t species; CHECK(c3_general_view_send_out(&hb, 0, &pos, &species) && pos == 0); }
-        } else CHECK(!strcmp(hb.events[2].text, "Go, HERO!") && hb.active[0][0] == 2);
+        } else CHECK(goes(hb.events[2].text) && hb.active[0][0] == 2);
         foe = moves_by(&hb, 2);
         CHECK(foe == 1 && !moves_by(&hb, 0) && !hb.passing && !hb.replace_pending && !x->stages[0] && !x->trapped_by && !x->rooted);
         const C3GeneralMon *m = &hb.party[0][hb.active[0][0]];
@@ -277,7 +281,7 @@ static void check_rates(void)
     {   C3GeneralCommand c[2] = {{0, 1, 2}, {0, 1, 2}}; const uint8_t pick[2] = {255, 2};
         CHECK(c3_general_battle_turn(&hb, &pack, c, error) && hb.replace_pending == 2 && hb.active[0][1] == 1);
         CHECK(c3_general_battle_replace(&hb, &pack, pick, error) && hb.active[0][1] == 2 && hb.active[0][0] == 0 && !hb.replace_pending);
-        CHECK(!strcmp(hb.events[0].text, "Go, HERO!") && hb.events[0].actor == 1 && !moves_by(&hb, 1) && moves_by(&hb, 0) == 1 && moves_by(&hb, 2) == 1);
+        CHECK(goes(hb.events[0].text) && hb.events[0].actor == 1 && !moves_by(&hb, 1) && moves_by(&hb, 0) == 1 && moves_by(&hb, 2) == 1);
     }
 }
 /* CALL: the trainer's call, the name (special 0x57 on the trainer), then one

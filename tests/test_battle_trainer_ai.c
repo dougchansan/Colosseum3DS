@@ -1024,6 +1024,8 @@ int main(void)
                 C3GeneralCommand c[2] = {{0, 0, 2}, {0}};
                 CHECK(c3_general_battle_turn(&b, &pack, c, error));
                 switched += b.active[1][0] == bench;
+                char line[96]; snprintf(line, sizeof line, "%s %s\nwithdrew %s!", b.info.title, b.info.trainer, f->name);
+                CHECK(b.active[1][0] != bench || !strcmp(b.events[0].text, line));
             }
             CHECK(pct ? switched == 20 : switched == 0);
         }
@@ -2134,6 +2136,19 @@ int main(void)
             if (mode == 0 || mode == 1) CHECK(seen[2] == 24);
             if (mode == 2) CHECK(seen[1] == 24);
             if (mode == 3) CHECK(seen[1] > 3 && seen[2] > 3);
+        }
+    }
+    {   /* Both fell at once: the trainer picks before the hero's next one is
+         * out (fn_802230BC, then fn_80222EF0), so its Fire move does not
+         * keep the faster Normal one (+50) in its ball. */
+        for (unsigned fire = 0; fire < 2; ++fire) for (uint32_t seed = 0; seed < 8; ++seed) {
+            load(1, 1, 0); moves(); uint8_t *r = pack.bytes + pack.entries_at, *boom = pack.bytes + 128 + 4 * 56; r[2] = 3; memcpy(r + 192 + 2 * 80, r + 192, 80);
+            p16(boom + 26, 7); boom[3] = 6;
+            make_party(party, 1, 50, 2, 0); CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed, error));
+            for (unsigned k = 0; k < 4; ++k) { b.party[0][0].moves[k] = 4; b.party[0][0].pp[k] = 5; b.party[0][1].moves[k] = fire ? 3 : 1; b.party[0][1].pp[k] = 5; }
+            b.party[1][0].hp = 1; b.party[0][0].stats[5] = 999; b.party[1][1].stats[5] = 200; b.party[1][2].stats[5] = 10; b.party[1][1].types[0] = b.party[1][1].types[1] = 0;
+            C3GeneralCommand c[2] = {{0, 0, 2}, {0}}; CHECK(c3_general_battle_turn(&b, &pack, c, error));
+            CHECK(!b.party[0][0].hp && !b.party[1][0].hp && b.active[0][0] == 1 && b.active[1][0] == 1);
         }
     }
     {   /* A spectator battle (side-0 CPU trainer) and an old pack keep working:
