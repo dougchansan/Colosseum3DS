@@ -121,6 +121,7 @@ winning!" with the hero's name and the amount.
   and moves the battle left (see Levels in battle). A move the player was
   never asked about is offered through the bound forget prompt; headless
   callers without a prompt report it in `forget_prompt_skipped`;
+- a move Sketch took (see Sketch), with its PP and no PP Ups;
 - effort: each fainted foe's species giveEffort (+0x90) to every
   non-Shadow Pokemon that faced it, capped at 255 a stat and 510 in all;
 - prize money on a win (the prize opcode's amount, see Fight kind rules).
@@ -148,6 +149,25 @@ The engine does not wait for the answer. The rest of that turn is already
 worked out when the question shows, so a new move is first used next turn.
 The questions have the battle's own texts (0x7536 to 0x753C, 0x7633 to
 0x7635), and cancelling "Stop learning?" goes back to the first of them.
+
+## Sketch
+
+Script `0x80376F6D`, op 0xA8 (`fn_8021908C`). It has no accuracy step, its row
+has no Protect or Magic Coat flag, and the script asks nothing about a hidden
+target. It takes the move the target last picked (status 0xEF), which move end
+writes for every action, so also for one that sleep, paralysis or the like
+stopped; Mimic, which reads status 0xF0, finds nothing then. A recharge turn
+stands for the move that asked for it, and Mimic's and Sketch's own turns leave
+0xFFFF. It fails (0x7647) for no move, Struggle, Sketch, Shadow Rush, "????"
+and a move among the user's own four.
+
+`pokemonWazaCreate` then writes the move into the Pokemon itself, in Sketch's
+slot, with full PP and no PP Ups: it stays after a switch and after the battle.
+A purified Smeargle is the only story Pokemon that can use it; while it is a
+Shadow Pokemon, Shadow Rush stands over its Sketch.
+
+Not matched: a target behind a Substitute and a transformed user fail it in the
+original; neither Substitute nor Transform is modelled.
 
 ## Loss and whiteout
 

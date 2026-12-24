@@ -624,7 +624,7 @@ enum {
     E_MUD_SPORT=201,E_WATER_SPORT=210,E_CHARGE=174,
     /* Moves that answer the damage taken (#120). */
     E_BIDE=26,E_DESTINY_BOND=98,E_RAGE=81,E_GRUDGE=194,
-    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,E_FOLLOW_ME=172,E_MIMIC=82,
+    E_CAMOUFLAGE=213,E_CONVERSION2=93,E_BEAT_UP=154,E_METRONOME=83,E_SLEEP_TALK=97,E_FOLLOW_ME=172,E_MIMIC=82,E_SKETCH=95,
     E_INGRAIN=181,E_MIRROR_MOVE=9
 };
 #define MOVE_PURSUIT 228u
@@ -642,6 +642,7 @@ static int shield_move(uint16_t id){return id==182||id==197||id==203;}   /* Prot
 #define MOVE_MAGIC_COAT 277u
 #define MOVE_IMPRISON 286u
 #define MOVE_SNATCH 289u
+#define MOVE_SKETCH 166u
 #define MOVE_SLEEP_TALK 214u
 #define MOVE_RAGE 99u
 #define MOVE_HELPING_HAND 270u
@@ -768,7 +769,7 @@ int c3_general_effect_modelled(uint16_t e)
     case E_VITAL_THROW:case E_SNORE:case E_FLAME_WHEEL:case E_SKILL_SWAP:case E_IMPRISON:case E_MAGIC_COAT:
     case E_DREAM_EATER:case E_SMELLING_SALT:case E_REVENGE:case E_CRASH:case E_TRIPLE_KICK:
     case E_FOCUS_PUNCH:case E_TEETER_DANCE:case E_WISH:case E_FUTURE_SIGHT:
-    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:case E_FOLLOW_ME:case E_MIMIC:return 1;
+    case E_GRUDGE:case E_CAMOUFLAGE:case E_CONVERSION2:case E_BEAT_UP:case E_METRONOME:case E_SLEEP_TALK:case E_FOLLOW_ME:case E_MIMIC:case E_SKETCH:return 1;
     default:return 0;
     }
 }
@@ -1221,7 +1222,7 @@ static void leave_field(C3GeneralBattle *b,unsigned pos)
         m->mud_sport=0;m->water_sport=0;m->charged=0;m->bond=0;m->grudge=0;m->rage=0;m->rooted=0;
         m->mirror_move=0;m->mirror_from[0]=0;m->mirror_from[1]=0;m->called_move=0;m->landed_move=0;m->landed_type=0;m->landed_by=0;
         m->last_move=0;m->disabled_move=0;m->disable_turns=0;m->encore_move=0;m->encore_slot=0;m->encore_turns=0;
-        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;m->entrance=0;m->shielded=0;m->carried=0;
+        m->seeded_by=0;m->love=0;m->tormented=0;m->taunt=0;m->yawn=0;m->helping=0;m->loafing=0;m->entrance=0;m->shielded=0;m->carried=0;m->picked=0;
         m->recharge=0;m->flinch=0;   /* what it meets next time out is new (80206A04) */
         m->hit_physical=0;m->hit_special=0;m->hit_physical_by=0;m->hit_special_by=0;
         for(unsigned k=0;k<4;++k)if(m->mimicked>>k&1u){m->moves[k]=m->own_moves[k];m->pp[k]=m->own_pp[k];m->pp_max[k]=m->own_pp_max[k];}
@@ -1349,6 +1350,14 @@ static void move_landed(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,unsi
  * "????", and none x has already. */
 static int can_mimic(const C3BattlePack *p,const C3GeneralMon *x,const C3GeneralMon *m)
 {const uint8_t *r=m->last_move<0x163u?move_row(p,m->last_move):NULL;return r&&r[13]&&slot_of(x,m->last_move)<0;}
+/* fn_8021908C: Sketch takes any move the target last picked but Struggle,
+ * itself, Shadow Rush and "????", and none of the user's own four. */
+static int can_sketch(const C3BattlePack *p,const C3GeneralMon *x,uint16_t id)
+{
+    if(!move_row(p,id)||id==STRUGGLE||id==MOVE_SKETCH||id==SHADOW_RUSH||id==C3_SHADOW_HIDDEN_MOVE)return 0;
+    for(unsigned k=0;k<4;++k)if(x->own_moves[k]==id)return 0;
+    return 1;
+}
 /* The foes' own records, asked when the last one is gone. */
 static unsigned mirror_list(const C3GeneralMon *m,uint16_t out[2])
 {unsigned n=0;for(unsigned i=0;i<2;++i)if(m->mirror_from[i])out[n++]=m->mirror_from[i];return n;}
@@ -1857,7 +1866,7 @@ static void take_move(const C3BattlePack *p,C3GeneralMon *m,unsigned k,uint16_t 
     if(!m->called_move&&(m->charge==k+1u||m->rampage==k+1u||m->bide==k+1u))m->called_move=m->moves[k];
     m->moves[k]=m->own_moves[k]=id;
     m->pp[k]=m->pp_max[k]=m->own_pp[k]=m->own_pp_max[k]=(uint8_t)move_pp(p,id,0);
-    m->mimicked&=(uint8_t)~(1u<<k);
+    m->mimicked&=(uint8_t)~(1u<<k);m->sketched&=(uint8_t)~(1u<<k);
 }
 static C3GeneralEvent *told(C3GeneralBattle *b,uint32_t before)
 {return b->event_count>before?&b->events[b->event_count-1u]:NULL;}
@@ -2744,6 +2753,10 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c.target=(uint8_t)foes[0];
             if(em[3]==0&&!own&&nf+(unsigned)alive(b,a^1u)>=2){if(!roll(b,nf,&r))return 0;c.target=followed(b,a,foes[r]);}}
     }
+    /* What Sketch would take, whatever stops it below; a recharge turn stands
+     * for the move that asked for it (fightOutPokemonCheckFightActionSelect). */
+    const uint16_t before_picked=x->picked;
+    x->picked=tired?before_carried:called?called:c.slot<4?x->moves[c.slot]:STRUGGLE;
     if(tired)landing_guess(b,land,0,followed(b,a,c.target));
     else{const uint8_t *first=move_row(p,called?called:c.slot<4?x->moves[c.slot]:STRUGGLE);if(first){unsigned aim=c.target,drawn;
         if(drawn_in(b,x,first,charged)){aim=followed(b,a,aim);drawn=rod_for(b,a,first,aim);if(drawn!=NO_MON)aim=drawn;}
@@ -2870,7 +2883,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
     else if(own){if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s",""))return 0;}   /* told already */
     else if(!say(b,C3_GB_EVENT_MOVE,a,c.target,id,"%s used %s!",who(b,a),name))return 0;
     if(under)keeps_hidden(b,told,a);
-    x->last_move=x->carried=id;
+    x->last_move=x->carried=x->picked=id;
     if(!charged)b->made=id;
     uint16_t chosen=id;int aimed=own;
     uint16_t effect=be16(mv+26);unsigned range=mv[3],power=(unsigned)(int16_t)be16(mv+22);
@@ -2963,7 +2976,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,q,a,0,"%s SNATCHED\n%s's move!",who(b,q),who(b,a)))return 0;}
         if(thief!=NO_MON){
-            if(range==5){x->last_move=before_last;x->carried=before_carried;}
+            if(range==5){x->last_move=before_last;x->carried=before_carried;x->picked=before_picked;}
             /* The same swap leaves the thief as the victim's target. */
             {C3GeneralMon *m=at(b,thief);m->landed_move=id;m->landed_type=mv[2];m->landed_by=(uint8_t)(a+1u);}
             c.target=(uint8_t)(range==5?thief:a);a=thief;x=at(b,a);x->carried=id;}}
@@ -3359,9 +3372,9 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             if(x->ability==AB_PRESSURE)spend_known(y,MOVE_MAGIC_COAT,1);
             told=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,d,0,"%s's %s\nwas bounced back by MAGIC COAT!",who(b,a),bn))return 0;
-            if(!passed){x->last_move=before_last;x->carried=before_carried;}   /* as with Snatch */
+            if(!passed){x->last_move=before_last;x->carried=before_carried;x->picked=before_picked;}   /* as with Snatch */
             land->a=d;
-            a=d;x=y;x->last_move=x->carried=chosen=id;
+            a=d;x=y;x->last_move=x->carried=x->picked=chosen=id;
             back=followed(b,a,back);   /* fn_8021D40C case 1 */
             list[0]=(uint8_t)back;n=1;
             if(range==4&&!passed&&alive(b,back^1u))list[n++]=(uint8_t)(back^1u);
@@ -3421,7 +3434,7 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
          * it has left. 0x766B. */
         if(effect==E_MIMIC){char ln[C3_GB_NAME];unsigned k=c.slot;const uint16_t lm=y->last_move;
             const int seen=!y->vanish||sure;
-            if(seen)x->last_move=x->carried=0xFFFFu;
+            if(seen)x->last_move=x->carried=x->picked=0xFFFFu;
             if(!seen||k>3||!can_mimic(p,x,y)){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
             plays(b,told,a,d,id);
             x->own_pp[k]=x->pp[k];
@@ -3430,6 +3443,19 @@ static int run_move(C3GeneralBattle *b,const C3BattlePack *p,unsigned a,C3Genera
             c3_battle_pack_move_name(p,lm,ln);
             uint32_t first=b->event_count;
             if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s learned\n%s!",who(b,a),ln))return 0;
+            part(b,first,a,d,id);
+            continue;}
+        /* Sketch (0x80376F6D, fn_8021908C): no accuracy, and a hidden target
+         * is no matter. The slot in use, Sketch's own, is the move from now
+         * on, with its full PP. 0x75BA. */
+        if(effect==E_SKETCH){char ln[C3_GB_NAME];unsigned k=c.slot;const uint16_t lm=y->picked;
+            x->last_move=x->carried=x->picked=0xFFFFu;
+            if(k>3||!can_sketch(p,x,lm)){if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"But it failed!"))return 0;continue;}
+            plays(b,told,a,d,id);
+            take_move(p,x,k,lm);x->sketched|=(uint8_t)(1u<<k);
+            c3_battle_pack_move_name(p,lm,ln);
+            uint32_t first=b->event_count;
+            if(!say(b,C3_GB_EVENT_MESSAGE,a,a,0,"%s SKETCHED\n%s!",who(b,a),ln))return 0;
             part(b,first,a,d,id);
             continue;}
         /* A hidden target (Fly, Dig, Dive, Bounce) is missed before the
@@ -4908,6 +4934,8 @@ static int ai_scores(C3GeneralBattle *b,const C3BattlePack *p,const uint8_t *ai,
         if(eff==E_MIMIC){unsigned r;
             if(ai[0x13]==1){if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}
             if(ai[0x15]==1&&y&&!can_mimic(p,x,y))can=0x3D;}
+        /* Sketch (Hit095): a move it cannot take. */
+        if(eff==E_SKETCH&&ai[0x15]==1&&y&&!can_sketch(p,x,y->picked))can=0x3D;
         /* Camouflage: the same draw; not with the terrain's type (Hit213,
          * fn_80237DBC). */
         if(eff==E_CONVERSION2&&ai[0x13]==1){unsigned r;if(!ai_draw(b,(unsigned)ai_code(p,0x1CB)+1u,&r))return 0;sc=ai_add(sc,(int32_t)r);}   /* never refused */
@@ -6315,7 +6343,7 @@ uint32_t c3_general_battle_hash(const C3GeneralBattle *b)
         buf[36]=m->perish;buf[37]=m->ability;buf[38]=m->own_ability;buf[39]=m->snatch;buf[43]=m->imprison;
         buf[40]=m->stockpile;buf[41]=m->locked_by;buf[42]=m->locked_turns;buf[44]=m->coat;
         buf[45]=m->grudge;buf[46]=m->types[0];buf[47]=m->types[1];buf[48]=m->retyped;buf[49]=m->own_types[0];buf[50]=m->own_types[1];
-        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;buf[62]=m->shielded;n=63;MIX(n);put16(buf,m->carried);put16(buf+2,m->choice_move);n=4;MIX(n);
+        put16(buf+51,m->landed_move);buf[53]=m->landed_type;buf[54]=m->landed_by;buf[55]=m->mimicked;for(unsigned k=0;k<4;++k)buf[56+k]=own_pp(m,k);buf[60]=m->loafing;buf[61]=m->entrance;buf[62]=m->shielded;n=63;MIX(n);put16(buf,m->carried);put16(buf+2,m->choice_move);put16(buf+4,m->picked);buf[6]=m->sketched;n=7;MIX(n);
     }
 #undef MIX
     return h;
@@ -6431,6 +6459,7 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
         /* The moves its levels brought, in order; one the player was never
          * asked about is asked now. */
         unsigned fresh=0; /* slots filled here, with their full PP */
+        for(unsigned j=0;j<4;++j)if(m->sketched>>j&1u)c3_battle_pack_set_move(p,r,j,m->own_moves[j]);
         for(unsigned k=0;k<b->learn_count;++k){const C3GeneralLearn *w=&b->learn[k];uint16_t forgot=w->forgot;int at=-1;
             if(w->mon!=i)continue;
             if(w->state==C3_GB_LEARN_DONE)c3_battle_pack_set_move(p,r,w->slot,w->move);
@@ -6439,6 +6468,8 @@ int c3_general_battle_writeback(const C3GeneralBattle *b,const C3BattlePack *p,
                 continue;}
             if(out.learned_count[slot]<4){out.forgot[slot][out.learned_count[slot]]=forgot;out.learned[slot][out.learned_count[slot]++]=w->move;}
             if(at>=0)fresh|=1u<<at;}
+        /* Again, for a Sketch learned in this battle and used in it. */
+        for(unsigned j=0;j<4;++j)if(m->sketched>>j&1u&&!(fresh>>j&1u))c3_battle_pack_set_move(p,r,j,m->own_moves[j]);
         if(r[0xcd]!=1){ /* never a record marked as illegal */
             put16(r+0xb0,m->friendship);if(m->shadow)put16(r+0xe4,m->friend_pool);}
         for(unsigned j=0;j<4;++j)if(m->own_moves[j]&&!(fresh>>j&1u))r[0x7a+4*j]=own_pp(m,j);

@@ -200,6 +200,12 @@ typedef struct C3GeneralMon {
      * the one that move called where it called one (0xF1); a snatched or
      * bounced one for whoever took it. */
     uint16_t carried;
+    /* picked: the move it chose for its last action (status 0xEF), also when
+     * something stopped it before the move: what Sketch takes. 0 none yet,
+     * 0xFFFF after Mimic and Sketch. sketched: bit per slot whose own_moves
+     * entry Sketch wrote; it stays the Pokemon's, in the save too. */
+    uint16_t picked;
+    uint8_t sketched;
     /* perish: Perish Song's count (joutai 0x1E), 4 when it starts, 0 none.
      * own_ability: 1 + the Pokemon's own ability while Role Play's copy
      * stands in `ability`; it comes back when the Pokemon leaves.

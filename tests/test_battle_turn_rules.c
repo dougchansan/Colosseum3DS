@@ -6586,6 +6586,121 @@ static void check_follow_me(C3GeneralBattle *b)
     fm_at = 0;
 }
 
+/* Sketch (166, fn_8021908C): the foe at 2 last picked sk_last, whatever came of it. */
+static uint16_t sk_last; static Prep sk_more;
+static void sk_own(C3GeneralMon *m) { memcpy(m->own_moves, m->moves, sizeof m->own_moves); memcpy(m->own_pp, m->pp, 4); memcpy(m->own_pp_max, m->pp_max, 4); m->hidden = 0; }
+static void sk_prep(C3GeneralBattle *b) { sk_own(lead(b)); mark(b)->picked = sk_last; mark(b)->last_move = 0xFFFFu; if (sk_more) sk_more(b); }
+static void sk_blind(C3GeneralBattle *b) { lead(b)->stages[5] = -6; mark(b)->stages[6] = 6; }
+static void sk_shield(C3GeneralBattle *b) { mark(b)->protect = 1; }
+static void sk_up(C3GeneralBattle *b) { mark(b)->vanish = 1; }
+static void sk_unseen(C3GeneralBattle *b) { lead(b)->own_moves[3] = 354; lead(b)->moves[3] = 0x165; lead(b)->hidden = 8; }
+static void sk_mimics(C3GeneralBattle *b) { lead(b)->moves[1] = 354; lead(b)->mimicked = 2; }
+static void sk_foe(C3GeneralBattle *b) { p_alone(b); sk_own(mark(b)); lead(b)->picked = 354; }
+static void sk_turn(C3GeneralBattle *b, uint16_t last, Prep more) { sk_last = last; sk_more = more; own_turn(b, 9100, 166, 150, sk_prep, idle); }
+static int sk_is(const C3GeneralMon *m, unsigned k, unsigned move, unsigned pp, unsigned max, unsigned bits)
+{ return m->moves[k] == move && m->own_moves[k] == move && m->pp[k] == pp && m->pp_max[k] == max && m->sketched == bits && (move == 166 || (m->own_pp[k] == max && m->own_pp_max[k] == max)); }
+/* What stops the lead before its move, or changes it; what it picked is remembered. */
+static void sk_sleeps(C3GeneralBattle *b) { lead(b)->status = C3_GB_SLEEP; lead(b)->status_turns = 5; }
+static void sk_loafs(C3GeneralBattle *b) { lead(b)->ability = 54; lead(b)->loafing = 1; }
+static void sk_tired(C3GeneralBattle *b) { lead(b)->recharge = 1; lead(b)->last_move = 118; lead(b)->carried = 354; lead(b)->picked = 118; }
+static void sk_lands(C3GeneralBattle *b) { lead(b)->charge = 1; lead(b)->charge_target = 2; lead(b)->called_move = 354; }
+static void sk_robbed(C3GeneralBattle *b) { mark(b)->snatch = 1; lead(b)->picked = 77; }
+static void sk_bounced(C3GeneralBattle *b) { mark(b)->coat = 1; lead(b)->picked = 77; }
+static unsigned sk_asked;
+static int sk_prompt(void *context, const C3BattlePack *p, const uint8_t r[C3_GB_POKEMON_SIZE], uint16_t move)
+{ (void)context; (void)p; ++sk_asked; CHECK(move == 352 && (r[0x78] << 8 | r[0x79]) == 354); return 0; }
+static unsigned sk_word(const uint8_t *r, unsigned k) { return (unsigned)(r[0x78 + 4 * k] << 8 | r[0x79 + 4 * k]); }
+static void check_sketch(C3GeneralBattle *b)
+{
+    static C3GeneralBattle a; uint8_t *rows = pack.bytes + 128; char took[64], name[C3_GB_NAME];
+    CHECK(c3_general_effect_modelled(95) && pack.moves > 356);
+    typed_row(166, 95, 0, 0, 0, 0); rows[166 * 56 + 7] = 0; rows[166 * 56 + 1] = 1; typed_row(150, 85, 0, 0, 5, 0);
+    for (unsigned id = 352; id < 357; ++id) typed_row(id, 0, 40, 0, 0, 0);
+    typed_row(118, 85, 0, 0, 5, 0); rows[354 * 56 + 1] = 7; rows[118 * 56 + 1] = 9; rows[352 * 56 + 1] = 6; rows[352 * 56 + 0x12] = 0; rows[354 * 56 + 0x12] = 0;
+    c3_battle_pack_move_name(&pack, 354, name); snprintf(took, sizeof took, "HERO SKETCHED\n%s!", name);
+    {   /* No draw, no accuracy; Protect and a hidden target are no matter. The slot is the move, with all its PP. */
+        own_turn(&a, 9100, 150, 150, sk_prep, idle);
+        static const Prep sight[] = {NULL, sk_blind, sk_shield, sk_up};
+        for (unsigned i = 0; i < 4; ++i) {
+            sk_turn(b, 354, sight[i]); const C3GeneralMon *m = lead(b);
+            CHECK(b->events[0].kind == C3_GB_EVENT_MOVE && b->events[0].move == 166 && b->events[0].target == 2 && !strcmp(b->events[1].text, took));
+            CHECK(sk_is(m, 0, 354, 7, 7, 1) && !m->mimicked && m->last_move == 0xFFFFu && m->picked == 0xFFFFu && !hp_lost(b, 2));
+            CHECK(m->moves[1] == 2 && m->moves[2] == 3 && m->moves[3] == 4 && m->pp[1] == 30 && m->pp[2] == 30 && m->pp[3] == 30);
+            if (i < 2) CHECK(b->rng.draws == a.rng.draws);
+        }
+        sk_turn(b, 118, NULL); CHECK(sk_is(lead(b), 0, 118, 9, 9, 1));   /* Mimic could not */
+        sk_turn(b, 354, sk_mimics); CHECK(sk_is(lead(b), 0, 354, 7, 7, 1) && lead(b)->mimicked == 2);   /* shown, not its own */
+    }
+    {   /* Nothing to take: no move, one stopped by Mimic or Sketch, Struggle, Sketch, Shadow Rush, "????", one it has. */
+        static const uint16_t no[] = {0, 0xFFFF, 165, 166, 0x164, 0x165, 3, 354};
+        for (unsigned i = 0; i < 8; ++i) {
+            sk_turn(b, no[i], i == 7 ? sk_unseen : NULL);
+            CHECK(count_text(b, "But it failed!", 0) == 1 && count_text(b, "SKETCHED", -1) == 0 && sk_is(lead(b), 0, 166, 29, 30, 0) && lead(b)->last_move == 0xFFFFu && lead(b)->picked == 0xFFFFu);
+        }
+    }
+    {   /* It is there to use, and stays when its user leaves; what was picked does not. */
+        const C3GeneralCommand go[2] = {{0, 0, 2}, idle}, away[2] = {{1, 2, 0}, idle};
+        const unsigned sp[4] = {90, 1, 2, 3}; setup(b, 9103, sp, 3); lead(b)->moves[0] = 166; foes_use(b, 150); sk_last = 354; sk_more = NULL; sk_prep(b);
+        CHECK(c3_general_battle_turn(b, &pack, go, error)); CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(uses_of(b, 0, 354) == 1 && hp_lost(b, 2) > 0 && lead(b)->pp[0] == 6 && lead(b)->picked == 354 && mark(b)->picked == 150);
+        a = *b; a.party[0][0].picked = 5; CHECK(c3_general_battle_hash(&a) != c3_general_battle_hash(b));
+        a = *b; a.party[0][0].sketched = 0; CHECK(c3_general_battle_hash(&a) != c3_general_battle_hash(b));
+        const unsigned was = b->active[0][0]; CHECK(c3_general_battle_turn(b, &pack, away, error));
+        const C3GeneralMon *m = &b->party[0][was]; CHECK(b->active[0][0] == 2 && m->moves[0] == 354 && m->own_moves[0] == 354 && m->pp[0] == 6 && m->sketched == 1 && !m->picked && !lead(b)->picked);
+    }
+    {   /* What the lead picked, whatever stopped it. */
+        static const struct { Prep how; uint16_t move, picked, last; } T[] = {{NULL, 150, 150, 150}, {sk_sleeps, 354, 354, 0xFFFF}, {sk_loafs, 354, 354, 0xFFFF},
+            {sk_tired, 150, 354, 0xFFFF}, {sk_lands, 118, 354, 354}, {sk_robbed, 353, 77, 0}, {sk_bounced, 352, 77, 0}};
+        rows[353 * 56 + 9] = 1; rows[353 * 56 + 3] = 5; rows[353 * 56 + 27] = 85; rows[352 * 56 + 8] = 1;
+        for (unsigned i = 0; i < sizeof T / sizeof *T; ++i) {
+            own_turn(b, 9110, T[i].move, 150, T[i].how, idle);
+            if (lead(b)->picked != T[i].picked || lead(b)->last_move != T[i].last) fprintf(stderr, "sketch pick %u: %u %u\n", i, lead(b)->picked, lead(b)->last_move);
+            CHECK(lead(b)->picked == T[i].picked && lead(b)->last_move == T[i].last);
+        }
+        rows[353 * 56 + 9] = rows[352 * 56 + 8] = 0; rows[353 * 56 + 3] = 0; rows[353 * 56 + 27] = 0;
+        /* An Encore that comes first changes it. */
+        const unsigned sp[4] = {1, 2, 90, 3}; const C3GeneralCommand go[2] = {{0, 0, 2}, idle}; typed_row(227, 90, 0, 0, 0, 100);
+        setup(b, 9111, sp, 2); p_alone(b); lead(b)->moves[0] = 150; lead(b)->last_move = 2; foes_use(b, 227); CHECK(c3_general_battle_turn(b, &pack, go, error));
+        CHECK(lead(b)->encore_move == 2 && lead(b)->picked == 2 && lead(b)->last_move == 2);
+    }
+    {   /* A move that calls another is what was picked, and what Sketch gets: Sleep Talk, not the move it called. */
+        const uint8_t keep[4] = {rows[1 * 56 + 15], rows[2 * 56 + 15], rows[3 * 56 + 15], rows[4 * 56 + 15]}; for (unsigned k = 1; k < 5; ++k) rows[k * 56 + 15] = 1;
+        const C3GeneralCommand wait[2] = {{0, 1, 2}, idle}, go[2] = {{0, 0, 2}, idle}; const unsigned sp[4] = {90, 1, 2, 3};
+        typed_row(214, 97, 0, 0, 1, 0); rows[214 * 56 + 1] = 10; rows[214 * 56 + 15] = 0;
+        setup(b, 9112, sp, 2); p_alone(b); sk_own(lead(b)); lead(b)->moves[0] = lead(b)->own_moves[0] = 166; foes_use(b, 214);
+        for (unsigned i = 0; i < b->party_count[1]; ++i) for (unsigned k = 1; k < 4; ++k) b->party[1][i].pp[k] = 9;
+        mark(b)->status = C3_GB_SLEEP; mark(b)->status_turns = 9; mark(b)->hp = mark(b)->max_hp = 900;
+        mark(b)->encore_move = 214; mark(b)->encore_slot = 0; mark(b)->encore_turns = 5;   /* it chooses nothing else */
+        CHECK(c3_general_battle_turn(b, &pack, wait, error));
+        CHECK(mark(b)->picked == 214 && mark(b)->last_move == 214 && mark(b)->carried != 214 && mark(b)->carried && mark(b)->carried != 0xFFFFu);
+        lead(b)->hp = lead(b)->max_hp; CHECK(c3_general_battle_turn(b, &pack, go, error)); CHECK(sk_is(lead(b), 0, 214, 10, 10, 1));
+        for (unsigned k = 1; k < 5; ++k) rows[k * 56 + 15] = keep[k - 1];
+    }
+    {   /* The save: the slot's move, its full PP and no PP Up; nothing else moves. */
+        static uint8_t with[6][0x138], none[6][0x138]; C3GeneralRewards rw;
+        sk_last = 354; sk_more = NULL; own_turn(&a, 9100, 150, 150, sk_prep, idle); sk_turn(b, 354, NULL);
+        a.outcome = b->outcome = C3_GB_WON; a.info.back_save = b->info.back_save = 1; memcpy(with, party, sizeof with); with[0][0x7b] = 3; with[0][0x7f] = 2; memcpy(none, with, sizeof none);
+        CHECK(c3_general_battle_writeback(&a, &pack, none, &rw) && rw.written && c3_general_battle_writeback(b, &pack, with, &rw) && rw.written && !rw.learned_count[0]);
+        CHECK(sk_word(with[0], 0) == 354 && with[0][0x7a] == 7 && !with[0][0x7b] && with[0][0x7f] == 2 && sk_word(none[0], 0) != 354 && none[0][0x7b] == 3);
+        memcpy(with[0] + 0x78, none[0] + 0x78, 4); CHECK(!memcmp(with, none, sizeof with));
+        /* A Sketch learned in the battle and used in it is the move, not Sketch. */
+        memcpy(with, party, sizeof with); b->learn_count = 1; b->learn[0] = (C3GeneralLearn){.mon = 0, .state = C3_GB_LEARN_DONE, .slot = 0, .move = 166};
+        CHECK(c3_general_battle_writeback(b, &pack, with, &rw) && sk_word(with[0], 0) == 354 && with[0][0x7a] == 7 && rw.learned[0][0] == 166);
+        /* A move learned over it afterwards replaces it. */
+        a = *b; memcpy(with, party, sizeof with); a.outcome = C3_GB_RUNNING; a.learn[0] = (C3GeneralLearn){.mon = 0, .state = C3_GB_LEARN_ASK, .move = 352};
+        CHECK(c3_general_battle_learn(&a, &pack, 0, 0) && a.learn[0].forgot == 354 && !a.party[0][0].sketched); a.outcome = C3_GB_WON;
+        CHECK(c3_general_battle_writeback(&a, &pack, with, &rw) && sk_word(with[0], 0) == 352 && with[0][0x7a] == 6);
+        /* So does one only asked about now; the question shows what Sketch took. */
+        memcpy(with, party, sizeof with); for (unsigned k = 1; k < 4; ++k) with[0][0x79 + 4 * k] = (uint8_t)(k + 1);
+        b->learn[0] = (C3GeneralLearn){.mon = 0, .state = C3_GB_LEARN_ASK, .move = 352}; sk_asked = 0; c3_general_set_forget_prompt(sk_prompt, NULL);
+        CHECK(c3_general_battle_writeback(b, &pack, with, &rw) && sk_asked == 1 && sk_word(with[0], 0) == 352 && with[0][0x7a] == 6 && rw.forgot[0][0] == 354); c3_general_set_forget_prompt(NULL, NULL);
+        /* A foe's Sketch: the snagged Pokemon has the move. */
+        own_turn(b, 9101, 354, 166, sk_foe, idle); CHECK(sk_is(mark(b), 0, 354, 7, 7, 1) && count_text(b, "Foe FOE SKETCHED", 2) == 1);
+        C3SnagOwner owner; memset(&owner, 0, sizeof owner); uint8_t rec[0x138]; const unsigned at = b->active[1][0];
+        mark(b)->shadow = 1; b->caught[at] = 4; b->caught_hp[at] = 10; CHECK(c3_general_snag_record(&pack, b, at, &owner, 30, 9, rec));
+        CHECK(sk_word(rec, 0) == 354 && rec[0x7a] == 7);
+    }
+}
 /* Mimic (102, fn_8021A054): the foe at 2 last chose mm_last. */
 static uint16_t mm_last; static Prep mm_more;
 static void mm_own(C3GeneralMon *m) { memcpy(m->own_moves, m->moves, sizeof m->own_moves); memcpy(m->own_pp, m->pp, 4); memcpy(m->own_pp_max, m->pp_max, 4); m->hidden = 0; }
@@ -8593,6 +8708,7 @@ int main(void)
     check_metronome_sleep_talk(&b);
     check_follow_me(&b);
     check_mimic(&b);
+    check_sketch(&b);
     check_set_off(&b);
     check_pressure(&b);
     check_played(&b);

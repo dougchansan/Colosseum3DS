@@ -1956,6 +1956,29 @@ int main(void)
         }
         CHECK(spent[0] > spent[1]);
     }
+    {   /* Sketch: refused for a last picked move it cannot take. */
+        static const struct { uint8_t hit; uint16_t picked, can; } cases[] = {{1, 7, 1}, {1, 0, 0}, {1, 0xFFFFu, 0}, {1, 6, 0}, {1, 165, 0}, {0, 0, 1}};
+        static const uint16_t codes[] = {0x3D, 0x3E, 0x3F, 0x40, 0x42};
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            load(1, 1, 0);
+            for (unsigned k = 0; k < sizeof codes / sizeof *codes; ++k) p32(pack.bytes + pack.ai_value_at + codes[k] * 4, codes[k] == 0x3D ? (uint32_t)-200 : 0);
+            uint8_t *row1 = pack.bytes + pack.ai_at + 40;
+            row1[0x13] = row1[5] = row1[0xC] = row1[0xB] = 1; row1[0x15] = cases[i].hit; row1[0x19] = 0; row1[0xE] = 1;
+            static const uint16_t rows[][2] = {{166, 95}, {6, 85}, {7, 0}};
+            for (unsigned k = 0; k < 3; ++k) {uint8_t *m = pack.bytes + 128 + rows[k][0] * 56; memset(m, 0, 56); m[1] = 10; m[3] = k == 1 ? 5 : 0; m[4] = 100; p16(m + 26, rows[k][1]);}
+            unsigned picks = 0;
+            for (uint32_t seed = 0; seed < 40; ++seed) {
+                make_party(party, 1, 50, 2, 0);
+                CHECK(c3_general_battle_begin(&b, &pack, 0, party, seed * 7919u + 1u, error));
+                C3GeneralMon *f = &b.party[1][b.active[1][0]]; C3GeneralCommand k;
+                memset(f->moves, 0, sizeof f->moves); f->moves[0] = 166; f->pp[0] = 1; f->moves[1] = 6; f->pp[1] = 10; f->ability = 0; memcpy(f->own_moves, f->moves, sizeof f->own_moves);
+                for (unsigned q = 0; q < 2; ++q) { b.party[0][q].picked = cases[i].picked; b.party[0][q].last_move = 7; }
+                CHECK(c3_general_battle_choose(&b, &pack, 2, &k)); picks += k.slot == 0;
+            }
+            if (cases[i].can ? !picks : picks) fprintf(stderr, "round 135 score case %u: %u\n", i, picks);
+            CHECK(cases[i].can ? picks : !picks);
+        }
+    }
     {   /* Explosion is refused while a Damp the trainer sees is out, its own
          * side's too. */
         static const struct { uint8_t hit, sees, side, slot, dead, refused; } cases[] = {{1, 1, 0, 0, 0, 1}, {1, 1, 0, 1, 0, 1}, {1, 1, 1, 0, 0, 1}, {1, 1, 1, 1, 0, 1}, {1, 1, 0, 1, 1, 0}, {0, 1, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0}, {1, 1, 2, 0, 0, 0}};
