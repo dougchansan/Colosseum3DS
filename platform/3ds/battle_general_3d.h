@@ -43,6 +43,10 @@ int c3_battle_general_3d_run_link(const C3BattlePack *pack, C3GeneralBattle *vie
  * the opponent policy; frames go to <shot_prefix>_<frame>_top/bottom.bmp.
  * on = 0 restores player control. */
 void c3_battle_general_3d_set_autoplay(int on, const char *shot_prefix);
+/* #113: the next battles loop each arena record's alternate clip, as the
+ * battle floor's init script does under its story flags (field_scene.c
+ * decides; 0 after each battle). */
+void c3_battle_general_3d_set_arena_alternate(int on);
 /* Whether story battles are unattended, and the probe hero's commands
  * (also used by the bottom-screen fallback scene). */
 int c3_battle_general_autoplaying(void);

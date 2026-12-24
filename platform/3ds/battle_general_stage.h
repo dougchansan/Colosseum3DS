@@ -194,4 +194,9 @@ int c3_battle_general_stage_viewer_playing(const C3BattleGeneralStage *);
  * finished runs started and skipped (all 0 without the layer). */
 void c3_battle_general_stage_wzx_stats(const C3BattleGeneralStage *, unsigned *sequences, unsigned *banks,
                                        unsigned long *started, unsigned long *skipped);
+/* #113: stages loaded from now on loop each arena record's alternate clip
+ * (descriptor +64), as the battle floor's init script does under its story
+ * flags; the caller decides and clears it (0) after the battle. */
+void c3_battle_general_stage_set_arena_alternate(int on);
+
 #endif

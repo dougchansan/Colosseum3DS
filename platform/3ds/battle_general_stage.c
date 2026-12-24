@@ -152,6 +152,9 @@ static int renderer_start(C3BattleGeneralStage *s,char *error,size_t cap)
     return 1;
 }
 
+static int arena_alternate; /* #113 */
+void c3_battle_general_stage_set_arena_alternate(int on){arena_alternate=on?1:0;}
+
 int c3_battle_general_stage_load(C3BattleGeneralStage *s,const C3Battle3dIndex *x,const C3BattleGeneralCast *cast,
                                  const C3BattlePack *pack,const char *root,const char *effects,
                                  const uint16_t hp[4],FILE *trace,char *error,size_t cap)
@@ -185,6 +188,12 @@ int c3_battle_general_stage_load(C3BattleGeneralStage *s,const C3Battle3dIndex *
             if(!c3_title_load(&s->models[m],path,error,cap))goto bad;}
         s->count=m+1;s->slots[m]=ARENA;
         s->clips[m]=word(r+56);if(s->clips[m]>=s->models[m].clip_count)goto invalid;
+        /* #113: +64 names the clip the floor's init script loops instead
+         * under its story flags (prepare_battle_stages.py ARENA_ALTERNATE);
+         * the battle setup decides through the cast. */
+        {uint32_t alternate=word(r+64);
+         if(alternate!=UINT32_MAX){if(alternate>=s->models[m].clip_count)goto invalid;
+             if(arena_alternate)s->clips[m]=alternate;}}
         for(unsigned j=0;j<9;++j)s->roles[m][j]=s->clips[m];
         s->draw[m]=&s->models[m];s->appear[m]=1;
     }

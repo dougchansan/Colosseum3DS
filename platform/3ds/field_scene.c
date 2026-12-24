@@ -698,7 +698,16 @@ static int play_story_battle(C3FieldStory *story,C3GameState *state,uint32_t enc
                 if(released<0){free(battle);c3_battle_pack_free(&pack);return 2;}
                 if(!released){free(battle);c3_battle_pack_free(&pack);
                     snprintf(error,capacity,"%s",problem[0]?problem:"The field could not make room for the battle.");return -1;}
+                /* #113: bank 0FFB0E00 function 2 (the battle floors' init
+                 * script) loops Pyrite's arena (0xCD) model 0D931000 on
+                 * clip 0, not clip 1, while 0x9DA is set and 0xAB7 clear. */
+                {uint32_t rooftop=0,gear=0;
+                 int alternate=battle->info.battle_floor==0xCDu&&c3_game_state_get_flag(state,0x9DA,&rooftop)&&rooftop&&
+                               c3_game_state_get_flag(state,0xAB7,&gear)&&!gear;
+                 c3_battle_general_3d_set_arena_alternate(alternate);
+                 if(trace&&alternate){fprintf(trace,"field_battle_arena alternate=1 floor=%u\n",battle->info.battle_floor);fflush(trace);}}
                 scene=c3_battle_general_3d_run(&pack,battle,trace);
+                c3_battle_general_3d_set_arena_alternate(0);
                 int restored=field_battle_restore(host,scene==1,trace,problem,sizeof problem);
                 if(restored<0)scene=1;
                 else if(!restored){free(battle);c3_battle_pack_free(&pack);

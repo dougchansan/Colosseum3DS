@@ -76,6 +76,15 @@ SCENE_TYPE = 0x02    # FSYS identity byte 1: scene DAT (S1_out_bf 0x0DA80200).
 #     once: closeAnim (clip 1) on its last frame.
 # Looping clip 0 instead made the doors open and shut through every battle.
 ARENA_HELD = {0xE3: {0: 3, 1: 3, 6: 1}}
+# Arena models whose init script picks the looping clip by story flags (#113),
+# by common floor id: {model: (default source clip, alternate source clip)}.
+# The same function 2 on 0xCD (M2_out_bf, Pyrite) loops clip 1 of 0D931000
+# (native 73(0x0D931000, 1, 0, 1)), then clip 0 while flag 0x9DA is set and
+# 0xAB7 is clear (73(0x0D931000, 0, 0, 1)). Both clips go in one pack set
+# (pack clip 0 the default, 1 the alternate); the stage record names the
+# alternate at +64 and the battle setup picks it from the flags.
+ARENA_ALTERNATE = {0xCD: {0: (1, 0)}}
+ARENA_ALTERNATE_FLAGS = {0xCD: (0x9DA, 0xAB7)}  # (set, clear): documentation for field_scene.c
 
 
 def admit_common(path):
@@ -190,6 +199,17 @@ def arena_held(field, clip_ends):
             raise ValueError("Battle floor %#x has no model %d clip %d to hold" % (field, model, clip))
         held[model] = (clip, float(clip_ends[model][clip]))
     return held
+
+
+def arena_alternate(field, clip_ends):
+    """{model: (default clip, alternate clip)} for the models the floor's init
+    script loops on a flag-chosen clip; a missing model or clip is an error."""
+    alternate = {}
+    for model, clips in ARENA_ALTERNATE.get(field, {}).items():
+        if model >= len(clip_ends) or any(clip >= len(clip_ends[model]) for clip in clips):
+            raise ValueError("Battle floor %#x has no model %d clips %r" % (field, model, clips))
+        alternate[model] = clips
+    return alternate
 
 
 def merge_batches(meshes):
@@ -560,7 +580,11 @@ def mark_collapsed(meshes, states, pairs):
 
 
 def encode_stage(camera, files):
-    """C3BV v1 (prepare_battle_scene.encode_scene layout) with arena records only."""
+    """C3BV v1 (prepare_battle_scene.encode_scene layout) with arena records only.
+
+    files: pack basenames, or (basename, alternate pack clip or None); the
+    alternate is written at +64 (role 1, unused by arena records) for the
+    runtime to choose by the story flags (#113)."""
     if len(camera) != 12 or not all(math.isfinite(x) for x in camera):
         raise ValueError("Invalid stage camera")
     if not 1 <= len(files) <= MAX_ARENA_RECORDS:
@@ -569,13 +593,17 @@ def encode_stage(camera, files):
     struct.pack_into("<4s4I", output, 0, b"C3BV", 1, len(output), len(files), 0)
     struct.pack_into("<12f", output, 32, *camera)
     for index, name in enumerate(files):
+        name, alternate = name if isinstance(name, tuple) else (name, None)
+        if alternate is not None and not 0 < alternate < 32:
+            raise ValueError("Invalid alternate arena clip")
         if not name.endswith(".c3t") or not 1 <= len(name) <= 47 or not all(
                 c.isascii() and (c.isalnum() or c in "_.") for c in name):
             raise ValueError("Invalid stage pack basename")
         at = 128 + index * 128
         output[at:at + len(name)] = name.encode("ascii")
         struct.pack_into("<12I5f", output, at + 48, UNSUPPORTED, UNSUPPORTED, 0,
-                         0, *[UNSUPPORTED] * 8, 0., 0., 0., 0., 1.)
+                         0, UNSUPPORTED if alternate is None else alternate, *[UNSUPPORTED] * 7,
+                         0., 0., 0., 0., 1.)
     return bytes(output)
 
 
@@ -812,7 +840,8 @@ class Run:
             sampled = geometry.Model(model, raw_model, allow_instances=True, **self.model_options())
             meshes = [geometry.build_mesh(sampled, i) for i in range(len(sampled.meshes))]
             meshes += geometry.instance_meshes(sampled, meshes)
-            if len(sampled.ends) > 1 and index not in ARENA_HELD.get(source["field"], {}):
+            if len(sampled.ends) > 1 and index not in ARENA_HELD.get(source["field"], {}) and \
+                    index not in ARENA_ALTERNATE.get(source["field"], {}):
                 notes.append("model %d: %d clips, clip 0 kept" % (index, len(sampled.ends)))
             if getattr(sampled, "frozen_material_tracks", None):
                 notes.append("model %d: animated material colours frozen at first value" % index)
@@ -823,12 +852,16 @@ class Run:
         held = arena_held(source["field"], [sampled.ends for _, sampled, _, _ in loaded])
         for index, (clip, frame) in sorted(held.items()):
             notes.append("model %d: held on clip %d frame %g by the floor's init script" % (index, clip, frame))
+        alternate = arena_alternate(source["field"], [sampled.ends for _, sampled, _, _ in loaded])
+        for index, (default, other) in sorted(alternate.items()):
+            notes.append("model %d: loops clip %d, or clip %d by the story flags (the floor's init script)" % (
+                index, default, other))
         levels = {index: "held" if index in held else "full" for index, _, meshes, end in loaded if meshes and end}
         reductions = []
         while True:
             self.cleanup("floor%02d_arena" % owner)
             since = collections.Counter(geometry.APPROXIMATIONS)
-            packs, models = self.build_arena(owner, loaded, levels, fixed, lights, digest, held)
+            packs, models = self.build_arena(owner, loaded, levels, fixed, lights, digest, held, alternate)
             ram = sum(p["repacked_bytes"] for p in packs)
             if not packs:
                 raise ValueError("Arena produced no packs")
@@ -863,7 +896,7 @@ class Run:
                 "notes": notes, "approximations": dict(approximations), "budget_reductions": reductions,
                 "ram_bytes": ram, "packs": packs}
 
-    def build_arena(self, owner, loaded, levels, fixed, lights, digest, held=None):
+    def build_arena(self, owner, loaded, levels, fixed, lights, digest, held=None, alternate=None):
         geometry = self.geometry
         packs, models, groups, pooled = [], [], [], []
         for index, sampled, meshes, end in loaded:
@@ -879,15 +912,33 @@ class Run:
                 # One sample of the posed clip for the whole model: a mesh at
                 # rest through clip 0 can still move in the clip that is held.
                 clip, frame = held[index]
-                groups.append(("held", [index], meshes, [frame], 60., frame, clip))
+                groups.append(("held", [index], meshes, [(clip, [frame], False)], 60., frame))
                 models.append({"model": index, "meshes": len(meshes), "instances": len(sampled.instances),
                                "static_meshes": 0, "animated_meshes": 0, "clip_end": end, "level": "held",
                                "held_clip": clip, "held_frame": frame, "samples": 1, "sample_fps": 60.})
                 continue
+            if index in (alternate or {}):
+                # Every mesh in one set with both clips: a mesh at rest in
+                # clip 0 can move in the other, and the clip is chosen late.
+                # One pack set plays at one rate: the lowest either clip
+                # needs, with the other clip's samples spread to match.
+                cap = ARENA_MAX_SAMPLES if level == "full" else ARENA_REDUCED_SAMPLES
+                rate = min(arena_frames(sampled.ends[clip], cap)[1] for clip in alternate[index])
+                schedules = []
+                for clip in alternate[index]:
+                    clip_end = sampled.ends[clip]
+                    steps = max(1, round(clip_end * rate / 60.)) if clip_end else 0
+                    schedules.append((clip, [i * clip_end / steps for i in range(steps + 1)] if steps else [0.], True))
+                groups.append(("alternate", [index], meshes, schedules, rate, sampled.ends[alternate[index][0]]))
+                models.append({"model": index, "meshes": len(meshes), "instances": len(sampled.instances),
+                               "static_meshes": 0, "animated_meshes": len(meshes), "clip_end": end,
+                               "level": "alternate", "alternate_clips": list(alternate[index]),
+                               "samples": sum(len(f) for _, f, _ in schedules), "sample_fps": rate})
+                continue
             static, animated = geometry.split_static(meshes, 0, frames) if len(frames) > 1 else (meshes, [])
             pooled += [geometry.bake_mesh(mesh, 0, frames[0]) or mesh for mesh in static]
             if animated:
-                groups.append(("animated", [index], animated, frames, fps, end, 0))
+                groups.append(("animated", [index], animated, [(0, frames, True)], fps, end))
             models.append({"model": index, "meshes": len(meshes), "instances": len(sampled.instances),
                            "static_meshes": len(static), "animated_meshes": len(animated),
                            "clip_end": end, "level": level if end else "static",
@@ -896,10 +947,11 @@ class Run:
         # each animated model keeps its own clock. Static draws before animated.
         if pooled:
             groups.insert(0, ("static", [m["model"] for m in models if m.get("static_meshes")],
-                              pooled, [0.], 60., 0, 0))
-        for group, (label, sources, items, frames, fps, end, clip) in enumerate(groups):
+                              pooled, [(0, [0.], True)], 60., 0))
+        for group, (label, sources, items, schedules, fps, end) in enumerate(groups):
             prefix = "floor%02d_arena%d_" % (owner, group)
-            written = geometry.prepare_pack_set(items, [(clip, frames, label != "held")], fps, [fixed] * len(frames),
+            samples = sum(len(frames) for _, frames, _ in schedules)
+            written = geometry.prepare_pack_set(items, schedules, fps, [fixed] * samples,
                                                 lights, digest, self.output, prefix + "t",
                                                 format_version=3)
             for number, pack in enumerate(written):
@@ -907,7 +959,8 @@ class Run:
                 (self.output / pack["file"]).replace(self.output / name)
                 pack["file"] = name
                 entry = self.finish_pack(pack)
-                entry.update(group=group, source_models=sources, sampling=label, authored_end=end)
+                entry.update(group=group, source_models=sources, sampling=label, authored_end=end,
+                             alternate_clip=1 if label == "alternate" else None)
                 packs.append(entry)
         return packs, models
 
@@ -937,7 +990,7 @@ class Run:
                               archive=source["archive"], trace=traceback.format_exc(limit=3))
                     self.save()
                     continue
-                stage = encode_stage(arena["camera"], [p["file"] for p in arena["packs"]])
+                stage = encode_stage(arena["camera"], [(p["file"], p.get("alternate_clip")) for p in arena["packs"]])
                 (self.output / descriptor).write_bytes(stage)
                 item = {"key": key, **source, **arena, "descriptor": descriptor,
                         "descriptor_sha256": hashlib.sha256(stage).hexdigest()}

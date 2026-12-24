@@ -22,6 +22,8 @@
 #define EFFECTS_ROOT "sdmc:/3ds/Colosseum3DS/boot/battle"
 #define HERO_TRAINER 1u /* Wes: trainer row 1, as in the encounter-10 scene */
 
+void c3_battle_general_3d_set_arena_alternate(int on) { c3_battle_general_stage_set_arena_alternate(on); }
+
 static void opening_cast(const C3GeneralBattle *b, C3BattleGeneralCast *c)
 {
     memset(c, 0, sizeof *c);
