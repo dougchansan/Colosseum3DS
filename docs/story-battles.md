@@ -134,11 +134,13 @@ A level counts as soon as its EXP. Points are paid (0x802232F4 and script
 effort earned so far, HP rises by what the maximum gained, and friendship
 rises. The event log then has, for each level:
 
-1. "grew to LV. N!" (sound 0x4CA; the card's sound pack does not have it yet,
-   so it is silent);
+1. the jingle 0x4CA (a song of the music pack, script op 0x55): the battle
+   music pauses and the EXP. line stays up until it has played, then "grew to
+   LV. N!";
 2. the stat window twice, first what each stat gained and then what it is now
    (`C3GeneralEvent.grew`), each up until A;
-3. each move of that level: taken at once into a free slot, or an event with
+3. each move of that level: taken at once into a free slot (the jingle, then
+   "learned"), or an event with
    `learn` set when four are known. The scene asks there and passes the answer
    to `c3_general_battle_learn`.
 

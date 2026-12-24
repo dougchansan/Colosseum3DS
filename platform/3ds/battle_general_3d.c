@@ -5,6 +5,7 @@
 #include "battle_general_scene.h"
 #include "battle_general_stage.h"
 #include "move_forget_scene.h"
+#include "music_player.h"
 #include "battle_audio_player.h"
 #include "sfx_player.h"
 #include "bottom_screen.h"
@@ -166,7 +167,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
     static C3BattlePreviewEvent batch[C3_PREVIEW_EVENT_LIMIT];
     C3BattleGeneralStage *stage = calloc(1, sizeof *stage);
     int result = -1, audio = 0, ended = 0;
-    unsigned frames = 0, asking = 0; /* asking: the learn[] entry + 1 whose question is up */
+    unsigned frames = 0, asking = 0, jingled = 0; /* asking: the learn[] entry + 1 whose question is up; jingled: the event + 1 whose jingle was started */
     memset(&view, 0, sizeof view); memset(&ui, 0, sizeof ui);
     ui.page = C3_GUI_EVENTS; ui.timed_log = 1;
     if (hooks) { ui.control_mask = hooks->control_mask; ui.defer = 1; }
@@ -335,7 +336,17 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
                 if (answered && !c3_general_battle_learn(b, pack, learn - 1, slot)) c3_general_battle_learn(b, pack, learn - 1, -1);
                 next = answered; dirty |= answered;
             }
+            if (at < b->event_count && b->events[at].sound && !autoplay && !hooks) {
+                /* A jingle takes no press: it plays to its end. */
+                if (jingled != at + 1u) {
+                    const int plays = c3_music_jingle(b->events[at].sound);
+                    jingled = at + 1u;
+                    if (trace) { fprintf(trace, "general_battle_jingle event=%lu sound=%x played=%d\n", (unsigned long)at, b->events[at].sound, plays); fflush(trace); }
+                }
+                next = !c3_music_jingle_busy();
+            }
             if (next) {
+                jingled = 0;
                 c3_battle_presentation_release(&stage->presentation);
                 if (trace) { fprintf(trace, "general_battle_hold_released event=%lu\n", (unsigned long)at); fflush(trace); }
             }
@@ -355,10 +366,8 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
         }
         if (now_shown != shown && now_shown < b->event_count) {
             const C3GeneralEvent *ev = &b->events[now_shown];
-            const int plays = ev->sound && sfx_open_ok && c3_sfx_has(ev->sound);
-            if (plays) c3_sfx_play(ev->sound, 127);
-            if (trace && (ev->sound || ev->grew)) { fprintf(trace, "general_battle_growth event=%lu page=%u stats=%u,%u,%u,%u,%u,%u sound=%x played=%d\n", (unsigned long)now_shown,
-                ev->grew, ev->stats[0], ev->stats[1], ev->stats[2], ev->stats[3], ev->stats[4], ev->stats[5], ev->sound, plays); fflush(trace); }
+            if (trace && ev->grew) { fprintf(trace, "general_battle_growth event=%lu page=%u stats=%u,%u,%u,%u,%u,%u\n", (unsigned long)now_shown,
+                ev->grew, ev->stats[0], ev->stats[1], ev->stats[2], ev->stats[3], ev->stats[4], ev->stats[5]); fflush(trace); }
         }
         if (now_shown != shown || ui.page != drawn_page || cutin != drawn_cutin) { shown = now_shown; dirty = 1; }
         if (dirty && !asking) {
@@ -415,6 +424,7 @@ static int run(const C3BattlePack *pack, C3GeneralBattle *b, C3BattleLinkHooks *
     if (!ended) result = 1;
 done:
     if (asking) c3_move_forget_scene_close();
+    c3_music_jingle_end();
     if (error[0] && trace) { fprintf(trace, "general_battle_3d_failed error=%s turn=%lu\n", error, (unsigned long)b->turn); fflush(trace); }
     if (close_stage(stage, trace, frames)) result = 1;
     c3_render_recovery_set_pause_callback(NULL);

@@ -4,6 +4,7 @@
 #endif
 #include "bottom_screen.h"
 #include "n3ds_platform.h"
+#include "music_player.h"
 #include "sfx_player.h"
 #include "colosseum3ds/game_state.h"
 #include "colosseum3ds/move_forget.h"
@@ -53,7 +54,7 @@ static struct {
     C3PdaAssets assets; uint8_t *pda;
     const C3BattlePack *pack;
     char nickname[24], names[5][C3_GB_NAME], text[512];
-    int yes, cursor, dirty, sounded, captured;
+    int yes, cursor, dirty, sounded, captured, jingle;
     C3MoveForgetStep shown;
     uint64_t page_start;
 } q;
@@ -85,6 +86,7 @@ int c3_move_forget_scene_close(void)
     const C3MoveForget *f = &q.f;
     if (trace) { fprintf(trace, "move_forget_done slot=%d forgot=%s learned=%s\n", f->slot,
                          f->slot >= 0 ? q.names[f->slot] : "-", f->slot >= 0 ? q.names[4] : "-"); fflush(trace); }
+    if (q.jingle == 1) c3_music_jingle_end();
     free(q.pda); q.pda = NULL;
     return f->step == C3_MF_DONE ? f->slot : -1;
 }
@@ -114,13 +116,23 @@ int c3_move_forget_scene_step(const C3N3dsInput *input)
 {
     static unsigned page_number;
     if (q.f.step == C3_MF_DONE) return 0;
+    if (q.f.battle && q.f.step == C3_MF_LEARNED && q.jingle < 2) {
+        /* The jingle first, with "And..." still up. */
+        if (!q.jingle) {
+            q.jingle = 1; q.page_start = c3_n3ds_time_us();
+            const int plays = script_count ? 0 : c3_music_jingle(0x4CA);
+            if (trace) { fprintf(trace, "move_forget_jingle played=%d\n", plays); fflush(trace); }
+        }
+        if (c3_music_jingle_busy()) return 1;
+        q.jingle = 2;
+    }
     uint16_t m; uint32_t id = c3_move_forget_message(&q.f, &m);
     if (q.f.step != q.shown) {
         q.shown = q.f.step; q.dirty = 1; q.page_start = c3_n3ds_time_us(); q.yes = 1; q.cursor = 0; q.sounded = 0; q.captured = 0;
         q.text[0] = 0;
         if (q.f.battle) {
             c3_move_forget_battle_text(&q.f, q.nickname, q.names[4], q.f.slot >= 0 ? q.names[q.f.slot] : "", q.text, sizeof q.text);
-            const uint32_t sound = q.f.step == C3_MF_POOF ? C3_MF_SOUND_FORGOT : q.f.step == C3_MF_LEARNED ? 0x4CAu : 0u;
+            const uint32_t sound = q.f.step == C3_MF_POOF ? C3_MF_SOUND_FORGOT : 0u;
             if (sound && c3_sfx_has(sound)) { c3_sfx_play(sound, 127); q.sounded = 1; }
         } else if (id) {
             char mv[C3_GB_NAME] = "?"; int sound = 0;

@@ -31,6 +31,9 @@ int c3_music_play(int slot, uint32_t sound, uint32_t volume, uint32_t fade_ms) {
 void c3_music_stop_slot(int slot, uint32_t fade_ms) { (void)slot; (void)fade_ms; }
 uint32_t c3_music_current(int slot) { (void)slot; return 0; }
 void c3_move_forget_scene_bind(FILE *trace) { (void)trace; }
+int c3_music_jingle(uint32_t sound) { (void)sound; return 0; }
+int c3_music_jingle_busy(void) { return 0; }
+void c3_music_jingle_end(void) {}
 int c3_move_forget_scene_battle(const C3BattlePack *pack, const C3GeneralBattle *battle, unsigned index) { (void)pack; (void)battle; (void)index; return -1; }
 bool c3_n3ds_poll(C3N3dsInput *input) { (void)input; return false; }
 uint64_t c3_n3ds_time_us(void) { return 0; }

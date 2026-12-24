@@ -25,6 +25,7 @@ void c3_battle_music_begin(C3BattleMusic *m, const C3BattleEncounterInfo *info, 
 
 void c3_battle_music_end(const C3BattleMusic *m)
 {
+    c3_music_jingle_end(); /* left in the middle of one */
     if (m->field[0]) c3_music_play(C3_MUSIC_SLOT_406, m->field[0], 0xFF, 1000); else c3_music_stop_slot(C3_MUSIC_SLOT_406, 1000);
     if (m->field[1]) c3_music_play(C3_MUSIC_SLOT_407, m->field[1], 0xFF, 1000); else c3_music_stop_slot(C3_MUSIC_SLOT_407, 1000);
 }
@@ -243,10 +244,10 @@ const char *c3_general_ui_event_text(const C3GeneralBattle *b, const C3GeneralEv
     /* An HP drain, the recall after a Pursuit hit, an item's special or the
      * move Hyper Mode chose has no message of its own: the one before it
      * stays up. Special 0x88 opens an action, with the last one's closed. */
-    if (!e->text[0] && (e->kind == C3_GB_EVENT_HP || e->kind == C3_GB_EVENT_SWITCH || e->kind == C3_GB_EVENT_MOVE || (e->kind == C3_GB_EVENT_MESSAGE && ((e->special && e->special != 0x88) || e->grew || e->learn))) && e >= b->events && e < b->events + b->event_count)
+    if (!e->text[0] && (e->kind == C3_GB_EVENT_HP || e->kind == C3_GB_EVENT_SWITCH || e->kind == C3_GB_EVENT_MOVE || (e->kind == C3_GB_EVENT_MESSAGE && ((e->special && e->special != 0x88) || e->grew || e->learn || e->sound))) && e >= b->events && e < b->events + b->event_count)
         for (const C3GeneralEvent *p = e; p-- > b->events;) {
             if (p->text[0]) return p->text;
-            if (p->kind != C3_GB_EVENT_HP && p->kind != C3_GB_EVENT_MOVE && !p->grew) break;
+            if (p->kind != C3_GB_EVENT_HP && p->kind != C3_GB_EVENT_MOVE && !p->grew && !p->sound) break;
         }
     return e->text;
 }
@@ -405,7 +406,7 @@ void c3_general_ui_draw(const C3BattlePack *pack, const C3GeneralBattle *b, cons
         c3_ui_footer(s, "A: send out");
     } else if (ui->page == C3_GUI_RESULT) {
         c3_ui_footer(s, "A: continue");
-    } else if (!ui->timed_log || (e && e->hold)) {
+    } else if (!(e && e->sound) && (!ui->timed_log || (e && e->hold))) {
         c3_ui_footer(s, "A: next"); /* the 3D log's timed messages take no press */
     }
     c3_bottom_screen_present();
@@ -655,7 +656,7 @@ int c3_battle_general_scene_run(const C3BattlePack *pack, C3GeneralBattle *b, FI
     c3_move_forget_scene_bind(trace);
     C3GeneralUi ui;
     C3N3dsInput input;
-    unsigned event = 0;
+    unsigned event = 0, jingled = 0; /* jingled: the event + 1 whose jingle was started */
     memset(&ui, 0, sizeof ui);
     ui.page = C3_GUI_EVENTS;
     uint64_t event_start = c3_n3ds_time_us();
@@ -674,7 +675,16 @@ int c3_battle_general_scene_run(const C3BattlePack *pack, C3GeneralBattle *b, FI
         if (ui.page == C3_GUI_EVENTS) {
             /* The partner's page (the Shadow notice) waits for A. */
             int hold = event < b->event_count && b->events[event].hold && !c3_battle_general_autoplaying();
-            if ((pressed & C3_PAD_A) || (!hold && now - event_start >= EVENT_MS * 1000u)) {
+            /* A jingle takes no press: it plays to its end. */
+            const uint16_t sound = hold ? b->events[event].sound : 0;
+            int sounding = 0;
+            if (sound) {
+                if (jingled != event + 1u) { jingled = event + 1u; c3_music_jingle(sound); }
+                sounding = c3_music_jingle_busy(); hold = sounding;
+                if (!sounding) event_start = 0;
+            }
+            if (!sounding && ((pressed & C3_PAD_A) || (!hold && now - event_start >= EVENT_MS * 1000u))) {
+                jingled = 0;
                 /* A move to learn with four known: the question, in its place. */
                 const unsigned learn = event < b->event_count ? b->events[event].learn : 0;
                 if (learn && b->learn[learn - 1].state == C3_GB_LEARN_ASK) {

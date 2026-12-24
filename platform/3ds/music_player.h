@@ -36,6 +36,13 @@ int c3_music_status(uint32_t sound);
  * the area music back afterwards. */
 uint32_t c3_music_current(int slot);
 void c3_music_pause_slot(int slot, int paused);
+/* fn_80165668 in a battle: a one-shot song over the paused music. The player
+ * has two song slots, so it borrows 0x407 and puts back what played there.
+ * jingle returns 0 when nothing plays; call busy once a frame until it is 0
+ * (the end puts the music back), or jingle_end to cut it short. */
+int c3_music_jingle(uint32_t sound);
+int c3_music_jingle_busy(void);
+void c3_music_jingle_end(void);
 void c3_music_set_mono(int mono);
 void c3_music_trace(FILE *trace, const char *phase);
 #endif

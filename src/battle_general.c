@@ -1801,22 +1801,29 @@ static void take_move(const C3BattlePack *p,C3GeneralMon *m,unsigned k,uint16_t 
 static C3GeneralEvent *told(C3GeneralBattle *b,uint32_t before)
 {return b->event_count>before?&b->events[b->event_count-1u]:NULL;}
 enum{SOUND_LEVEL_UP=0x4CA};
+/* Script op 0x55 (fn_80165668): the script waits until it has played. */
+static void jingle(C3GeneralBattle *b,uint16_t sound)
+{
+    const uint32_t n=b->event_count;C3GeneralEvent *e;
+    say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
+    if((e=told(b,n))!=NULL){e->sound=sound;e->hold=1;}
+}
 /* One level (fightPokemonGrowBasisStatus, script 0x80378724): the stats with
  * the effort earned so far, HP up by what the maximum gained, friendship, the
- * line, the stat window twice, then each move of the level: into a free slot,
- * or the player is asked. */
+ * jingle and the line, the stat window twice, then each move of the level:
+ * into a free slot, or the player is asked. */
 static void grow(const C3BattlePack *p,C3GeneralBattle *b,unsigned index)
 {
     C3GeneralMon *m=&b->party[0][index];const uint8_t *s=species_row(p,m->species);
     uint16_t old[6];C3GeneralEvent *e;uint32_t n;
+    jingle(b,SOUND_LEVEL_UP);
     memcpy(old,m->stats,sizeof old);++m->level;++m->grown;
     for(unsigned j=0;j<6;++j)m->stats[j]=(uint16_t)compute_stat(j,be16(s+0x84+2*j),m->ivs[j]&31u,m->evs[j]+m->ev_gain[j],m->level,m->nature);
     m->max_hp=m->stats[0];
     if(m->hp&&m->max_hp>old[0])m->hp=(uint16_t)(m->hp+m->max_hp-old[0]);
     if(m->hp>m->max_hp)m->hp=m->max_hp;
     if(b->info.friendship)befriend(m,C3_FRIEND_LEVEL);
-    n=b->event_count;say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s grew to\nLV. %u!",m->name,m->level);
-    if((e=told(b,n))!=NULL)e->sound=SOUND_LEVEL_UP;
+    say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s grew to\nLV. %u!",m->name,m->level);
     for(unsigned page=1;page<3;++page){
         n=b->event_count;say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
         if((e=told(b,n))==NULL)break;
@@ -1828,13 +1835,12 @@ static void grow(const C3BattlePack *p,C3GeneralBattle *b,unsigned index)
         for(unsigned k=4;k--;){known|=m->own_moves[k]==id;if(!m->own_moves[k])slot=(int)k;}
         if(known||b->learn_count>=C3_GB_LEARNS)continue;
         C3GeneralLearn *w=&b->learn[b->learn_count++];memset(w,0,sizeof *w);w->mon=(uint8_t)index;w->move=id;
-        n=b->event_count;
         if(slot>=0){char name[C3_GB_NAME];
+            jingle(b,SOUND_LEVEL_UP);
             take_move(p,m,(unsigned)slot,id);w->slot=(uint8_t)slot;w->state=C3_GB_LEARN_DONE;
             if(!c3_battle_pack_move_name(p,id,name))snprintf(name,sizeof name,"?");
             say(b,C3_GB_EVENT_MESSAGE,255,255,0,"%s learned\n%s!",m->name,name);
-            if((e=told(b,n))!=NULL)e->sound=SOUND_LEVEL_UP;
-        }else{say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
+        }else{n=b->event_count;say(b,C3_GB_EVENT_MESSAGE,255,255,0,"");
             if((e=told(b,n))!=NULL){e->learn=b->learn_count;e->hold=1;}}
     }
 }

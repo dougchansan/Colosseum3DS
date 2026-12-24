@@ -449,6 +449,38 @@ void c3_music_pause_slot(int slot, int paused)
     LightLock_Unlock(&music.lock);
 }
 
+static struct { uint32_t sound, back; uint64_t start; } jingle;
+
+int c3_music_jingle(uint32_t sound)
+{
+    if (!music.open || !sound || find_file(sound) == -1) return 0;
+    c3_music_jingle_end();
+    jingle.back = c3_music_current(C3_MUSIC_SLOT_407);
+    c3_music_pause_slot(C3_MUSIC_SLOT_406, 1);
+    if (!c3_music_play(C3_MUSIC_SLOT_407, sound, 0xFF, 0)) { c3_music_pause_slot(C3_MUSIC_SLOT_406, 0); return 0; }
+    jingle.sound = sound; jingle.start = osGetTime();
+    return 1;
+}
+
+void c3_music_jingle_end(void)
+{
+    if (!jingle.sound) return;
+    jingle.sound = 0;
+    if (jingle.back) c3_music_play(C3_MUSIC_SLOT_407, jingle.back, 0xFF, 0);
+    else c3_music_stop_slot(C3_MUSIC_SLOT_407, 0);
+    c3_music_pause_slot(C3_MUSIC_SLOT_406, 0);
+}
+
+int c3_music_jingle_busy(void)
+{
+    if (!jingle.sound) return 0;
+    /* A stream that never starts or never ends must not hold the battle. */
+    const uint64_t ms = osGetTime() - jingle.start;
+    if (ms < 250u || (c3_music_status(jingle.sound) == 2 && ms < 10000u)) return 1;
+    c3_music_jingle_end();
+    return 0;
+}
+
 void c3_music_set_mono(int mono)
 {
     if (!music.open) return;

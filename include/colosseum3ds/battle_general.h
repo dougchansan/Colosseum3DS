@@ -374,7 +374,8 @@ typedef struct C3GeneralEvent {
     /* A level gained (script 0x80378724). grew: the stat window, 1 what each
      * stat gained and 2 what it is now, in stats (HP Atk Def SpA SpD Spe).
      * learn: here the player is asked about C3GeneralBattle.learn[learn - 1].
-     * All three stay up until answered (hold). sound: played as it shows. */
+     * These stay up until answered (hold). sound: a jingle over the paused
+     * music, played to its end with the last line still up (hold). */
     uint8_t grew, learn;
     uint16_t stats[6], sound;
     char text[96];

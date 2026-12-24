@@ -66,7 +66,7 @@ static const C3GeneralEvent *nth(const C3GeneralBattle *b, int what, unsigned n)
         const C3GeneralEvent *e = &b->events[i];
         if ((what == 1 && e->grew == 1) || (what == 2 && e->grew == 2) || (what == 3 && e->learn) ||
             (what == 4 && strstr(e->text, " grew to\nLV. ")) || (what == 5 && strstr(e->text, " learned\n")) ||
-            (what == 6 && strstr(e->text, "EXP. Points!"))) if (!n--) return e;
+            (what == 6 && strstr(e->text, "EXP. Points!")) || (what == 7 && e->sound)) if (!n--) return e;
     }
     return NULL;
 }
@@ -97,8 +97,10 @@ static void mid_battle(const C3BattlePack *pack)
     CHECK(m->max_hp == m->stats[0] && m->hp <= m->max_hp && gain->stats[0] > 0);
     CHECK(nth(&b, 6, 0)->hp[0] < nth(&b, 6, 0)->max_hp[0] && grew->hp[0] == nth(&b, 6, 0)->hp[0] + gain->stats[0]);
     /* The lines in order: gained, grew, the window twice, the question. */
-    CHECK(nth(&b, 6, 0) + 1 == grew && grew + 1 == gain && gain + 1 == now && now + 1 == ask);
-    CHECK(!strcmp(grew->text, "HERO grew to\nLV. 6!") && grew->sound == 0x4CA && !grew->hold);
+    const C3GeneralEvent *song = nth(&b, 7, 0);
+    CHECK(song->sound == 0x4CA && song->hold && !song->text[0] && song->level[0] == 5 && !nth(&b, 7, 1));
+    CHECK(nth(&b, 6, 0) + 1 == song && song + 1 == grew && grew + 1 == gain && gain + 1 == now && now + 1 == ask);
+    CHECK(!strcmp(grew->text, "HERO grew to\nLV. 6!") && !grew->sound && !grew->hold);
     CHECK(gain->hold && now->hold && ask->hold && !gain->text[0] && !ask->text[0]);
     CHECK(b.log_start_level[0] == 5 && b.events[0].level[0] == 5 && grew->level[0] == 6 && grew->max_hp[0] == m->max_hp);
     /* Asked, not learned yet; what the question may not take. */
@@ -147,7 +149,7 @@ static void mid_battle(const C3BattlePack *pack)
     asked = 0; four_moves(party); p16(party[0] + 0x7c, 0); p16(party[0] + 0x84, 0);
     fell_one(&b, pack, party, 3);
     CHECK(b.learn_count == 1 && b.learn[0].state == C3_GB_LEARN_DONE && b.learn[0].slot == 1 && !b.learn[0].forgot && m->moves[1] == 2 && m->pp[1] == 40);
-    CHECK(nth(&b, 5, 0) && !strcmp(nth(&b, 5, 0)->text, "HERO learned\nGROWL!") + !strcmp(nth(&b, 5, 0)->text, "HERO learned\n?!") == 1 && nth(&b, 5, 0)->sound == 0x4CA && !nth(&b, 3, 0));
+    CHECK(nth(&b, 5, 0) && !strcmp(nth(&b, 5, 0)->text, "HERO learned\nGROWL!") + !strcmp(nth(&b, 5, 0)->text, "HERO learned\n?!") == 1 && nth(&b, 7, 1) + 1 == nth(&b, 5, 0) && nth(&b, 7, 1) == nth(&b, 2, 0) + 1 && !nth(&b, 7, 2) && !nth(&b, 3, 0));
     b.outcome = C3_GB_WON; memcpy(copy, party, sizeof copy);
     CHECK(c3_general_battle_writeback(&b, pack, copy, &rw) && !asked && g16(copy[0] + 0x7c) == 2 && !g16(copy[0] + 0x84) && rw.learned_count[0] == 1 && !rw.forgot[0][0]);
     four_moves(party); p16(party[0] + 0x7c, 2);
