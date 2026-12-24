@@ -95,5 +95,9 @@ int c3_walk_friendship(C3GameState *state, const C3HeartTables *tables, C3WalkCo
 #define C3_WALK_POISON_GLOW 0.5f
 #define C3_WALK_POISON_SOUND 0x54u
 float c3_walk_poison_glow(float seconds);
+/* The glow's clock one frame later; -1 once it is over. A frame counts for at
+ * most a twentieth of a second: the sound and the lines are read from the card
+ * just as it starts, and that wait would otherwise skip the whole glow. */
+float c3_walk_poison_glow_next(float seconds, float delta);
 
 #endif

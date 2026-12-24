@@ -21,7 +21,8 @@ change of floor keeps them.
   the colour (31, 8, 8) added to the whole picture for half a second:
   up over the first eighth of a second, held to the quarter, then down
   (`c3_walk_poison_glow`, `c3_stage_renderer_set_glow`). A glow that still
-  shows is not restarted.
+  shows is not restarted. Its clock moves at most 1/20 s per frame, so the
+  wait for the sound and the lines from the card cannot skip it.
 - A member that faints loses friendship (filter 7). The hero stops and
   message 0x444E names each one.
 - With nobody left, 0x444F follows. Half the money goes, the party is

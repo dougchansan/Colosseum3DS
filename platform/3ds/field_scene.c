@@ -2398,9 +2398,8 @@ static int run_area(C3GameState *state,int new_game,const char *save_path,
             c3_debug_overlay_frame("field",&camera,0,&stats,l1,l2,NULL);
         }
         {static const uint8_t poison_rgb[3]={31,8,8};
-         float glow=poison_seconds>=0?c3_walk_poison_glow(poison_seconds+=delta):0;
-         if(poison_seconds>=C3_WALK_POISON_GLOW)poison_seconds=-1;
-         c3_stage_renderer_set_glow(poison_rgb,pda_preview||move_stage?0:glow);}
+         poison_seconds=c3_walk_poison_glow_next(poison_seconds,delta);
+         c3_stage_renderer_set_glow(poison_rgb,pda_preview||move_stage?0:c3_walk_poison_glow(poison_seconds));}
         int draw_result=move_stage?c3_battle_general_stage_draw(move_stage,&stats,error,capacity):
             pda_preview?c3_pda_preview_draw(pda_preview,pda_seconds,&stats,error,capacity):
             c3_stage_renderer_draw(models,npc.attached?count:npc.first,&camera,fade,&stats,error,capacity);

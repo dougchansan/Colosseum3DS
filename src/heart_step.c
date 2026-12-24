@@ -267,3 +267,10 @@ float c3_walk_poison_glow(float seconds)
     if (t < 0.5f) return t < 0.25f ? 4.0f * t : 1.0f;
     return 1.0f - 2.0f * (t - 0.5f);
 }
+
+float c3_walk_poison_glow_next(float seconds, float delta)
+{
+    if (!(seconds >= 0.0f)) return -1.0f;
+    seconds += delta > 0.05f ? 0.05f : delta > 0.0f ? delta : 0.0f;
+    return seconds >= C3_WALK_POISON_GLOW ? -1.0f : seconds;
+}

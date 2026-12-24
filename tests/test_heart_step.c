@@ -134,6 +134,10 @@ static void check_walk(C3GameState *s, C3HeartTables *t, const uint8_t starter[0
     CHECK(c3_walk_poison_glow(-1.0f) == 0.0f && c3_walk_poison_glow(0.0f) == 0.0f && c3_walk_poison_glow(0.0625f) == 0.5f);
     CHECK(c3_walk_poison_glow(0.125f) == 1.0f && c3_walk_poison_glow(0.25f) == 1.0f && c3_walk_poison_glow(0.375f) == 0.5f);
     CHECK(c3_walk_poison_glow(0.5f) == 0.0f && c3_walk_poison_glow(9.0f) == 0.0f);
+    /* Its clock: a long frame cannot skip it, and it ends by itself. */
+    CHECK(c3_walk_poison_glow_next(-1.0f, 0.02f) == -1.0f && c3_walk_poison_glow_next(0.0f, 0.02f) == 0.02f);
+    CHECK(c3_walk_poison_glow_next(0.0f, 0.8f) == 0.05f && c3_walk_poison_glow_next(0.1f, -1.0f) == 0.1f);
+    CHECK(c3_walk_poison_glow_next(0.49f, 0.02f) == -1.0f);
     CHECK(!c3_walk_poison(NULL, t, &w, &p) && !c3_walk_friendship(s, NULL, &w) && !c3_walk_poison(s, t, NULL, NULL));
 }
 
